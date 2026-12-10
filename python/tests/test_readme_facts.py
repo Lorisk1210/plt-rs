@@ -334,6 +334,46 @@ def test_the_libraries_the_readme_names_pass_in_full():
         assert library not in incomplete
 
 
+#: A link into the repository, to a page (``blob/main``) or to a file as
+#: it is (``raw.githubusercontent.com``): its path and anchor.
+REPOSITORY_LINK = re.compile(
+    r"https://(?:github\.com/Lorisk1210/plt-rs/blob|raw\.githubusercontent\.com/Lorisk1210/plt-rs)"
+    r"/main/([\w./-]+)(?:#([\w-]+))?")
+
+#: The front pages: the README, which PyPI and crates.io show too, and
+#: the page of the crate on docs.rs.
+FRONT_PAGES = ["README.md", "crates/pltrs/src/lib.rs"]
+
+
+def _anchors(markdown):
+    """The anchors GitHub gives the headings of *markdown*."""
+    headings = re.findall(r"^#+ +(.+)$", markdown, flags=re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+
+@pytest.mark.parametrize("page", FRONT_PAGES)
+def test_the_front_pages_link_files_of_the_tree(page):
+    """The package indexes and docs.rs keep the front page of a release as
+    it is. So each link into the repository names a file and a heading
+    that the tree has, and each image of the gallery is such a link."""
+    text = (ROOT / page).read_text(encoding="utf-8")
+    links = REPOSITORY_LINK.findall(text)
+    assert links, f"{page} links no file of the repository"
+    for path, anchor in links:
+        assert (ROOT / path).is_file(), f"{page} links {path}, which the tree lacks"
+        if anchor:
+            linked = (ROOT / path).read_text(encoding="utf-8")
+            assert anchor in _anchors(linked), f"{page} links #{anchor}, which {path} lacks"
+
+
+def test_the_readme_has_no_relative_link():
+    """PyPI and crates.io show the README away from the repository, where
+    a relative link or image path leads nowhere."""
+    relative = re.findall(
+        r"\]\((?!https://)[^)]*\)|(?:src|href)=\"(?!https://)[^\"]*\"", TEXTS["README.md"])
+    assert not relative, f"README.md has links that work only on GitHub: {relative}"
+
+
 def test_third_party_names_every_golden_holding_ghostscripts_prolog():
     """THIRD_PARTY.md lists each golden Ghostscript wrote (its AGPL-3.0
     prolog, ``opdfread.ps``, is inside), and no file that is not one."""

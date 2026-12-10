@@ -73,6 +73,10 @@ ytick.color: 606873
 ytick.major.size: 0
 ytick.minor.size: 0
 ytick.major.pad: 6
+# Date ticks say each part of a date once ("Mar", "May", the year in one
+# label). The labels of matplotlib ("2024-03", "2024-05") overlap on
+# small axes.
+date.converter: concise
 
 ## 3-D axes: panes in the greys of the chrome
 axes3d.xaxis.panecolor: f9fafb

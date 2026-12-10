@@ -5,8 +5,11 @@
 //! data, no top or right spine, left-aligned titles and constrained
 //! layout. Its color palette is safe for readers with a color-vision
 //! deficiency. Math also uses Inter, and 3-D panes use the grays of the
-//! window chrome. Windows use the modern chrome. You can select the
-//! matplotlib look for figures, for windows or for both.
+//! window chrome. Date axes use the concise date labels (`date.converter`
+//! is `concise`).
+//!
+//! Windows use the modern chrome. You can select the matplotlib look for
+//! figures, for windows or for both.
 //!
 //! The looks set some values that matplotlib fixes in code through `pltrs.*`
 //! parameters. Their defaults give the matplotlib behavior:
@@ -450,6 +453,8 @@ mod tests {
 
     #[test]
     fn figure_looks_are_style_sheets_over_matplotlib() {
+        use crate::units::DateConverter;
+
         assert_eq!(FigureLook::Matplotlib.params(), RcParams::matplotlib());
         let modern = FigureLook::Modern.params();
         assert!(modern.axes_grid && modern.figure_constrained_layout_use);
@@ -464,6 +469,12 @@ mod tests {
             assert_eq!(params.pltrs_mathtext_dejavu_symbols, modern, "{look}");
             assert_eq!(params.pltrs_inset_frame, modern, "{look}");
             assert_eq!(params.pltrs_axes_twin_grid, !modern, "{look}");
+            let dates = if modern {
+                DateConverter::Concise
+            } else {
+                DateConverter::Auto
+            };
+            assert_eq!(params.date_converter, dates, "{look}");
         }
     }
 

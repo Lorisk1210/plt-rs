@@ -27,6 +27,9 @@ a list allows is in this file.
 * The modern look is the `pltrs-modern` style. It uses the Inter font,
   constrained layout, a different color cycle and thicker lines. It has no
   top or right spine.
+* In the modern look, `rcParams["date.converter"]` is `"concise"`. A date
+  axis gets a `ConciseDateFormatter`, with tick labels such as `Mar` and
+  `12:00`. matplotlib writes `2024-03` and `01-01 12` by default.
 * `PLTRS_LOOK=matplotlib` (or `modern`) in the environment overrides the
   import name. A look that the program chooses in code also overrides it.
 * In both looks, `rcdefaults()`, `rcParamsDefault` and

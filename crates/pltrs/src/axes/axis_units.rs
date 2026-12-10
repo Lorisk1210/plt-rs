@@ -302,7 +302,8 @@ impl Axis {
     /// ax.plot([19_000.0, 19_010.0], [0.0, 1.0])?;
     /// ax.xaxis_date(&TimeZone::Utc);
     /// assert_eq!(ax.xaxis().converter(), Some(UnitConverter::Dates));
-    /// assert_eq!(ax.xaxis().ticklabels(false)?[0], "2022-01-09");
+    /// // 9 January 2022. The modern look writes only the day at each tick.
+    /// assert_eq!(ax.xaxis().ticklabels(false)?[0], "09");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn axis_date<'a>(&self, tz: impl Into<Option<&'a TimeZone>>) -> &Self {

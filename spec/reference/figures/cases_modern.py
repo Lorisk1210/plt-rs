@@ -13,6 +13,7 @@ rounded arithmetic (no ``exp`` or ``pow``), so that numpy and Rust agree to
 the last bit.
 """
 
+import datetime
 import pathlib
 
 import matplotlib as mpl
@@ -333,3 +334,20 @@ def _(fig):
     right.set_ylabel("rain (mm)")
     ax.set_title("A year of weather")
     ax.legend(handles=[warm, wet], loc="upper left")
+
+
+def _visits(n):
+    """A count that rises and falls over ``n`` samples."""
+    t = np.arange(n)
+    return 40 + 120 * t * (n - t) / (n * n)
+
+
+@case("modern/dates", figsize=SIZE, rc=MODERN)
+def _(fig):
+    # `date.converter: concise` gives both axes the concise date labels.
+    year, days = fig.subplots(2, 1)
+    start = datetime.datetime(2024, 1, 1)
+    year.plot([start + datetime.timedelta(days=i) for i in range(366)], _visits(366))
+    year.set_title("A year, by day")
+    days.plot([start + datetime.timedelta(hours=i) for i in range(72)], _visits(72))
+    days.set_title("Three days, by hour")

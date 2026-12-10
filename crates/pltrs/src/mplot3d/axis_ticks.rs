@@ -300,7 +300,8 @@ impl Axis3D {
     /// let ax = Figure::new().subplot_3d();
     /// ax.plot(&[0.0, 1.0], &[0.0, 1.0], &[19_000.0, 19_010.0])?;
     /// ax.zaxis().axis_date(&TimeZone::Utc);
-    /// assert_eq!(ax.zaxis().ticklabels(false)?[0], "2022-01-08");
+    /// // 8 January 2022. The modern look writes only the day at each tick.
+    /// assert_eq!(ax.zaxis().ticklabels(false)?[0], "08");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn axis_date<'a>(&self, tz: impl Into<Option<&'a TimeZone>>) -> &Self {

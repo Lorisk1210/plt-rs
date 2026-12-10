@@ -189,7 +189,7 @@ impl TextBox {
             .vlines_in([0.0], [0.0], [0.0], Transform::Display)
             .expect("one segment from one position and one span");
         cursor
-            .set_edgecolor("k")
+            .set_edgecolor(crate::rc::params().pltrs_ink.clone())
             .set_linewidths(vec![1.0])
             .set_visible(false);
         let entry = Rc::new(Entry {

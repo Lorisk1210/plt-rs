@@ -65,7 +65,9 @@ NOT_IN_PLTRS = {"_cm_bivar", "_cm_listed", "_cm_multivar", "_version"}
 #: The most modules of pltrs' own each import may load: what they load now.
 #: A helper module that a module uses only inside its functions is
 #: imported where first needed (``_lazy_imports.module``), not at import.
-OWN_MODULES_CEILING = {"pltrs": 57, "pltrs.pyplot": 207}
+#: ``_look`` loads with pyplot: the signatures of ``widgets`` and ``quiver``
+#: hold its defaults.
+OWN_MODULES_CEILING = {"pltrs": 57, "pltrs.pyplot": 208}
 
 
 def _fresh(code, **env):

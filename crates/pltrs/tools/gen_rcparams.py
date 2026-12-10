@@ -206,8 +206,9 @@ EXTENSIONS = [
     # modern looks can choose them (pltrs only; the defaults are matplotlib's).
     ("pltrs.ink", "Color", "black",
      "`pltrs.ink`: The colour of marks matplotlib draws in black unless told otherwise: quiver "
-     "arrows, wind barbs, the error bars of bar charts, size bars, the markers of size legends "
-     "and the frames, checks and edges of check and radio buttons (pltrs only)."),
+     "arrows, wind barbs, the error bars of bar charts, size bars, the markers of size legends, "
+     "the frames, checks and edges of check and radio buttons and the cursor of text boxes "
+     "(pltrs only)."),
     ("pltrs.table.facecolor", "Color", "w",
      "`pltrs.table.facecolor`: The face colour of table cells given none (matplotlib's "
      "fixed white; pltrs only)."),

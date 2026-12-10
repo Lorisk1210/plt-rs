@@ -2973,7 +2973,15 @@ The `rc` module of pltrs (Rust) is the source of truth:
   keys.
 * Python keeps `backend`, because Python code chooses the backend.
 * Iteration leaves out the `pltrs.*` parameters, so code sees
-  matplotlib's keys. You can still read and set them by name.
+  matplotlib's keys. A program sets them by name. pltrs reads them with
+  `_rcsetup.get(None, key)`.
+* matplotlib has some colors in its code and in its signatures, for
+  example the black of quiver arrows and the gray of buttons. The
+  `pltrs.*` parameters replace them. Read such a color with
+  `_look.color(param, fixed)`. Write a signature default as
+  `_look.Fixed(default, param)` and pass the argument through
+  `_look.chosen`. A `Fixed` is equal to the matplotlib default and has
+  its repr, so the signature stays the matplotlib signature.
 * `rc_context` saves and restores the current pltrs (Rust) parameters.
 
 pltrs keeps matplotlib's `rcsetup`, with its validators and its table

@@ -102,6 +102,10 @@ def use(style):
         if isinstance(style, str):
             style = style_alias.get(style, style)
             if style == "default":
+                # The parameters of pltrs (Rust) (``pltrs.*``) are not in
+                # ``rcParamsDefault``. This call sets them to their
+                # defaults too, as the default style of pltrs (Rust) does.
+                _rcsetup.use_styles(["default"])
                 style = rcParamsDefault
             elif style in library:
                 style = library[style]

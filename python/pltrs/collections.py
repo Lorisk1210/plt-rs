@@ -35,6 +35,7 @@ from .path import Path
 
 _collection_arguments = _lazy_imports.module(globals(), "._collection_arguments")
 _collection_draw_checks = _lazy_imports.module(globals(), "._collection_draw_checks")
+_look = _lazy_imports.module(globals(), "._look")
 _refused_colors = _lazy_imports.module(globals(), "._refused_colors")
 # The states collections keep as objects of their own (`._own_state`).
 _state = _lazy_imports.module(globals(), "._collection_state", "_state")
@@ -1692,7 +1693,9 @@ class PathCollection(_CollectionWithSizes):
             size = kwargs.pop("size", rcParams["lines.markersize"])
         elif prop == "sizes":
             u = np.unique(self.get_sizes())
-            color = kwargs.pop("color", "k")
+            # matplotlib's black, which the looks replace (`pltrs.ink`).
+            color = (kwargs.pop("color") if "color" in kwargs
+                     else _look.color("pltrs.ink", "k"))
         else:
             raise ValueError("Valid values for `prop` are 'colors' or "
                              f"'sizes'. You supplied '{prop}' instead.")

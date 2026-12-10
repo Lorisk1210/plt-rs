@@ -21,7 +21,7 @@ from numbers import Integral, Number
 
 import numpy as np
 
-from . import (_api, _docstring, backend_tools, cbook, collections, colors,
+from . import (_api, _docstring, _look, backend_tools, cbook, collections, colors,
                patches, rc_context, rcParams, text as mtext, ticker, transforms)
 from .lines import Line2D
 from .transforms import TransformedPatchPath, Affine2D
@@ -216,7 +216,9 @@ class Button(AxesWidget):
     """
 
     def __init__(self, ax, label, image=None,
-                 color='0.85', hovercolor='0.95', *, useblit=True):
+                 color=_look.Fixed('0.85', 'pltrs.widgets.button.color'),
+                 hovercolor=_look.Fixed('0.95', 'pltrs.widgets.button.hovercolor'),
+                 *, useblit=True):
         """
         Parameters
         ----------
@@ -238,6 +240,7 @@ class Button(AxesWidget):
             .. versionadded:: 3.7
         """
         super().__init__(ax)
+        color, hovercolor = _look.chosen(color), _look.chosen(hovercolor)
 
         if image is not None:
             ax.imshow(image)
@@ -257,6 +260,7 @@ class Button(AxesWidget):
         ax.set_facecolor(color)
         ax.set_xticks([])
         ax.set_yticks([])
+        _look.frame(ax)
         self.color = color
         self.hovercolor = hovercolor
 
@@ -397,8 +401,10 @@ class Slider(SliderBase):
     def __init__(self, ax, label, valmin, valmax, *, valinit=0.5, valfmt=None,
                  closedmin=True, closedmax=True, slidermin=None,
                  slidermax=None, dragging=True, valstep=None,
-                 orientation='horizontal', initcolor='r',
-                 track_color='lightgrey', handle_style=None, **kwargs):
+                 orientation='horizontal',
+                 initcolor=_look.Fixed('r', 'pltrs.widgets.slider.initcolor'),
+                 track_color=_look.Fixed('lightgrey', 'pltrs.widgets.slider.track_color'),
+                 handle_style=None, **kwargs):
         """
         Parameters
         ----------
@@ -487,6 +493,7 @@ class Slider(SliderBase):
                 f"Argument slidermax ({type(slidermax)}) has no 'val'")
         self.slidermin = slidermin
         self.slidermax = slidermax
+        initcolor, track_color = _look.chosen(initcolor), _look.chosen(track_color)
         valinit = self._value_in_bounds(valinit)
         if valinit is None:
             valinit = valmin
@@ -679,7 +686,7 @@ class RangeSlider(SliderBase):
         dragging=True,
         valstep=None,
         orientation="horizontal",
-        track_color='lightgrey',
+        track_color=_look.Fixed('lightgrey', 'pltrs.widgets.slider.track_color'),
         handle_style=None,
         **kwargs,
     ):
@@ -752,6 +759,7 @@ class RangeSlider(SliderBase):
         super().__init__(ax, orientation, closedmin, closedmax,
                          valmin, valmax, valfmt, dragging, valstep)
 
+        track_color = _look.chosen(track_color)
         # Set a value to allow _value_in_bounds() to work.
         self.val = (valmin, valmax)
         if valinit is None:
@@ -1058,6 +1066,7 @@ class _Buttons(AxesWidget):
         ax.set_xticks([])
         ax.set_yticks([])
         ax.set_navigate(False)
+        _look.frame(ax)
 
         self._useblit = useblit
 
@@ -1330,7 +1339,8 @@ class CheckButtons(_Buttons):
             'transform': self.ax.transAxes,
         }
         frame_props.setdefault('facecolor', frame_props.get('color', 'none'))
-        frame_props.setdefault('edgecolor', frame_props.pop('color', 'black'))
+        frame_props.setdefault(
+            'edgecolor', frame_props.pop('color', _look.color('pltrs.ink', 'black')))
         self._frames = self.ax.scatter(
             self._buttons_xs,
             self._buttons_ys,
@@ -1347,7 +1357,8 @@ class CheckButtons(_Buttons):
             #       Can set this to `_useblit` only and live with the animated=True
             #       overhead on unsupported backends.
         }
-        check_props.setdefault('facecolor', check_props.pop('color', 'black'))
+        check_props.setdefault(
+            'facecolor', check_props.pop('color', _look.color('pltrs.ink', 'black')))
         self._buttons = self.ax.scatter(
             self._buttons_xs,
             self._buttons_ys,
@@ -1516,8 +1527,9 @@ class TextBox(AxesWidget):
     """
 
     def __init__(self, ax, label, initial='', *,
-                 color='.95', hovercolor='1', label_pad=.01,
-                 textalignment="left"):
+                 color=_look.Fixed('.95', 'pltrs.widgets.textbox.color'),
+                 hovercolor=_look.Fixed('1', 'pltrs.widgets.textbox.hovercolor'),
+                 label_pad=.01, textalignment="left"):
         """
         Parameters
         ----------
@@ -1537,6 +1549,7 @@ class TextBox(AxesWidget):
             The horizontal location of the text.
         """
         super().__init__(ax)
+        color, hovercolor = _look.chosen(color), _look.chosen(hovercolor)
 
         self._text_position = _api.getitem_checked(
             {"left": 0.05, "center": 0.5, "right": 0.95},
@@ -1558,10 +1571,12 @@ class TextBox(AxesWidget):
             xlim=(0, 1), ylim=(0, 1),  # s.t. cursor appears from first click.
             navigate=False, facecolor=color,
             xticks=[], yticks=[])
+        _look.frame(ax)
 
         self.cursor_index = 0
 
-        self.cursor = ax.vlines(0, 0, 0, visible=False, color="k", lw=1,
+        self.cursor = ax.vlines(0, 0, 0, visible=False,
+                                color=_look.color("pltrs.ink", "k"), lw=1,
                                 transform=transforms.IdentityTransform())
 
         self.connect_event('button_press_event', self._click)
@@ -1856,7 +1871,8 @@ class RadioButtons(_Buttons):
                     'key in the *radio_props* parameter has been specified. '
                     '*activecolor* will be ignored.')
         else:
-            activecolor = 'blue'  # Default.
+            activecolor = _look.color(  # Default.
+                'pltrs.widgets.radiobuttons.activecolor', 'blue')
         super().__init__(ax, labels, useblit=useblit, label_props=label_props,
                          active=active, layout=layout, activecolor=activecolor,
                          radio_props=radio_props)
@@ -1878,7 +1894,8 @@ class RadioButtons(_Buttons):
             #       overhead on unsupported backends.
 
         }
-        radio_props.setdefault('edgecolor', radio_props.get('color', 'black'))
+        radio_props.setdefault(
+            'edgecolor', radio_props.get('color', _look.color('pltrs.ink', 'black')))
         radio_props.setdefault('facecolor',
                                radio_props.pop('color', activecolor))
         self._buttons = self.ax.scatter(

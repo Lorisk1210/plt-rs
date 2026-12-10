@@ -6,7 +6,7 @@ data coordinates, a scale bar and direction arrows, offset boxes of
 `.offsetbox` that pltrs (Rust) lays out and draws as any others.
 """
 
-from pltrs import transforms
+from pltrs import _look, transforms
 from pltrs.offsetbox import (AnchoredOffsetbox, AuxTransformBox,
                              DrawingArea, TextArea, VPacker)
 from pltrs.patches import (Rectangle, ArrowStyle,
@@ -135,7 +135,8 @@ class AnchoredAuxTransformBox(AnchoredOffsetbox):
 class AnchoredSizeBar(AnchoredOffsetbox):
     def __init__(self, transform, size, label, loc,
                  pad=0.1, borderpad=0.1, sep=2,
-                 frameon=True, size_vertical=0, color='black',
+                 frameon=True, size_vertical=0,
+                 color=_look.Fixed('black', 'pltrs.ink'),
                  label_top=False, fontproperties=None, fill_bar=None,
                  **kwargs):
         """
@@ -218,6 +219,7 @@ class AnchoredSizeBar(AnchoredOffsetbox):
         ...                       size_vertical=0.5, color='white',
         ...                       fontproperties=fontprops)
         """
+        color = _look.chosen(color)
         if fill_bar is None:
             fill_bar = size_vertical > 0
 

@@ -719,7 +719,7 @@ rc_params! {
     pltrs_inset_frame: bool = "False" => "pltrs.inset.frame";
     /// `pltrs.axes.twin_grid`: Whether axes made by `twinx` and `twiny` draw a grid as `axes.grid` says; otherwise the grid of the axes they twin alone lies behind the data (pltrs only; its modern looks turn it off).
     pltrs_axes_twin_grid: bool = "True" => "pltrs.axes.twin_grid";
-    /// `pltrs.ink`: The colour of marks matplotlib draws in black unless told otherwise: quiver arrows, wind barbs, the error bars of bar charts, size bars, the markers of size legends and the frames, checks and edges of check and radio buttons (pltrs only).
+    /// `pltrs.ink`: The colour of marks matplotlib draws in black unless told otherwise: quiver arrows, wind barbs, the error bars of bar charts, size bars, the markers of size legends, the frames, checks and edges of check and radio buttons and the cursor of text boxes (pltrs only).
     pltrs_ink: Color = "black" => "pltrs.ink";
     /// `pltrs.table.facecolor`: The face colour of table cells given none (matplotlib's fixed white; pltrs only).
     pltrs_table_facecolor: Color = "w" => "pltrs.table.facecolor";

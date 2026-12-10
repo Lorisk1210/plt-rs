@@ -27,6 +27,7 @@
 //! ```
 
 mod align;
+mod by_params;
 mod constrained;
 pub mod failures;
 mod grid;
@@ -237,6 +238,13 @@ pub(crate) struct ColorbarLayout {
     pub(crate) pad: f64,
     /// Where the colorbar sits in its slot.
     pub(crate) anchor: Anchor,
+    /// The gap of the grid that splits the cell of the parent once the
+    /// figure has no layout engine (the `pad` of matplotlib's
+    /// `make_axes_gridspec`). It is set for a colorbar that the engine
+    /// kept beside its one grid-placed parent, where a figure without an
+    /// engine puts it on the grid of that parent
+    /// ([`FigureState::end_layout_engine`]).
+    pub(crate) grid_pad: Option<f64>,
 }
 
 pltrs_core::archive_struct!(ColorbarLayout {
@@ -247,7 +255,8 @@ pltrs_core::archive_struct!(ColorbarLayout {
     shrink,
     aspect,
     pad,
-    anchor
+    anchor,
+    grid_pad
 });
 
 /// What a figure keeps for its layout engine.
@@ -255,6 +264,14 @@ pltrs_core::archive_struct!(ColorbarLayout {
 pub(crate) struct LayoutState {
     /// The engine, if any.
     pub(crate) engine: Option<LayoutEngine>,
+    /// Whether the rc parameters chose the engine (`figure.autolayout` or
+    /// `figure.constrained_layout.use`). It is false after the program
+    /// chose an engine ([`Figure::set_layout_engine`]).
+    pub(crate) engine_by_rc: bool,
+    /// The parameters of the last `tight_layout` that left the figure to
+    /// constrained layout (`pltrs.tight_layout.keep_constrained`). The
+    /// pass runs with them when `subplots_adjust` ends that layout.
+    pub(crate) kept_tight: Option<TightLayout>,
     /// Colorbars that took space from parent axes, in creation order.
     pub(crate) colorbars: Vec<ColorbarLayout>,
     /// Whether the engine must run before positions are used.
@@ -275,6 +292,8 @@ pub(crate) struct LayoutState {
 
 pltrs_core::archive_struct!(LayoutState {
     engine,
+    engine_by_rc,
+    kept_tight,
     colorbars,
     pending,
     when_drawn_only,
@@ -296,6 +315,8 @@ impl LayoutState {
         };
         Self {
             engine,
+            engine_by_rc: engine.is_some(),
+            kept_tight: None,
             colorbars: Vec::new(),
             pending: true,
             when_drawn_only: false,
@@ -327,6 +348,7 @@ impl LayoutState {
             return Err(LayoutEngineError::IncompatibleColorbars);
         }
         self.engine = Some(new);
+        self.engine_by_rc = false;
         self.pending = true;
         Ok(())
     }
@@ -334,6 +356,7 @@ impl LayoutState {
     /// Replaces the engine, if any, with a placeholder for it.
     pub(crate) fn remove_engine(&mut self) {
         self.engine = self.engine.map(|old| old.placeholder());
+        self.engine_by_rc = false;
         self.pending = true;
     }
 }

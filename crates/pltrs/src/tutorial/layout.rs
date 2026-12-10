@@ -154,7 +154,9 @@
 //! ```
 //!
 //! Without an engine, [`Figure::subplots_adjust`] sets the margins and
-//! spacing.
+//! spacing. If the figure has the constrained layout of the modern look,
+//! `subplots_adjust` ends that layout. An engine that you set stays, and
+//! it places the axes again at the next draw.
 //!
 //! # Colorbars
 //!

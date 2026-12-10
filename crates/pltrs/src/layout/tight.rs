@@ -196,6 +196,7 @@ impl Figure {
             if crate::rc::params().pltrs_tight_layout_keep_constrained
                 && matches!(state.layout.engine, Some(LayoutEngine::Constrained(_)))
             {
+                state.layout.kept_tight = Some(params);
                 return Ok(());
             }
             let has_colorbars = crate::colorbar::has_colorbars(&state.store);

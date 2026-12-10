@@ -189,6 +189,12 @@ EXTENSIONS = [
      "`pltrs.tight_layout.keep_constrained`: Whether `tight_layout` leaves a figure laid out "
      "by constrained layout to it, rather than replacing it or failing once a colorbar exists "
      "(pltrs only; its modern looks, whose figures use constrained layout, set it)."),
+    ("pltrs.subplots_adjust.replace_constrained", "bool", "False",
+     "`pltrs.subplots_adjust.replace_constrained`: Whether `subplots_adjust` ends the "
+     "constrained layout that `figure.constrained_layout.use` gave a figure and places the "
+     "subplots by the parameters, rather than warning and leaving the figure as it is; a "
+     "figure whose program chose its layout engine keeps it "
+     "(pltrs only; its modern looks, whose figures use constrained layout, set it)."),
     ("pltrs.mathtext.dejavu_symbols", "bool", "False",
      "`pltrs.mathtext.dejavu_symbols`: Whether the custom fontset takes its symbols from "
      "`DejaVu` Sans, as the `dejavusans` fontset does: big operators from `DejaVu` Sans "

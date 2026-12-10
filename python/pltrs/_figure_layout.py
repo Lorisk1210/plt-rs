@@ -560,6 +560,11 @@ class FigureLayout:
             like padding and margin sizes.  Only used if *layout* is a string.
 
         """
+        # Whether only the rc parameters choose the engine: such
+        # constrained layout can end at `subplots_adjust`
+        # (`_ends_layout_of_look`).
+        self._layout_engine_by_rc = layout is None and not kwargs
+        self.__dict__.pop("_kept_tight_layout", None)
         if layout is None:
             if rcParams['figure.autolayout']:
                 layout = 'tight'
@@ -597,6 +602,32 @@ class FigureLayout:
 
     def get_layout_engine(self):
         return self._layout_engine
+
+    def _ends_layout_of_look(self):
+        """
+        End the constrained layout that a modern look gave the figure, for
+        `~.Figure.subplots_adjust`, and return whether it ended.
+
+        matplotlib warns and leaves the subplots where they are when a
+        program calls ``subplots_adjust`` under constrained layout. In the
+        modern looks the program did not choose that layout
+        (:rc:`figure.constrained_layout.use`). Under
+        ``pltrs.subplots_adjust.replace_constrained``, the figure becomes
+        one that never had an engine. Its colorbars go on the grids of
+        their Axes. A `tight_layout` that the engine kept from running
+        runs. An engine that the program chose stays.
+        """
+        if not (self.__dict__.get("_layout_engine_by_rc")
+                and isinstance(self._layout_engine, ConstrainedLayoutEngine)
+                and _rcsetup.get(None, "pltrs.subplots_adjust.replace_constrained")):
+            return False
+        self._layout_engine = None
+        self._layout_engine_by_rc = False
+        _figure.place_by_subplot_params(self._native)
+        kept = self.__dict__.pop("_kept_tight_layout", None)
+        if kept is not None:
+            self.tight_layout(**kept)
+        return True
 
     def draw_without_rendering(self):
         """
@@ -679,7 +710,11 @@ class FigureLayout:
                 previous_engine.colorbar_gridspec)
             raise
         if not replaced:
-            return  # pltrs' modern looks keep constrained layout.
+            # pltrs' modern looks keep constrained layout. The pass runs
+            # if `subplots_adjust` ends that layout
+            # (`_ends_layout_of_look`).
+            self._kept_tight_layout = params
+            return
         # The pass runs once: the figure is left without an engine.
         self._layout_engine = PlaceHolderLayoutEngine(True, True)
         if not_applied is not None:

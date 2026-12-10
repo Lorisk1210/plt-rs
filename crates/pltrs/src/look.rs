@@ -18,6 +18,8 @@
 //! * `pltrs.widgets.*`: the colors and frames of widgets
 //! * `pltrs.tight_layout.keep_constrained`: whether `tight_layout` keeps
 //!   constrained layout
+//! * `pltrs.subplots_adjust.replace_constrained`: whether
+//!   `subplots_adjust` ends the constrained layout of the look
 //! * `pltrs.mathtext.dejavu_symbols`: the math symbols with Inter
 //!   (display-size sums and integrals, and sans-serif symbols that Inter
 //!   does not have)
@@ -464,6 +466,8 @@ mod tests {
             assert_eq!(params.pltrs_mathtext_dejavu_symbols, modern, "{look}");
             assert_eq!(params.pltrs_inset_frame, modern, "{look}");
             assert_eq!(params.pltrs_axes_twin_grid, !modern, "{look}");
+            let replaces = params.pltrs_subplots_adjust_replace_constrained;
+            assert_eq!(replaces, modern, "{look}");
         }
     }
 

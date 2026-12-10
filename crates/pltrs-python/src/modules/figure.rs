@@ -361,6 +361,15 @@ fn set_layout_engine(figure: Figure, engine: Option<EngineSpec>) -> PyResult<()>
     Ok(())
 }
 
+/// Leaves the figure without a layout engine, its subplots placed by the
+/// subplot parameters and its colorbars on the grids of their Axes, as in
+/// a figure that never had an engine (`subplots_adjust` in the modern
+/// looks).
+fn place_by_subplot_params(figure: Figure) -> PyResult<()> {
+    figure.place_by_subplot_params()?;
+    Ok(())
+}
+
 /// Lays the figure out once with `engine` (`LayoutEngine.execute`),
 /// returning the grids constrained layout solved, if any (see
 /// `layoutgrid`).
@@ -542,6 +551,7 @@ fn draw_without_rendering(figure: Figure) -> PyResult<()> {
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("new", new)?;
     module.add("set_layout_engine", set_layout_engine)?;
+    module.add("place_by_subplot_params", place_by_subplot_params)?;
     module.add("execute_layout", execute_layout)?;
     module.add("add_axes", add_axes)?;
     module.add("removed_axes", removed_axes)?;

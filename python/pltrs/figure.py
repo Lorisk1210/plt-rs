@@ -1010,7 +1010,8 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
             as a fraction of the average Axes height.
         """
         if (self.get_layout_engine() is not None and
-                not self.get_layout_engine().adjust_compatible):
+                not self.get_layout_engine().adjust_compatible and
+                not self._ends_layout_of_look()):
             _api.warn_external(
                 "This figure was using a layout engine that is "
                 "incompatible with subplots_adjust and/or tight_layout; "
@@ -1386,6 +1387,9 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
             if label is not None:
                 label._out_of_lists = True
         self.__dict__.pop("_super_texts_given", None)
+        # A `tight_layout` that waits (see `_ends_layout_of_look`) was for
+        # the subplots that go.
+        self.__dict__.pop("_kept_tight_layout", None)
         _figure.clear(self._native)
         self.subfigs = []
         if not keep_observers:
@@ -1634,6 +1638,9 @@ class SubFigure(FigureBase):
 
     def get_layout_engine(self):
         return self._parent.get_layout_engine()
+
+    def _ends_layout_of_look(self):
+        return self._parent._ends_layout_of_look()
 
     @property
     def axes(self):

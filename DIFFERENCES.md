@@ -29,6 +29,11 @@ a list allows is in this file.
   top or right spine.
 * `PLTRS_LOOK=matplotlib` (or `modern`) in the environment overrides the
   import name. A look that the program chooses in code also overrides it.
+* In the modern look, a new figure uses constrained layout.
+  `tight_layout()` keeps that layout. `subplots_adjust()` ends it without
+  the matplotlib warning, and the subplot parameters then place the
+  subplots as in matplotlib. If the program chose the layout engine,
+  `subplots_adjust()` warns and does nothing, as in matplotlib.
 * In both looks, `rcdefaults()`, `rcParamsDefault` and
   `style.use("default")` give the matplotlib defaults.
 * `style.available` and `style.library` list two more style sheets:

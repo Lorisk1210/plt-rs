@@ -8,9 +8,9 @@
 # published to PyPI through trusted publishing. RELEASING.md says how.
 #
 # It runs only when started by hand (Actions > wheels > Run workflow) or by
-# pushing a tag v<version>: the repository is private, so every run costs
-# Actions minutes (macOS ten times, Windows twice). It never runs for
-# pushes of branches or for pull requests.
+# pushing a tag v<version>, because a tag run publishes. It never runs for
+# pushes of branches or for pull requests. The workflow ci.yml checks
+# those.
 
 name: wheels
 

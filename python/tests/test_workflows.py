@@ -86,8 +86,15 @@ def test_a_good_workflow_passes():
 
 
 @pytest.mark.parametrize("change, problem", [
-    (("  push:\n    tags:", "  pull_request:\n  push:\n    tags:"), "runs for pull_request"),
-    (('    tags: ["v*"]', '    branches: [main]'), "runs for pushes other than of tags"),
+    (("  push:\n    tags:", "  pull_request:\n  push:\n    tags:"),
+     "may publish, but runs for pull_request"),
+    (('    tags: ["v*"]', '    branches: [main]'),
+     "may publish, but runs for pushes other than of tags"),
+    (("  workflow_dispatch:", "  pull_request_target:"), "runs for pull_request_target"),
+    (('  push:\n    tags: ["v*"]', "  push:"),
+     "runs for pushes other than of named tags or branches"),
+    (('    tags: ["v*"]', '    paths: ["python/**"]'),
+     "runs for pushes other than of named tags or branches"),
     (("@3d3c42e5aac5ba805825da76410c181273ba90b1", "@v7"),
      "build: actions/checkout@v7 is not pinned to a commit"),
     (("    if: startsWith(github.ref, 'refs/tags/v')", "    if: matrix.os != ''"),
@@ -108,6 +115,13 @@ def test_the_rules_find_what_is_wrong(change, problem):
     old, new = change
     assert old in GOOD
     assert problem in check_workflows.problems(GOOD.replace(old, new))
+
+
+def test_a_workflow_that_cannot_publish_may_run_for_pull_requests():
+    checks = GOOD[:GOOD.index("  publish:")].replace(
+        '  push:\n    tags: ["v*"]', "  pull_request:\n  push:\n    branches: [main]")
+    assert "pull_request" in checks and "id-token" not in checks
+    assert check_workflows.problems(checks) == []
 
 
 def test_the_workflows_of_the_tree_pass():

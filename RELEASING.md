@@ -103,6 +103,16 @@ git push origin main
 
 The dry run builds each crate from its package and uploads nothing.
 
+The push starts the workflow `.github/workflows/ci.yml`. Wait until its
+run passes before you continue:
+
+```sh
+gh run watch --exit-status $(gh run list --workflow ci.yml --branch main --event push --limit 1 --json databaseId --jq '.[0].databaseId')
+```
+
+Its `python` job builds the source distribution and checks it. The tag
+run does the same check in its `sdist-test` job.
+
 ### 4. Optional: run the workflow without publishing
 
 A manual run builds and tests all archives. It publishes nothing. You
@@ -113,9 +123,9 @@ gh workflow run wheels.yml --ref main
 gh run watch --exit-status $(gh run list --workflow wheels.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
 ```
 
-A full run uses about 10 hours of billed Actions minutes. Skip this step
-if the tag run in step 5 is sufficient for you. If the tag run fails,
-nothing is published. You then delete the tag and try again.
+A full run takes about 45 minutes. Skip this step if the tag run in
+step 5 is sufficient for you. If the tag run fails, nothing is
+published. You then delete the tag and try again.
 
 ### 5. Push the tag
 
@@ -329,7 +339,8 @@ The check of the source distribution needs more than 4 GB of memory.
        target/wheels/pltrs-*win_amd64.whl target/wheels/matplotlib-*.whl
    ```
 
-### The workflow file
+### The workflow files
 
-After you change `.github/workflows/wheels.yml`, run
-`python python/tools/check_workflows.py`.
+After you change a file in `.github/workflows/`, run
+`python python/tools/check_workflows.py`. A workflow that publishes must
+run only by hand or at a tag.

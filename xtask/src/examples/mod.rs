@@ -261,7 +261,7 @@ fn check(layout: &Layout, all: &[String], rows: &[Row]) -> Result<Vec<String>, S
     for row in rows {
         let Some(fresh) = &row.image else { continue };
         match catalogue::image(&layout.images(), &row.name) {
-            Some(committed) if compare::same_bytes(fresh, &committed)? => {}
+            Some(committed) if compare::same_picture(fresh, &committed)? => {}
             Some(committed) => problems.push(format!(
                 "{} is out of date: run `cargo xtask examples`",
                 committed.display()

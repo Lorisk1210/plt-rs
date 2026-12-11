@@ -1,6 +1,6 @@
 //! Comparing the images of the examples: pixel by pixel, between the Rust
-//! and the Python version of an example, and byte for byte, between a
-//! fresh rendering and the committed image.
+//! and the Python version of an example, and between a fresh rendering
+//! and the committed image.
 
 use std::fs;
 use std::path::Path;
@@ -35,17 +35,50 @@ pub(super) fn rms(a: &Path, b: &Path) -> Result<f64, String> {
     calculate_rms(&colours(a)?, &colours(b)?).map_err(|err| err.to_string())
 }
 
-/// Whether the files at `a` and `b` hold the same bytes.
-pub(super) fn same_bytes(a: &Path, b: &Path) -> Result<bool, String> {
+/// Whether the files at `a` and `b` hold the same picture: the same
+/// bytes, or PNG images with the same pixels. A PNG names the version of
+/// pltrs in its `Software` text, so a new version changes the bytes of
+/// each image and no pixel.
+pub(super) fn same_picture(a: &Path, b: &Path) -> Result<bool, String> {
     let read = |path: &Path| {
         fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))
     };
-    Ok(read(a)? == read(b)?)
+    if read(a)? == read(b)? {
+        return Ok(true);
+    }
+    let png = |path: &Path| path.extension().is_some_and(|ext| ext == "png");
+    Ok(png(a) && png(b) && colours(a)? == colours(b)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_the_same_under_another_software_text() {
+        use pltrs::figure::PngMetadata;
+        use pltrs::image::{ImsaveOptions, imsave};
+
+        let dir = std::env::temp_dir().join(format!("pltrs-same-picture-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let save = |name: &str, red: u8, software: &str| {
+            let path = dir.join(name);
+            let options = ImsaveOptions {
+                metadata: Some(PngMetadata::default().with("Software", software)),
+                ..ImsaveOptions::default()
+            };
+            let pixels = Grid::from_vec(1, 2, vec![[red, 128, 255], [255, 0, 0]]).unwrap();
+            imsave(&path, pixels, options).unwrap();
+            path
+        };
+        let committed = save("committed.png", 0, "pltrs v0.1.0");
+        let fresh = save("fresh.png", 0, "pltrs v0.1.1");
+        let changed = save("changed.png", 1, "pltrs v0.1.1");
+        assert_ne!(fs::read(&committed).unwrap(), fs::read(&fresh).unwrap());
+        assert!(same_picture(&committed, &fresh).unwrap());
+        assert!(!same_picture(&committed, &changed).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn float_channels_round_to_the_nearest_byte() {

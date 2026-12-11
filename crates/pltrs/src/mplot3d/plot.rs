@@ -27,7 +27,7 @@ impl Axes3D {
     /// let day = |d| DateTime::new(2020, 1, d, 0, 0, 0, 0);
     /// ax.plot(["a", "b", "c"], [1.0, 2.0, 3.0], vec![day(1)?, day(2)?, day(3)?])?;
     /// assert_eq!(ax.xaxis().ticklabels(false)?, ["a", "b", "c"]);
-    /// assert_eq!(ax.zaxis().ticklabels(false)?[0], "01-01 00");
+    /// assert_eq!(ax.zaxis().ticklabels(false)?[0], "Jan-01");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///

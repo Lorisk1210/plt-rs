@@ -111,9 +111,12 @@
 //! [`DateTime`] values make a date axis (chapter [`data`](super::data)).
 //! Its locator and formatter select years, months, days or hours for the
 //! range. A [`ConciseDateFormatter`](crate::dates::ConciseDateFormatter)
-//! writes short labels and moves the year to the end of the axis. A
-//! [`RRuleLocator`](crate::dates::RRuleLocator) uses a calendar rule, for
-//! example the first day of every third month. A
+//! writes short labels and moves the year to the end of the axis. In the
+//! modern look, each date axis has one. In the matplotlib look, a date
+//! axis has the long labels of matplotlib until you set one.
+//!
+//! A [`RRuleLocator`](crate::dates::RRuleLocator) uses a calendar rule,
+//! for example the first day of every third month. A
 //! [`DateFormatter`](crate::dates::DateFormatter) uses a `strftime`
 //! pattern.
 //!
@@ -181,7 +184,7 @@
 //! let ax = Figure::new().subplot();
 //! ax.plot(readings, [3.0, 4.0, 4.5, 4.0, 3.0, 2.0])?;
 //! assert_eq!(ax.xaxis().units(), Some(Unit::new(zurich)));
-//! assert_eq!(ax.xaxis().ticklabels(false)?[..3], ["03-30 13", "03-30 14", "03-30 15"]);
+//! assert_eq!(ax.xaxis().ticklabels(false)?[..3], ["13:00", "14:00", "15:00"]);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -190,7 +193,8 @@
 //! Without a zone, an axis uses the setting `timezone` (UTC by default).
 //!
 //! The setting `date.converter` selects automatic or concise labels for
-//! all date axes. [`Axis::set_converter`] selects them for one axis. As in
+//! all date axes. The modern look sets it to `concise`.
+//! [`Axis::set_converter`] selects the labels for one axis. As in
 //! matplotlib, `set_converter` alone does not change the ticks. A later
 //! `axis_date` with a zone gives the axis the ticks of the converter. For
 //! UTC, pass `&TimeZone::Utc`.
@@ -210,8 +214,9 @@
 //!
 //! let ax = Figure::new().subplot();
 //! ax.plot(hours, [3.0, 4.0, 4.5, 4.0, 3.0, 2.0])?;
-//! ax.xaxis().set_converter(DateConverter::Concise)?.axis_date(&zurich);
-//! assert_eq!(ax.xaxis().ticklabels(false)?[..3], ["13:00", "14:00", "15:00"]);
+//! // The labels of the matplotlib look, on this axis only.
+//! ax.xaxis().set_converter(DateConverter::Auto)?.axis_date(&zurich);
+//! assert_eq!(ax.xaxis().ticklabels(false)?[..3], ["03-30 13", "03-30 14", "03-30 15"]);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -224,7 +229,7 @@
 //!
 //! rc::update(|params| {
 //!     params.timezone = "Europe/Zurich".into();
-//!     params.date_converter = DateConverter::Concise;
+//!     params.date_converter = DateConverter::Auto;
 //! });
 //! # rc::restore_startup();
 //! ```

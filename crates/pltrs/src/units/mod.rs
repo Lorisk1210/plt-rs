@@ -56,7 +56,7 @@
 //! let hours = [open, close].map(|local| ZonedDateTime::from_local(local, eastern.clone()));
 //! ax.plot(hours, [1.0, 2.0])?;
 //! assert_eq!(ax.xaxis().units(), Some(Unit::new(eastern)));
-//! assert_eq!(ax.xaxis().ticklabels(false)?[0], "06-01 09");
+//! assert_eq!(ax.xaxis().ticklabels(false)?[0], "09:00");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!

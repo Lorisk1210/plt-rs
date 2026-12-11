@@ -84,7 +84,8 @@ are geometric means over <!--fact:bench.compared-->91 figures.
 pltrs has two looks for figures and windows.
 
 * The modern look is the default. It uses the Inter font, a light grid,
-  no top or right spine, left-aligned titles and constrained layout.
+  no top or right spine, left-aligned titles, short date labels and
+  constrained layout.
 * The matplotlib look draws figures as matplotlib draws them. In this
   look, the PNG output has the same pixels as the matplotlib output.
 

@@ -11,6 +11,7 @@ use pltrs::axes::{
 use pltrs::collections::CollectionProps;
 use pltrs::colorbar::ColorbarOptions;
 use pltrs::contour::{ClabelOptions, ContourOptions, Levels, QuadCoords, QuadField};
+use pltrs::dates::{DateRange, DateTime, TimeDelta};
 use pltrs::figure::Share;
 use pltrs::fonts::FontSize;
 use pltrs::image::{Extent, Origin};
@@ -61,6 +62,7 @@ pub(crate) const CASES: &[FigureCase] = &[
     case("modern/math", "pltrs-modern", math),
     case("modern/inset", "pltrs-modern", inset),
     case("modern/dark_twin", "pltrs-modern-dark", dark_twin),
+    case("modern/dates", "pltrs-modern", dates),
 ];
 
 /// `X = np.linspace(0, 10, 200)`.
@@ -489,5 +491,36 @@ fn dark_twin(fig: &Figure) -> CaseResult {
             .handles([&warm, &wet])
             .loc(AnchorLoc::UpperLeft),
     )?;
+    Ok(())
+}
+
+/// `_visits`: a count that rises and falls over `n` samples.
+fn visits(n: u32) -> Vec<f64> {
+    let span = f64::from(n);
+    (0..n)
+        .map(f64::from)
+        .map(|t| 40.0 + 120.0 * t * (span - t) / (span * span))
+        .collect()
+}
+
+/// A year by day and three days by hour: the sheet's `date.converter:
+/// concise` gives both axes the concise date labels.
+fn dates(fig: &Figure) -> CaseResult {
+    let axs = fig.subplots(2, 1)?;
+    let start = DateTime::new(2024, 1, 1, 0, 0, 0, 0)?;
+    let year = DateRange::new(
+        start,
+        start.checked_add(TimeDelta::from_days(366)?)?,
+        TimeDelta::from_days(1)?,
+    )?;
+    axs[(0, 0)].plot(year, visits(366))?;
+    axs[(0, 0)].set_title("A year, by day");
+    let days = DateRange::new(
+        start,
+        start.checked_add(TimeDelta::from_hours(72))?,
+        TimeDelta::from_hours(1),
+    )?;
+    axs[(1, 0)].plot(days, visits(72))?;
+    axs[(1, 0)].set_title("Three days, by hour");
     Ok(())
 }

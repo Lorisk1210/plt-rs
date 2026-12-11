@@ -105,8 +105,11 @@ pltrs.widgets.radiobuttons.activecolor: 3987e5
 pltrs.widgets.slider.track_color: 33373d
 pltrs.widgets.slider.initcolor: 6b7280
 
-## Legend: no box, the swatches carry identity
-legend.frameon: False
+## Legend: a background in the colour of the axes, with no edge. In empty
+## space the legend shows no box. Over data, the background keeps the
+## labels readable.
+legend.frameon: True
+legend.edgecolor: none
 legend.fontsize: 9.5
 legend.title_fontsize: 10
 legend.handlelength: 1.6

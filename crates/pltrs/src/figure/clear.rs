@@ -29,6 +29,11 @@ impl FigureState {
             node.super_texts = SuperTexts::default();
             node.subplot_params = SubplotParams::from_rc(&crate::rc::params());
         }
+        if frame == self.root {
+            // A `tight_layout` that waits for the end of the layout engine
+            // was for the subplots that went.
+            self.layout.kept_tight = None;
+        }
     }
 }
 

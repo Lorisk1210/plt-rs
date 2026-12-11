@@ -41,6 +41,7 @@ mod error;
 mod located;
 mod mappable;
 mod navigation;
+mod onto_grid;
 mod options;
 mod placement;
 mod remove;
@@ -50,6 +51,7 @@ pub(crate) use ticking::{BoundarySpacing, NormSpacing};
 
 pub use error::ColorbarError;
 pub use mappable::Mappable;
+pub(crate) use onto_grid::onto_grids;
 pub use options::{
     ColorbarAxes, ColorbarFormat, ColorbarOptions, ColorbarTicks, ExtendFrac, ParentAnchor, Spacing,
 };
@@ -149,7 +151,14 @@ impl Figure {
                 Some(spec) if use_gridspec => {
                     placement::make_axes_gridspec_in(fig, parent, &spec, &options)?
                 }
-                _ => placement::make_axes_in(fig, &[parent], &options, constrained)?,
+                spec => {
+                    let made = placement::make_axes_in(fig, &[parent], &options, constrained)?;
+                    // Only the engine kept the colorbar off the grid.
+                    if spec.is_some() && options.use_gridspec {
+                        onto_grid::remember_grid(&made, &options);
+                    }
+                    made
+                }
             },
             Parents::Many(parents) => {
                 placement::make_axes_in(fig, &parents, &options, constrained)?

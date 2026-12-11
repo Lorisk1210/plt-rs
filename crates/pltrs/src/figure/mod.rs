@@ -662,7 +662,46 @@ impl Figure {
     /// Changes the subplot margins and spacing of the figure and its
     /// subfigures, which share them as in matplotlib, and moves every
     /// grid-placed axes accordingly (`fig.subplots_adjust(...)`).
+    ///
+    /// Under `pltrs.subplots_adjust.replace_constrained`, which the modern
+    /// looks set, this ends the constrained layout that
+    /// `figure.constrained_layout.use` gave the figure
+    /// ([`place_by_subplot_params`](Self::place_by_subplot_params)). A
+    /// [`tight_layout`](Self::tight_layout) that the constrained layout
+    /// kept from running runs first. A figure whose program chose its
+    /// layout engine keeps the engine, which places the axes again at the
+    /// next draw.
+    ///
+    /// ```
+    /// use pltrs::gridspec::SubplotOverrides;
+    /// use pltrs::look::FigureLook;
+    /// use pltrs::prelude::*;
+    /// pltrs::rc::replace(FigureLook::Modern.params());
+    /// let fig = Figure::new();
+    /// let ax = fig.subplot();
+    /// fig.subplots_adjust(SubplotOverrides { left: Some(0.3), ..Default::default() })?;
+    /// fig.layout();
+    /// assert!(fig.layout_engine().is_none(), "the margins are the program's now");
+    /// assert_eq!(ax.position().x0(), 0.3);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// When the margins leave no room, or the parameters cannot place a
+    /// grid.
     pub fn subplots_adjust(&self, overrides: SubplotOverrides) -> Result<&Self, GridSpecError> {
+        let yields = (self.state.borrow().layout).yields_to_subplot_params();
+        if yields {
+            let kept_tight = self.state.borrow_mut().end_layout_engine();
+            let params = self.subplot_params();
+            self.state.borrow_mut().set_subplot_params(params)?;
+            if let Some(tight) = kept_tight {
+                // A figure that tight layout cannot fit keeps its
+                // parameters, as after matplotlib's warning.
+                let _ = Self::root_of(&self.state).tight_layout(tight);
+            }
+        }
         let params = self.subplot_params().updated(overrides)?;
         self.state.borrow_mut().set_subplot_params(params)?;
         Ok(self)

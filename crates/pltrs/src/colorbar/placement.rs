@@ -11,7 +11,7 @@ use super::{ColorbarError, ColorbarOptions, ParentAnchor};
 use crate::artist::{ArtistHandle, ArtistId, RawHandle};
 use crate::axes::{Axes, AxesState, AxisName};
 use crate::figure::{Figure, FigureCell};
-use crate::gridspec::{GridSpec, SubplotSpec};
+use crate::gridspec::{GridSpec, GridSpecError, SubplotSpec};
 use crate::layout::ColorbarLayout;
 use crate::mplot3d::Axes3D;
 use crate::orientation::Orientation;
@@ -38,17 +38,17 @@ pub(crate) fn default_ticklocation(orientation: Orientation) -> SpineSide {
 
 /// The defaults of a colorbar location.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct LocationDefaults {
+pub(super) struct LocationDefaults {
     location: SpineSide,
     orientation: Orientation,
     anchor: Anchor,
     panchor: Anchor,
-    pad: f64,
+    pub(super) pad: f64,
 }
 
 impl LocationDefaults {
     /// matplotlib's `_normalize_location_orientation`.
-    fn new(
+    pub(super) fn new(
         location: Option<SpineSide>,
         orientation: Option<Orientation>,
     ) -> Result<Self, ColorbarError> {
@@ -290,6 +290,7 @@ impl<'a> Request<'a> {
             aspect: self.options.aspect,
             pad,
             anchor: self.anchor,
+            grid_pad: None,
         };
         cax.raw()
             .figure_state()
@@ -391,56 +392,90 @@ pub(crate) fn make_axes_gridspec_in(
 ) -> Result<ColorbarCax, ColorbarError> {
     let request = Request::new(options)?;
     let pad = options.pad.unwrap_or(request.defaults.pad);
-    let space = 2.0 * pad / (1.0 - pad);
-    let (fraction, shrink) = (options.fraction, options.shrink);
-    let (ax, ay) = request.anchor.coefficients();
-    let rest = 1.0 - fraction - pad;
-    let (main, colorbar) = match request.defaults.location {
-        location @ (SpineSide::Left | SpineSide::Right) => {
-            let heights = vec![(1.0 - ay) * (1.0 - shrink), shrink, ay * (1.0 - shrink)];
-            let (widths, main_col, cb_col) = if location == SpineSide::Left {
-                (vec![fraction, rest], 1, 0)
-            } else {
-                (vec![rest, fraction], 0, 1)
-            };
-            let grid = GridSpec::nested(
-                spec,
-                3,
-                2,
-                Some(widths),
-                Some(heights),
-                (Some(space), Some(0.0)),
-            )?;
-            (
-                grid.span(0..3, main_col..main_col + 1)?,
-                grid.cell(1, cb_col)?,
-            )
-        }
-        location @ (SpineSide::Top | SpineSide::Bottom) => {
-            let widths = vec![ax * (1.0 - shrink), shrink, (1.0 - ax) * (1.0 - shrink)];
-            let (heights, main_row, cb_row) = if location == SpineSide::Top {
-                (vec![fraction, rest], 1, 0)
-            } else {
-                (vec![rest, fraction], 0, 1)
-            };
-            let grid = GridSpec::nested(
-                spec,
-                2,
-                3,
-                Some(widths),
-                Some(heights),
-                (Some(0.0), Some(space)),
-            )?;
-            (
-                grid.span(main_row..main_row + 1, 0..3)?,
-                grid.cell(cb_row, 1)?,
-            )
-        }
+    let slot = Slot {
+        location: request.defaults.location,
+        fraction: options.fraction,
+        shrink: options.shrink,
+        pad,
+        anchor: request.anchor,
     };
+    let (main, colorbar) = slot.split(spec)?;
     let position = main.position(&figure.subplot_params())?;
     parent.place(position, Some(main));
     let cax = figure.add_subplot_spec(&colorbar)?;
     Ok(request.finish(cax, &[parent], pad))
+}
+
+/// Where a colorbar takes its space in the grid cell of its parent.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Slot {
+    pub(super) location: SpineSide,
+    pub(super) fraction: f64,
+    pub(super) shrink: f64,
+    pub(super) pad: f64,
+    pub(super) anchor: Anchor,
+}
+
+impl Slot {
+    /// The cell of the parent and the cell of the colorbar, in the grid
+    /// that matplotlib's `make_axes_gridspec` nests in `spec`.
+    pub(super) fn split(
+        &self,
+        spec: &SubplotSpec,
+    ) -> Result<(SubplotSpec, SubplotSpec), GridSpecError> {
+        let Self {
+            location,
+            fraction,
+            shrink,
+            pad,
+            anchor,
+        } = *self;
+        let space = 2.0 * pad / (1.0 - pad);
+        let (ax, ay) = anchor.coefficients();
+        let rest = 1.0 - fraction - pad;
+        match location {
+            SpineSide::Left | SpineSide::Right => {
+                let heights = vec![(1.0 - ay) * (1.0 - shrink), shrink, ay * (1.0 - shrink)];
+                let (widths, main_col, cb_col) = if location == SpineSide::Left {
+                    (vec![fraction, rest], 1, 0)
+                } else {
+                    (vec![rest, fraction], 0, 1)
+                };
+                let grid = GridSpec::nested(
+                    spec,
+                    3,
+                    2,
+                    Some(widths),
+                    Some(heights),
+                    (Some(space), Some(0.0)),
+                )?;
+                Ok((
+                    grid.span(0..3, main_col..main_col + 1)?,
+                    grid.cell(1, cb_col)?,
+                ))
+            }
+            SpineSide::Top | SpineSide::Bottom => {
+                let widths = vec![ax * (1.0 - shrink), shrink, (1.0 - ax) * (1.0 - shrink)];
+                let (heights, main_row, cb_row) = if location == SpineSide::Top {
+                    (vec![fraction, rest], 1, 0)
+                } else {
+                    (vec![rest, fraction], 0, 1)
+                };
+                let grid = GridSpec::nested(
+                    spec,
+                    2,
+                    3,
+                    Some(widths),
+                    Some(heights),
+                    (Some(0.0), Some(space)),
+                )?;
+                Ok((
+                    grid.span(main_row..main_row + 1, 0..3)?,
+                    grid.cell(cb_row, 1)?,
+                ))
+            }
+        }
+    }
 }
 
 #[cfg(test)]

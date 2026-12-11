@@ -14,6 +14,8 @@ figure.constrained_layout.h_pad: 0.0833
 figure.constrained_layout.w_pad: 0.0833
 # `tight_layout()` leaves these figures to constrained layout.
 pltrs.tight_layout.keep_constrained: True
+# `subplots_adjust()` ends it: the margins are the program's from then on.
+pltrs.subplots_adjust.replace_constrained: True
 
 ## Type
 font.family: sans-serif

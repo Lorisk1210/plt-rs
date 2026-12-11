@@ -5,7 +5,6 @@ from datetime import date, timedelta
 
 import numpy as np
 
-import pltrs.dates as mdates
 import pltrs.pyplot as plt
 from samples import Samples
 
@@ -21,9 +20,6 @@ fig, ax = plt.subplots(figsize=(7.2, 4.5), layout="constrained")
 ax.plot(days, visits, color="0.75", linewidth=0.8, label="daily")
 ax.plot(days[3:-3], mean, linewidth=2, label="7-day mean")
 ax.axvspan(date(2024, 9, 1), date(2024, 10, 1), color="C1", alpha=0.12, label="campaign")
-locator = mdates.AutoDateLocator()
-ax.xaxis.set_major_locator(locator)
-ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
 ax.set_title("Daily visits to the website")
 ax.set_ylabel("visits")
 ax.legend(loc="upper center", ncols=3)

@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use pltrs::dates::{AutoDateLocator, ConciseDateFormatter, DateRange, DateTime, TimeDelta};
+use pltrs::dates::{DateRange, DateTime, TimeDelta};
 use pltrs::layout::LayoutEngine;
 use pltrs::offsetbox::AnchorLoc;
 use pltrs::prelude::*;
@@ -56,9 +56,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .set_color("C1")
         .set_alpha(Some(0.12))
         .set_label("campaign");
-    ax.xaxis()
-        .set_major_locator(AutoDateLocator::new())
-        .set_major_formatter(ConciseDateFormatter::new());
     ax.set_title("Daily visits to the website");
     ax.set_ylabel("visits");
     ax.legend(

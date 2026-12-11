@@ -66,7 +66,8 @@ With `--check`, the command writes the Rust images to
 `target/examples/rust/` and fails in these cases:
 
 * An example does not run in Rust, under matplotlib or under pltrs.
-* An image in `images/` differs from what its Rust example draws now.
+* An image in `images/` has other pixels than its Rust example draws
+  now. The text in the files, such as the version of pltrs, can differ.
 * This page does not link the image or a source of an example.
 * `images/` holds an image that belongs to no example.
 * The Rust and matplotlib images of an example differ by an RMS above
@@ -226,8 +227,8 @@ The "peaks" function as a surface colored by height, with a colorbar.
 
 ### Time series with dates
 
-Daily visits to a website for a year, with the 7-day mean, a marked
-campaign and the concise date formatter on the x axis.
+Daily visits to a website for a year, with the 7-day mean and a marked
+campaign. The modern look gives the x axis the concise date labels.
 
 ![Time series with dates](images/time_series.png)
 

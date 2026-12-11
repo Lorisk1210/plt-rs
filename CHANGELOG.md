@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
+## <!--fact:version-->0.1.2 (2026-12-11)
 
+All changes are in the modern look. The matplotlib look did not change.
+
+### Figures
+
+* Legends have a background in the color of the axes, with no edge
+  (`legend.frameon: True`, `legend.edgecolor: none`). Before, a legend
+  had no background, and its labels were hard to read on top of data.
+* Date axes use the concise date labels (`date.converter: concise`). A
+  tick shows only the part of the date that changes, for example `Mar`
+  or `12:00`. Set `rcParams["date.converter"]` to `"auto"` to get the
+  matplotlib labels.
 * pltrs (Python) draws these marks in the ink color of the look, as
   pltrs (Rust) does: quiver arrows, the error bars of bar charts, size
   bars, the markers of size legends and the marks of check and radio
@@ -12,11 +23,32 @@
   frame. Before, a button of the dark look had light text on a light
   face.
 * The cursor of a text box has the ink color of the look.
+
+### Layout
+
+* `subplots_adjust` ends the constrained layout that the look gave the
+  figure. The subplot parameters then place the subplots, as in
+  matplotlib. Before, pltrs (Python) gave the matplotlib warning and did
+  not move the subplots, and pltrs (Rust) moved them back at the next
+  draw. Axes that a program added with `fig.add_axes` could then cover
+  the subplots.
+* `tight_layout()` followed by `subplots_adjust(...)` gives the
+  matplotlib result.
+* A layout engine that the program chose stays, as in matplotlib.
+* The pltrs-only parameter `pltrs.subplots_adjust.replace_constrained`
+  controls this behavior. The modern looks set it.
+* pltrs (Rust) has the new method `Figure::place_by_subplot_params`. It
+  removes the layout engine and places the subplots by the subplot
+  parameters.
+
+### Other changes
+
 * In pltrs (Python), `style.use("default")` also sets the `pltrs.*`
   parameters to their defaults, as in pltrs (Rust).
-* The matplotlib look did not change.
+* The README and the page of the crate on docs.rs show four figures of
+  the examples.
 
-## <!--fact:version-->0.1.1 (2026-11-23)
+## 0.1.1 (2026-11-23)
 
 * The documentation is shorter and uses Simplified Technical English.
   This includes the README, the API documentation on docs.rs and the

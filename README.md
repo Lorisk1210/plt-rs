@@ -140,7 +140,7 @@ pip install pltrs matplotlib-*.whl
 pip install pandas seaborn
 ```
 
-The version of the alias package is <!--fact:alias.version-->`3.11.2+pltrs.0.1.1`.
+The version of the alias package is <!--fact:alias.version-->`3.11.2+pltrs.0.1.2`.
 pip accepts it for a requirement such as `matplotlib>=3.4` and does not
 download matplotlib.
 

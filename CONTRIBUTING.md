@@ -523,6 +523,25 @@ Inside `python/pltrs`, modules import each other with relative imports.
 The toolkits and `pylab.py` import `pltrs` by name, because the suite
 loads them as top-level packages.
 
+## Checks on GitHub
+
+The workflow `.github/workflows/ci.yml` runs for each pull request and
+each push to `main`. It has four jobs:
+
+* `lint` runs clippy for Linux, macOS and Windows.
+* `test` runs `cargo fmt --all --check` and `cargo test --workspace`.
+* `spec` runs `cargo xtask spec` and `cargo xtask figures`.
+* `python` builds pltrs (Python) from the source distribution. It then
+  runs `python/tools/check_dist.py --install`, which runs the smoke tests
+  of `python/tests` against the installed package.
+
+The runners have no display and no TeX. The window tests and the
+`usetex` checks skip there, so run them on your machine.
+
+The workflow does not run the matplotlib suite, the differential tests
+or the library suites. Run them on your machine with the commands of
+this document.
+
 ## Git
 
 The lead integrates and commits. Subagents do not commit and do not

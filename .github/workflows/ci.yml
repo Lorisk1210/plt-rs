@@ -1,0 +1,110 @@
+# The checks of CONTRIBUTING.md, for each pull request and each push to
+# main. No job publishes, and no job needs a secret.
+#
+# * lint: clippy for Linux, macOS and Windows. The macOS and Windows code
+#   compiles on a Linux runner, because clippy does not link.
+# * test: the format check and all tests of the workspace. The runner has
+#   no display and no TeX, so the window tests and the usetex checks
+#   skip. The unit tests of pltrs-python embed the Python of this job.
+# * spec: the probes and the figure facts against the matplotlib goldens
+#   (cargo xtask spec, cargo xtask figures).
+# * python: pltrs (Python) built from the source distribution, installed
+#   in a new venv and checked as the wheels workflow checks it at a tag
+#   (python/tools/check_dist.py --install).
+#
+# The repository is public, so runs on GitHub's standard runners cost
+# nothing.
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a branch stops the run of the push before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  lint:
+    name: Clippy ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the toolchain of rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # A runner builds each crate one time. Incremental data and full debug
+    # information only fill its disk.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The build script of pltrs-python looks for a shared Python 3.14 on
+      # PATH. Without one, the unit tests of that crate are empty.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Test
+        run: cargo test --workspace
+
+  spec:
+    name: Probes and figure facts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Probes
+        run: cargo xtask spec --failures
+      - name: Figure facts
+        run: cargo xtask figures --failures
+
+  python:
+    name: pltrs (Python) from the sdist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Build the sdist and the alias wheel
+        run: |
+          python -m pip install build
+          python -m build --sdist --outdir dist .
+          python -m build --wheel --config-setting distribution=matplotlib --outdir dist .
+      - name: Install the sdist (pip builds it with cargo) and check it
+        run: python python/tools/check_dist.py --install --work "$RUNNER_TEMP/check" dist/*

@@ -4,8 +4,10 @@ running them, with a reader of the YAML they use (block mappings and
 sequences, flow ``[...]`` and ``{...}``, quoted and plain scalars,
 ``|`` blocks, comments) and the rules that matter here:
 
-* they run only when started by hand or by a tag (``workflow_dispatch``,
-  ``push`` of ``tags``): the repository is private and runs cost minutes;
+* they run for ``workflow_dispatch``, ``pull_request`` and ``push`` only,
+  and a ``push`` names its ``tags`` or ``branches``;
+* a workflow with a job that may publish runs only when started by hand
+  or by a tag (``workflow_dispatch``, ``push`` of ``tags``);
 * every job has ``runs-on``, ``timeout-minutes`` and steps, each step
   ``uses`` or ``run``; actions are pinned to a commit (40 hex digits);
 * ``needs`` names jobs that exist, without cycles; ``needs.<job>.outputs``
@@ -26,8 +28,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-#: The events a workflow may run for.
-ALLOWED_EVENTS = {"workflow_dispatch", "push"}
+#: The events a workflow may run for. ``pull_request_target`` is not
+#: among them: it runs for a fork with the permissions of the repository.
+ALLOWED_EVENTS = {"workflow_dispatch", "push", "pull_request"}
 
 #: The contexts a job's ``if`` may use (GitHub's "Contexts" reference).
 JOB_IF_CONTEXTS = {"github", "needs", "vars", "inputs"}
@@ -206,14 +209,26 @@ def _expressions(text):
     return re.findall(r"\$\{\{(.*?)\}\}", text)
 
 
+def _may_publish(job):
+    """Whether *job* can ask for the token that PyPI trusts."""
+    return isinstance(job, dict) and job.get("permissions", {}).get("id-token") == "write"
+
+
 def _trigger_problems(workflow):
+    """What is wrong with the events the workflow runs for."""
     events = workflow.get("on")
     if not isinstance(events, dict):
         return ["'on' is not a mapping of events"]
     found = [f"runs for {event}" for event in events if event not in ALLOWED_EVENTS]
     push = events.get("push")
-    if "push" in events and (not isinstance(push, dict) or set(push) != {"tags"}):
-        found.append("runs for pushes other than of tags")
+    filters = set(push) if isinstance(push, dict) else set()
+    if "push" in events and not (filters and filters <= {"tags", "branches"}):
+        found.append("runs for pushes other than of named tags or branches")
+    if any(_may_publish(job) for job in workflow["jobs"].values()):
+        if "pull_request" in events:
+            found.append("may publish, but runs for pull_request")
+        if "push" in events and filters != {"tags"}:
+            found.append("may publish, but runs for pushes other than of tags")
     return found
 
 
@@ -243,7 +258,7 @@ def _job_problems(name, job, jobs):
                     found.append(f"{name}: no step {step}")
     for step in job.get("steps", []):
         found += [f"{name}: {problem}" for problem in _step_problems(step)]
-    if job.get("permissions", {}).get("id-token") == "write":
+    if _may_publish(job):
         if "environment" not in job or "refs/tags/" not in condition:
             found.append(f"{name}: may publish, but not for tags only in an environment")
     return found

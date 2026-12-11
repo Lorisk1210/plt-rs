@@ -6,6 +6,17 @@
 //! names of matplotlib. Where matplotlib takes keyword arguments, strings and
 //! exceptions, pltrs takes option structs, enums and `Result`s.
 //!
+//! <p align="center">
+//!   <a href="https://github.com/Lorisk1210/plt-rs/blob/main/examples/README.md#line-plot-with-a-legend"><img src="https://raw.githubusercontent.com/Lorisk1210/plt-rs/main/examples/images/line_plot.png" width="49%" alt="Line plot with a legend"></a>
+//!   <a href="https://github.com/Lorisk1210/plt-rs/blob/main/examples/README.md#grouped-bars-with-labels"><img src="https://raw.githubusercontent.com/Lorisk1210/plt-rs/main/examples/images/grouped_bars.png" width="49%" alt="Grouped bars with labels"></a>
+//!   <a href="https://github.com/Lorisk1210/plt-rs/blob/main/examples/README.md#histogram-with-a-density-curve"><img src="https://raw.githubusercontent.com/Lorisk1210/plt-rs/main/examples/images/histogram_density.png" width="49%" alt="Histogram with a density curve"></a>
+//!   <a href="https://github.com/Lorisk1210/plt-rs/blob/main/examples/README.md#contour-and-filled-contour-plot"><img src="https://raw.githubusercontent.com/Lorisk1210/plt-rs/main/examples/images/contours.png" width="49%" alt="Contour and filled contour plot"></a>
+//! </p>
+//!
+//! pltrs drew these figures in the modern look, which is the default. The
+//! [examples](https://github.com/Lorisk1210/plt-rs/blob/main/examples/README.md)
+//! have the code for each figure.
+//!
 //! Add pltrs to your project:
 //!
 //! ```sh

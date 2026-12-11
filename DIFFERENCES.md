@@ -53,6 +53,16 @@ a list allows is in this file.
 * `rcParams` contains the pltrs-only `pltrs.*` parameters in addition to
   the matplotlib parameters. Their defaults do not change the matplotlib
   look.
+* In the modern look, some marks have the ink color of the look
+  (`pltrs.ink`). matplotlib draws these marks black: quiver arrows, wind
+  barbs, the error bars of bar charts, size bars, the markers of size
+  legends, the marks of check and radio buttons and the cursor of text
+  boxes. A color that the program gives applies as given.
+* In the modern look, buttons, text boxes and sliders have the colors of
+  the look (`pltrs.widgets.*`). Buttons, text boxes, check buttons and
+  radio buttons have a frame.
+* `style.use("default")` also sets the `pltrs.*` parameters to their
+  defaults.
 * If a display is available, the default window backend is the pltrs
   backend. See "Windows and backends".
 

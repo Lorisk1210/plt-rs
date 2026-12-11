@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* pltrs (Python) draws these marks in the ink color of the look, as
+  pltrs (Rust) does: quiver arrows, the error bars of bar charts, size
+  bars, the markers of size legends and the marks of check and radio
+  buttons. Before, they were black, also on the dark background of the
+  `pltrs-modern-dark` look.
+* In pltrs (Python), buttons, text boxes and sliders have the colors of
+  the look. Buttons, text boxes, check buttons and radio buttons have a
+  frame. Before, a button of the dark look had light text on a light
+  face.
+* The cursor of a text box has the ink color of the look.
+* In pltrs (Python), `style.use("default")` also sets the `pltrs.*`
+  parameters to their defaults, as in pltrs (Rust).
+* The matplotlib look did not change.
+
 ## <!--fact:version-->0.1.1 (2026-11-23)
 
 * The documentation is shorter and uses Simplified Technical English.

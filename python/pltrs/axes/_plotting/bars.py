@@ -20,6 +20,7 @@ from ._helpers import floats, record_container, wrap, wrap_all
 from .errorbar import _error_bounds
 
 _bars_reference = _lazy_imports.module(globals(), "._bars_reference")
+_look = _lazy_imports.module(globals(), "..._look")
 _quiet_warnings = _lazy_imports.module(globals(), "..._quiet_warnings")
 
 
@@ -425,7 +426,13 @@ class BarsMixin:
             if ezorder is not None:
                 ezorder += 0.01
         error_kw.setdefault('zorder', ezorder)
-        ecolor = kwargs.pop('ecolor', 'k')
+        if 'ecolor' in kwargs:
+            ecolor = kwargs.pop('ecolor')
+        elif xerr is None and yerr is None:
+            ecolor = 'k'
+        else:
+            # matplotlib's black, which the looks replace (`pltrs.ink`).
+            ecolor = _look.color('pltrs.ink', 'k')
         capsize = kwargs.pop('capsize', _rcParams()["errorbar.capsize"])
         error_kw.setdefault('ecolor', ecolor)
         error_kw.setdefault('capsize', capsize)

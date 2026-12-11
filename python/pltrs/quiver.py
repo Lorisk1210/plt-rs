@@ -25,8 +25,8 @@ import numpy as np
 from numpy import ma
 
 from . import _docstring
-from . import (_api, _handles, _lazy_imports, _live_transforms, _own_state, _unusable, _values,
-               cbook, collections as mcollections, colors as mcolors, transforms)
+from . import (_api, _handles, _lazy_imports, _live_transforms, _look, _own_state, _unusable,
+               _values, cbook, collections as mcollections, colors as mcolors, transforms)
 from . import artist as martist
 from ._native import artist as _artist, plotting as _plotting
 
@@ -445,13 +445,15 @@ class Quiver(mcollections.PolyCollection):
     def __init__(self, ax, *args,
                  scale=None, headwidth=3, headlength=5, headaxislength=4.5,
                  minshaft=1, minlength=1, units='width', scale_units=None,
-                 angles='uv', width=None, color='k', pivot='tail', **kwargs):
+                 angles='uv', width=None, color=_look.Fixed('k', 'pltrs.ink'),
+                 pivot='tail', **kwargs):
         """
         The constructor takes one required argument, an Axes
         instance, followed by the args and kwargs described
         by the following pyplot interface documentation:
         %s
         """
+        color = _look.chosen(color)
         # The Axes the arrows are made for, which a key made for them
         # before they are added is made for too.
         self._made_for = ax

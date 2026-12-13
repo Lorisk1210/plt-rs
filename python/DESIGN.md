@@ -3080,8 +3080,11 @@ knows its figures. A figure gives pltrs (Rust) the description of its
 engine (`_native_spec`) when the engine or a parameter changes. The
 layout methods of figures (`tight_layout`, `align_*`, `suptitle`, the
 super-labels, `get_tightbbox`) are the mixins of `_figure_layout`, over
-`_native.figure_layout`. As in matplotlib, constrained layout leaves out
-a `GridSpec` made without a figure.
+`_native.figure_layout`. As in matplotlib, explicit constrained layout
+leaves out a `GridSpec` made without a figure. In the modern looks, the
+default engine places these grids. If one of them sets margins or spacing,
+the subplot parameters place all such grids in the same frame. This keeps
+nested grids and their neighbors together.
 
 pltrs (Rust) solves the grids of constrained layout.
 `ConstrainedLayoutEngine.execute` returns them in its private

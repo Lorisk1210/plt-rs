@@ -135,19 +135,33 @@ impl LayoutTree {
             let sub = self.add_frame(fig, child, sub_grid, Some(spec))?;
             self.frames[index].subfigs.push(sub);
         }
+        let mut axes = Vec::new();
+        let mut manual = false;
         for child in children {
             let Some((spec, in_layout)) = placement(fig, child) else {
                 continue;
             };
-            if let Some(spec) = &spec {
-                self.add_gridspec(spec.gridspec(), grid)?;
+            // Keep the whole arrangement if a grid without a figure sets
+            // margins or spacing. Moving only its siblings can cause overlap.
+            if let Some(cell) = &spec {
+                let grid = cell.gridspec();
+                manual |= !grid.has_figure() && grid.has_explicit_position();
             }
-            self.frames[index].axes.push(Placed {
+            axes.push(Placed {
                 id: child,
                 spec,
                 in_layout,
             });
         }
+        for ax in &mut axes {
+            if manual {
+                ax.spec = ax.spec.take().filter(|cell| cell.gridspec().has_figure());
+            }
+            if let Some(spec) = &ax.spec {
+                self.add_gridspec(spec.gridspec(), grid)?;
+            }
+        }
+        self.frames[index].axes = axes;
         Ok(index)
     }
 
@@ -222,9 +236,7 @@ fn placement(fig: &FigureState, id: ArtistId) -> Option<(Option<SubplotSpec>, bo
     };
     let placed = spec.filter(|spec| {
         let grid = spec.gridspec();
-        grid.in_layout()
-            && (grid.has_figure()
-                || (fig.layout.places_grids_without_figure() && !grid.has_explicit_position()))
+        grid.in_layout() && (grid.has_figure() || fig.layout.places_grids_without_figure())
     });
     Some((placed, in_layout))
 }

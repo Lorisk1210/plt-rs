@@ -233,10 +233,12 @@ def test_a_gridspec_made_without_a_figure_is_laid_out(modern):
         lambda fig: _wide_over_narrow(fig, GridSpec(2, 2)))
 
 
-def test_grids_nested_in_a_gridspec_without_a_figure_are_laid_out(modern):
+@pytest.mark.parametrize("spacing", [{}, {"hspace": 0}, {"hspace": 0.4}])
+def test_grids_nested_in_a_gridspec_without_a_figure_are_laid_out(modern, spacing):
+    """Both columns use the same layout, even with manual spacing."""
     def nested(fig, figure):
         outer = GridSpec(1, 2, figure=figure)
-        inner = GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[0, 1])
+        inner = GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[0, 1], **spacing)
         axes = [fig.add_subplot(outer[0, 0]), fig.add_subplot(inner[0, 0]),
                 fig.add_subplot(inner[1, 0])]
         for ax in axes:
@@ -244,8 +246,14 @@ def test_grids_nested_in_a_gridspec_without_a_figure_are_laid_out(modern):
         fig.savefig(io.BytesIO())
         return axes
 
-    fig, expected = plt.figure(), plt.figure()
-    assert _bounds(*nested(fig, None)) == _bounds(*nested(expected, expected))
+    if spacing:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=NO_GRIDS)
+            actual = _bounds(*nested(plt.figure(), None))
+        assert actual == _by_subplot_params(lambda fig: nested(fig, None))
+    else:
+        fig, expected = plt.figure(), plt.figure()
+        assert _bounds(*nested(fig, None)) == _bounds(*nested(expected, expected))
 
 
 def test_a_colorbar_beside_a_gridspec_without_a_figure(modern):

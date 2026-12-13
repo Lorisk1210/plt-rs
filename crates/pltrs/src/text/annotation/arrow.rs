@@ -259,6 +259,9 @@ pub(crate) struct AnnotationArrow {
     patch_b: Option<ArtistId>,
     style: PatchStyle,
     alpha: Option<f64>,
+    gid: Option<String>,
+    url: Option<String>,
+    snap: Option<bool>,
     /// The arrow's own path effects (not the text's): `path.effects` when
     /// it was made, unless given.
     path_effects: Vec<PathEffect>,
@@ -278,6 +281,9 @@ pltrs_core::archive_struct!(AnnotationArrow {
     patch_b,
     style,
     alpha,
+    gid,
+    url,
+    snap,
     path_effects,
     sketch,
     dpi_cor,
@@ -285,27 +291,30 @@ pltrs_core::archive_struct!(AnnotationArrow {
 });
 
 impl AnnotationArrow {
-    /// A loose fancy arrow patch with the arrow's look (its arrow and
-    /// connection styles, shrinking, face, edge, alpha and path effects)
-    /// from `(0, 0)` to `(1, 1)` (see `Annotation::arrow_patch`).
+    /// The loose patch and the renderer use the same artist properties.
+    fn apply_to_base(&self, base: &mut ArtistBase) {
+        base.alpha = self.alpha;
+        base.gid.clone_from(&self.gid);
+        base.url.clone_from(&self.url);
+        base.snap = self.snap;
+        base.path_effects.clone_from(&self.path_effects);
+        base.sketch = self.sketch;
+    }
+
+    /// A loose patch from `(0, 0)` to `(1, 1)` with the arrow's properties
+    /// (see `Annotation::arrow_patch`).
     pub(crate) fn to_patch(&self) -> Patch<FancyArrowPatch> {
         let mut shape = FancyArrowPatch::between((0.0, 0.0), (1.0, 1.0));
         shape.spec = self.spec.clone();
         let patch = Patch::loose(shape, PatchProps::default());
         patch.update_style(|style| style.clone_from(&self.style));
-        patch
-            .raw()
-            .set_alpha(self.alpha)
-            .set_path_effects(self.path_effects.clone())
-            .set_sketch_params(self.sketch);
+        patch.raw().with_base_mut(|base| self.apply_to_base(base));
         patch
     }
 
-    /// Takes the look of `patch` (made by [`AnnotationArrow::to_patch`]):
-    /// face, edge, alpha and path effects, and the arrow's build but for
-    /// what the annotation sets anew at every draw, as matplotlib's
-    /// `update_positions` does (the whole simple arrow of the legacy
-    /// `arrowprops`, but its connection style).
+    /// Copies the patch properties that matplotlib's `update_positions`
+    /// leaves unchanged. For legacy arrows, it only keeps the connection
+    /// style from the arrow spec.
     pub(crate) fn restyle_from(&mut self, patch: &Patch<FancyArrowPatch>) {
         let spec = patch.shape().spec;
         match self.placement {
@@ -313,9 +322,14 @@ impl AnnotationArrow {
             Placement::Legacy { .. } => self.spec.connectionstyle = spec.connectionstyle,
         }
         self.style = patch.style();
-        self.alpha = patch.raw().alpha();
-        self.path_effects = patch.raw().path_effects();
-        self.sketch = patch.raw().sketch_params();
+        patch.raw().with_base(|base| {
+            self.alpha = base.alpha;
+            self.gid.clone_from(&base.gid);
+            self.url.clone_from(&base.url);
+            self.snap = base.snap;
+            self.path_effects.clone_from(&base.path_effects);
+            self.sketch = base.sketch;
+        });
     }
 
     /// The arrow `props` describe, styled from `rc`.
@@ -364,6 +378,9 @@ impl AnnotationArrow {
             patch_b,
             style,
             alpha: base.alpha,
+            gid: base.gid,
+            url: base.url,
+            snap: None,
             path_effects: base.path_effects.unwrap_or_else(|| rc.path_effects.clone()),
             sketch: rc_sketch(rc),
             dpi_cor: DrawnDpiCor::default(),
@@ -546,9 +563,7 @@ impl AnnotationArrow {
         };
         let paths = self.display_paths(layout, rc, &target, dpi_cor, start)?;
         let mut base = ArtistBase::default();
-        base.alpha = self.alpha;
-        base.path_effects.clone_from(&self.path_effects);
-        base.sketch = self.sketch;
+        self.apply_to_base(&mut base);
         paint_paths(ctx, &base, &self.style, rc, true, &paths)?;
         Ok(())
     }

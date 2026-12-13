@@ -581,8 +581,6 @@ These features do not work. The test harness runs each one to check it.
 * If a program calls `RendererPgf.draw_tex` directly, pltrs runs TeX on
   the string. matplotlib writes the string into the picture, and the TeX
   of the document typesets it. Saving a figure as PGF is not affected.
-* pltrs accepts `gid`, `url` and `snap` in the `arrowprops` of an
-  annotation, but it does not keep them. In an SVG, the arrow has no id
   or link.
 * pltrs does not draw some state that a program changes in place:
   * the vertices of the path of a step line (`line._path.vertices` of a

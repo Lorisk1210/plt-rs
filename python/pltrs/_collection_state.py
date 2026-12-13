@@ -48,6 +48,16 @@ def _take_offsets(collection, offsets):
         np.ma.filled(np.ma.asarray(offsets, dtype=float), np.nan).reshape(-1, 2), masked)
 
 
+def offsets_differ_natively(offsets):
+    """Whether a native round trip loses data or changes the mask.
+    Rust stores NaN for masked values. `_read_offsets` masks all
+    nonfinite values."""
+    if not isinstance(offsets, np.ma.MaskedArray) or offsets.dtype.kind != "f":
+        return False
+    data = offsets.data
+    return not np.where(np.ma.getmaskarray(offsets), np.isnan(data), np.isfinite(data)).all()
+
+
 def _flat(collection, array):
     """Whether pltrs (Rust) can compare *array* with its own numbers for
     *collection* (`.State.compares`): not for the collections of a 3-D

@@ -3185,7 +3185,10 @@ artists changed through their native objects.
     an empty native figure that the handles can reach. Then
     `RawHandle::restore_figure` fills it in place. Thus the objects of a
     pickle can refer to each other in any order.
-  - Artists pickle their `__dict__`.
+  - Artists pickle their `__dict__` without `_own_state` records. A
+    collection also saves its offsets if the native archive would lose
+    values under the mask or mask an unmasked NaN or infinity.
+    `get_offsets` restores this array on the first read.
   - `Figure` uses matplotlib's `__getstate__` and `__setstate__`: no
     canvas, and `_restore_to_pylab` puts it back into pyplot.
     `_pickling.restore_figure` makes the unpickled state.

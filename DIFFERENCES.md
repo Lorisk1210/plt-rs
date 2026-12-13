@@ -312,8 +312,6 @@ because of a bug. pltrs draws or gives an answer.
   a new draw. pltrs returns the place where it will draw the arrow.
   matplotlib returns the arrow as it was last placed. Before any draw,
   that is its unplaced path from (0, 0) to (1, 1).
-* A scatter read back from a pickle holds NaN under the mask of its
-  offsets. matplotlib keeps the values that the mask hides.
 * A color-mapped scatter can have alphas that do not fit its points. After
   a draw, its edge colors read back as its face colors.
 * A filled contour set can get hatches after it was made. After a draw,

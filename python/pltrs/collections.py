@@ -44,6 +44,11 @@ _state = _lazy_imports.module(globals(), "._collection_state", "_state")
 #: object (`._own_state`): a setter binding a new object forgets the old.
 _OWN = _own_state.RECORDS
 
+#: The attribute of a collection read back from a pickle that holds its
+#: offsets array until `~Collection.get_offsets` first hands it out. Only a
+#: masked array that pltrs (Rust) cannot hold has one.
+_PICKLED_OFFSETS = "_pickled_offsets"
+
 
 def _rcParams():
     """The global rcParams (imported when first needed)."""
@@ -730,13 +735,25 @@ class Collection(mcolorizer.ColorizingArtist):
         """Return the offsets for the collection."""
         if not self._has_offsets():
             return np.zeros((1, 2))
+        pickled = self.__dict__.pop(_PICKLED_OFFSETS, None)
+        if pickled is not None:
+            self._keep_given_offsets(pickled)
         # The collection's own array, as matplotlib's ``_offsets``.
         return _own_state.hand_out(self, _state.OFFSETS)
 
+    def __getstate__(self):
+        state = super().__getstate__()
+        # pltrs (Rust) holds NaN for a masked offset and reads each NaN as
+        # masked. The pickle carries the array when that changes it.
+        if "offsets" in self.__dict__.get(_OWN, ()):
+            offsets = _own_state.hand_out(self, _state.OFFSETS)
+            if _state.offsets_differ_natively(offsets):
+                state[_PICKLED_OFFSETS] = offsets
+        return state
+
     def _keep_given_offsets(self, offsets):
-        """Keep *offsets*, a masked array of floats the collection was made
-        with, as its own: matplotlib's keeps the values its mask hides,
-        where pltrs (Rust) holds NaN."""
+        """Keep the original mask and the values it hides. The native
+        collection stores NaN for masked values."""
         _own_state.keep(self, _state.OFFSETS, offsets)
 
     def _has_offsets(self):
@@ -850,8 +867,11 @@ class Collection(mcolorizer.ColorizingArtist):
         _collections.set_offsets(
             self._native, np.ma.filled(offsets, np.nan).reshape(-1, 2), masked)
         self.__dict__.pop("_offsets_dtype", None)
+        self.__dict__.pop(_PICKLED_OFFSETS, None)
         if _OWN in self.__dict__:
             _own_state.drop(self, "offsets")
+        if masked and _state.offsets_differ_natively(offsets):
+            self._keep_given_offsets(offsets)
 
     def get_pickradius(self):
         return _values.given(self, "pickradius",
@@ -1384,6 +1404,7 @@ class Collection(mcolorizer.ColorizingArtist):
         masked = np.ma.is_masked(offsets)
         _collections.set_offsets(self._native, np.ma.filled(offsets, np.nan), masked)
         self.__dict__.pop("_offsets_dtype", None)
+        self.__dict__.pop(_PICKLED_OFFSETS, None)
         if _OWN in self.__dict__:
             _own_state.drop(self, "offsets")
         self.stale = True

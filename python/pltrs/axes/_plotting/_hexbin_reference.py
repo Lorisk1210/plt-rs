@@ -11,6 +11,7 @@ import numpy as np
 
 from ... import _api, cbook, collections as mcoll, colors as mcolors
 from ... import rcParams, transforms as mtransforms
+from .. import _failed_calls
 
 
 def hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap, norm,
@@ -206,7 +207,8 @@ def hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap, norm,
             ("x", x, xmin, xmax, xscale, nx),
             ("y", y, ymin, ymax, yscale, 2 * ny),
     ]:
-
+        # If the reducer fails, matplotlib keeps the collections it added.
+        _failed_calls.keep_added(axes)
         if zscale == "log":
             bin_edges = np.geomspace(zmin, zmax, nbins + 1)
         else:
@@ -237,12 +239,21 @@ def hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap, norm,
         bar = mcoll.PolyCollection(
             verts, transform=trans, edgecolors="face")
         bar.set_array(values)
-        bar.set_cmap(cmap)
-        bar.set_norm(norm)
-        bar.set_alpha(alpha)
-        bar._made_with(kwargs)
+        style_bar(bar, cmap, norm, alpha, kwargs)
         bars.append(axes.add_collection(bar, autolim=False))
 
+    attach_marginals(collection, bars)
+    return collection
+
+
+def style_bar(bar, cmap, norm, alpha, kwargs):
+    bar.set_cmap(cmap)
+    bar.set_norm(norm)
+    bar.set_alpha(alpha)
+    bar._made_with(kwargs)
+
+
+def attach_marginals(collection, bars):
     collection.hbar, collection.vbar = bars
 
     def on_changed(collection):
@@ -252,5 +263,3 @@ def hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap, norm,
         collection.vbar.set_clim(collection.get_clim())
 
     collection.callbacks.connect('changed', on_changed)
-
-    return collection

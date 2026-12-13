@@ -31,8 +31,6 @@ def _reduction(function, C):
     """Return a native reduction name or adapt the callback for hexagons."""
     if function in _REDUCTIONS:
         return _REDUCTIONS[function]
-    if C is None:
-        return function
     kind = np.asarray(C).dtype.type
     return lambda values: function(list(values.astype(kind)))
 
@@ -107,6 +105,17 @@ def _hist2d_through_pcolormesh(axes, x, y, bins, range, density, weights, cmin, 
     return h, xedges, yedges, pc
 
 
+def _native_marginals(axes, native):
+    # Rust adds the x and y bars immediately after the hexagons. Register
+    # both as PolyCollections before an add_collection override can read them.
+    from ... import _handles
+    from ..._native import artist as _artist
+    natives = _plotting.get_collections(axes._native)
+    key = _artist.id(native)
+    index = next(i for i, item in enumerate(natives) if _artist.id(item) == key)
+    return _handles.wrap_all(natives[index + 1:index + 3], mcoll.PolyCollection, axes._figure)
+
+
 def _native_hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap,
                    norm, vmin, vmax, alpha, linewidths, edgecolors,
                    reduce_C_function, mincnt, marginals, colorizer, kwargs):
@@ -148,6 +157,8 @@ def _native_hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap,
         (gridsize, bins, (xscale, yscale), extent,
          None if mincnt is None else int(mincnt)),
         mapping, bool(marginals))
+    if marginals:
+        bars = _native_marginals(axes, native)
     collection = wrap(axes, native, mcoll.PolyCollection)
     if bins is None:
         collection._attach_native_mapping(colorizer=made)
@@ -165,6 +176,12 @@ def _native_hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap,
     collection._internal_update(
         {'alpha': alpha, 'linewidths': linewidths, 'edgecolors': edgecolors})
     collection._made_with(kwargs)
+    if marginals:
+        from .. import _program_adds
+        for bar in bars:
+            _hexbin_reference.style_bar(bar, cmap, norm, alpha, kwargs)
+            _program_adds.announce(axes, bar)
+        _hexbin_reference.attach_marginals(collection, bars)
     return collection
 
 
@@ -341,10 +358,9 @@ class Bins2dMixin:
         arguments = (x, y, C, gridsize, bins, xscale, yscale, extent, cmap, norm,
                      vmin, vmax, alpha, linewidths, edgecolors, reduce_C_function,
                      mincnt, marginals, colorizer, kwargs)
-        # A custom reducer gets lists of C scalars for hexagons and arrays
-        # for marginal bars. The native callback gets float64 arrays for both.
-        if (C is not None and marginals
-                and not any(reduce_C_function is f for f in _REDUCTIONS)):
+        # A custom reducer gets lists for hexagons and arrays for bars.
+        # Even without C, it can add collections between the two bars.
+        if marginals and not any(reduce_C_function is f for f in _REDUCTIONS):
             return _hexbin_reference.hexbin(self, *arguments)
         if not _hexbin_plain(gridsize, bins, xscale, yscale, extent, mincnt, colorizer):
             return _hexbin_reference.hexbin(self, *arguments)

@@ -268,14 +268,12 @@ because of a bug. pltrs draws or gives an answer.
 ## Values pltrs computes otherwise
 
 * The numbers that pltrs gives to your code have the matplotlib types.
-  The next four items are the exceptions.
+  The next three items are the exceptions.
 * A transform's `transform_non_affine`, the functions of a scale, and a
   norm receive contiguous copies of arrays. matplotlib gives them column
   views. The values and the writability are the same.
 * The `draw_path` method of a path effect receives the face color as four
   floats. matplotlib passes the color of the patch as the program gave it.
-* With `marginals=True`, the `reduce_C_function` of a hexbin receives
-  arrays. matplotlib gives it lists.
 * For mathtext, `RendererPdf.get_text_width_height_descent` returns
   Python floats. matplotlib returns numpy floats.
 * Some values differ in their last bits. For example, contour label

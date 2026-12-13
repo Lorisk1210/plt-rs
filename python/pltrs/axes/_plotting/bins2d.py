@@ -27,14 +27,11 @@ _REDUCTIONS = {
 }
 
 
-def _reduction(function, C=None, marginals=False):
-    """The reduction *function* as the native side takes it: the name of
-    one pltrs (Rust) has, else the function itself, which matplotlib's
-    hexagons hand lists of the items of *C* (numpy scalars of its type;
-    its marginals hand arrays, as pltrs (Rust) does)."""
+def _reduction(function, C):
+    """Return a native reduction name or adapt the callback for hexagons."""
     if function in _REDUCTIONS:
         return _REDUCTIONS[function]
-    if C is None or marginals:
+    if C is None:
         return function
     kind = np.asarray(C).dtype.type
     return lambda values: function(list(values.astype(kind)))
@@ -143,7 +140,7 @@ def _native_hexbin(axes, x, y, C, gridsize, bins, xscale, yscale, extent, cmap,
             raise ValueError("In extent, ymax must be greater than ymin")
         extent = tuple(map(float, extent))
     # matplotlib reduces values only where there are values to reduce.
-    reduction = (_reduction(reduce_C_function, C, marginals) if C is not None or marginals
+    reduction = (_reduction(reduce_C_function, C) if C is not None or marginals
                  else "mean")
     native = _plotting.hexbin(
         axes._native, (x, y),
@@ -344,6 +341,11 @@ class Bins2dMixin:
         arguments = (x, y, C, gridsize, bins, xscale, yscale, extent, cmap, norm,
                      vmin, vmax, alpha, linewidths, edgecolors, reduce_C_function,
                      mincnt, marginals, colorizer, kwargs)
+        # A custom reducer gets lists of C scalars for hexagons and arrays
+        # for marginal bars. The native callback gets float64 arrays for both.
+        if (C is not None and marginals
+                and not any(reduce_C_function is f for f in _REDUCTIONS)):
+            return _hexbin_reference.hexbin(self, *arguments)
         if not _hexbin_plain(gridsize, bins, xscale, yscale, extent, mincnt, colorizer):
             return _hexbin_reference.hexbin(self, *arguments)
         try:

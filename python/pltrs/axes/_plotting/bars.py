@@ -13,6 +13,7 @@ from ... import patches as mpatches, transforms as mtransforms, units as munits
 from ..._program_classes import takes_any_from_program
 from ..._native import patches as _patches, plotting as _plotting
 from ..._preprocess import _preprocess_data
+from .. import _failed_calls
 from ...container import BarContainer, ErrorbarContainer
 from ... import _lazy_imports
 from ... import _unusable
@@ -162,16 +163,16 @@ def _masked_as_nan(values):
 
 
 def _check_bar_geometry(x, height, width, y, align, orientation):
-    """
-    Fail as matplotlib's ``bar`` fails with geometry that is no numbers:
-    aligning the bars, then making the first bar's rectangle, which adds
-    its extent to its corner.
+    """Check that matplotlib can align and construct each rectangle.
+
+    If a rectangle fails, return the exception and the geometry of the
+    preceding bars. Matplotlib leaves those bars on the Axes.
     """
     if all(map(_numpy_number, (x, height, width, y))):
-        return  # (numbers numpy keeps as such: nothing fails)
+        return None  # (numbers numpy keeps as such: nothing fails)
     x, height, width, y = np.broadcast_arrays(np.atleast_1d(x), height, width, y)
     if not x.size or all(a.dtype.kind in "biuf" for a in (x, height, width, y)):
-        return
+        return None
     left, bottom = x, y
     if align == 'center':
         if orientation == 'vertical':
@@ -188,7 +189,31 @@ def _check_bar_geometry(x, height, width, y, align, orientation):
                 raise TypeError(f'the dtypes of parameters y ({y.dtype}) '
                                 f'and height ({height.dtype}) '
                                 f'are incompatible') from e
-    _ = left[0] + width[0], bottom[0] + height[0]
+    # Only the elements of an object array can differ in type.
+    mixed = any(a.dtype == object for a in (left, bottom, width, height))
+    for i in range(len(x) if mixed else 1):
+        try:
+            _ = left[i] + width[i], bottom[i] + height[i]
+        except Exception as error:
+            return error, zip(left[:i], bottom[:i], width[:i], height[:i])
+    return None
+
+
+def _keep_bar(axes, orientation, geometry, style, kwargs):
+    """Add a rectangle before a later bar fails, as in matplotlib's bar loop."""
+    left, bottom, width, height = geometry
+    face, edge, linewidth, hatch, label = style
+    patch = mpatches.Rectangle(
+        (left, bottom), width, height, facecolor=face, edgecolor=edge,
+        linewidth=linewidth, label=label, hatch=hatch)
+    patch._internal_update(kwargs)
+    _patches.set_shared_rectangle_steps(100)
+    if orientation == 'vertical':
+        patch.sticky_edges.y.append(bottom)
+    else:
+        patch.sticky_edges.x.append(left)
+    axes.add_patch(patch)
+    _failed_calls.keep_added(axes)
 
 
 def _plain_groups(heights, positions, colors):
@@ -493,7 +518,6 @@ class BarsMixin:
                                       "'linewidth'", "'hatch'"]):
                 message = message.replace(f"arg {i}", name)
             raise ValueError(message) from e
-        _check_bar_geometry(x, listed[1], listed[0], y, align, orientation)
         n = int(np.prod(n)) if n else 1
 
         if not isinstance(label, str) and np.iterable(label):
@@ -518,6 +542,19 @@ class BarsMixin:
         # A bar of no hatch among hatched ones keeps its place.
         hatches = ([] if hatch is None
                    else ["" if h is None else str(h) for h in np.atleast_1d(hatch)])
+
+        refused = _check_bar_geometry(x, listed[1], listed[0], y, align, orientation)
+        if refused is not None:
+            error, rectangles = refused
+            if log:
+                scale = self.set_yscale if orientation == 'vertical' else self.set_xscale
+                scale('log', nonpositive='clip')
+            styles = map(itertools.cycle, (
+                facecolors, edgecolors or [None], linewidths or [None],
+                np.atleast_1d(hatch), patch_labels or ['_nolegend_']))
+            for geometry, *style in zip(rectangles, *styles):
+                _keep_bar(self, orientation, geometry, style, kwargs)
+            raise error
 
         errors = {}
         if xerr is not None or yerr is not None:
@@ -727,9 +764,13 @@ class BarsMixin:
         :doc:`/gallery/lines_bars_and_markers/horizontal_barchart_distribution`.
         """
         kwargs.setdefault('orientation', 'horizontal')
-        patches = self.bar(x=left, height=height, width=width, bottom=y,
-                           align=align, data=data, **kwargs)
-        return patches
+        try:
+            return self.bar(x=left, height=height, width=width, bottom=y,
+                            align=align, data=data, **kwargs)
+        except Exception:
+            # The bars that a failing `bar` kept stay here too.
+            _failed_calls.keep_added(self)
+            raise
 
     @_preprocess_data()
     @_docstring.interpd

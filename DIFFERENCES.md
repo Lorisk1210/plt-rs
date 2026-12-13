@@ -482,7 +482,6 @@ names work as in matplotlib, with these exceptions:
 * `axvline(np.ma.masked)` warns "converting a masked element to nan" once.
   matplotlib warns four times.
 * pltrs draws some data that matplotlib refuses:
-  * `None` among `bar` heights. matplotlib raises `TypeError`.
   * `datetime64` values whose converter the program removed from
     `matplotlib.units.registry`. matplotlib raises the numpy
     `DTypePromotionError`.

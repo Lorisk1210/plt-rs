@@ -254,18 +254,40 @@ impl Appearance {
 
     /// This appearance with the choices of the variables `var` returns.
     fn with_vars(self, var: impl Fn(&str) -> Option<String>) -> Result<Self, LookError> {
-        let mut appearance = self;
+        let mut first_error = None;
+        let appearance = self.apply_vars(var, |variable, err| {
+            first_error.get_or_insert_with(|| LookError {
+                value: format!("{variable}={}", err.value),
+                ..err
+            });
+        });
+        first_error.map_or(Ok(appearance), Err)
+    }
+
+    fn apply_vars(
+        mut self,
+        var: impl Fn(&str) -> Option<String>,
+        mut report: impl FnMut(&str, LookError),
+    ) -> Self {
         if let Some(both) = var("PLTRS_LOOK") {
-            appearance.figures = labelled("PLTRS_LOOK", both.parse())?;
-            appearance.chrome = labelled("PLTRS_LOOK", both.parse())?;
+            match (both.parse(), both.parse()) {
+                (Ok(figures), Ok(chrome)) => self = Self { figures, chrome },
+                (Err(err), _) | (_, Err(err)) => report("PLTRS_LOOK", err),
+            }
         }
         if let Some(figures) = var("PLTRS_FIGURE_LOOK") {
-            appearance.figures = labelled("PLTRS_FIGURE_LOOK", figures.parse())?;
+            match figures.parse() {
+                Ok(look) => self.figures = look,
+                Err(err) => report("PLTRS_FIGURE_LOOK", err),
+            }
         }
         if let Some(chrome) = var("PLTRS_CHROME_LOOK") {
-            appearance.chrome = labelled("PLTRS_CHROME_LOOK", chrome.parse())?;
+            match chrome.parse() {
+                Ok(look) => self.chrome = look,
+                Err(err) => report("PLTRS_CHROME_LOOK", err),
+            }
         }
-        Ok(appearance)
+        self
     }
 }
 
@@ -274,14 +296,6 @@ impl Default for Appearance {
     fn default() -> Self {
         Self::MODERN
     }
-}
-
-/// `result` with its error naming the environment variable it came from.
-fn labelled<L>(variable: &'static str, result: Result<L, LookError>) -> Result<L, LookError> {
-    result.map_err(|err| LookError {
-        value: format!("{variable}={}", err.value),
-        ..err
-    })
 }
 
 /// A name that is not a look.
@@ -342,7 +356,7 @@ pub fn set_default(default: Appearance) {
 /// `default` with the choices of the variables `var` returns, unknown
 /// values ignored.
 fn from_environment(default: Appearance, var: impl Fn(&str) -> Option<String>) -> Appearance {
-    default.with_vars(var).unwrap_or(default)
+    default.apply_vars(var, |_, _| {})
 }
 
 /// Chooses the appearance for the whole program. When the figure look
@@ -436,6 +450,31 @@ mod tests {
     }
 
     #[test]
+    fn startup_ignores_only_the_invalid_variable() {
+        let modern = Appearance::MODERN;
+        let matplotlib = Appearance::MATPLOTLIB;
+        let mixed = Appearance {
+            figures: FigureLook::Modern,
+            chrome: ChromeLook::Matplotlib,
+        };
+        let bad_chrome = vars(&[("PLTRS_LOOK", "matplotlib"), ("PLTRS_CHROME_LOOK", "x")]);
+        assert_eq!(from_environment(modern, bad_chrome), matplotlib);
+
+        let bad_figure = vars(&[
+            ("PLTRS_LOOK", "modern"),
+            ("PLTRS_FIGURE_LOOK", "x"),
+            ("PLTRS_CHROME_LOOK", "matplotlib"),
+        ]);
+        assert_eq!(from_environment(matplotlib, bad_figure), mixed);
+
+        let bad_shared = vars(&[
+            ("PLTRS_LOOK", "modern-dark"),
+            ("PLTRS_CHROME_LOOK", "matplotlib"),
+        ]);
+        assert_eq!(from_environment(modern, bad_shared), mixed);
+    }
+
+    #[test]
     fn unknown_looks_are_reported_with_their_variable() {
         let err = Appearance::MODERN
             .with_vars(vars(&[("PLTRS_CHROME_LOOK", "modern-dark")]))
@@ -445,10 +484,15 @@ mod tests {
             "unknown look \"PLTRS_CHROME_LOOK=modern-dark\" (expected modern, matplotlib)"
         );
         // `modern-dark` is a figure look only.
-        assert!(
-            Appearance::MODERN
-                .with_vars(vars(&[("PLTRS_LOOK", "modern-dark")]))
-                .is_err()
+        let err = Appearance::MODERN
+            .with_vars(vars(&[
+                ("PLTRS_LOOK", "modern-dark"),
+                ("PLTRS_FIGURE_LOOK", "x"),
+            ]))
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "unknown look \"PLTRS_LOOK=modern-dark\" (expected modern, matplotlib)"
         );
         assert!("classic".parse::<FigureLook>().is_err());
     }

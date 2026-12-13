@@ -23,6 +23,8 @@
 //!   constrained layout
 //! * `pltrs.subplots_adjust.replace_constrained`: whether
 //!   `subplots_adjust` ends the constrained layout of the look
+//! * `pltrs.gridspec.constrained_without_figure`: whether automatic layout
+//!   places grids made without a figure, margins or spacing
 //! * `pltrs.mathtext.dejavu_symbols`: the math symbols with Inter
 //!   (display-size sums and integrals, and sans-serif symbols that Inter
 //!   does not have)

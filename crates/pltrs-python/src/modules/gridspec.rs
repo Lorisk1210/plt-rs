@@ -129,9 +129,17 @@ fn locally_modified(grid: GridSpec) -> PyResult<bool> {
 }
 
 /// Sets whether constrained layout places the axes on the grid (not for
-/// a grid made without a figure).
+/// a grid of a custom class).
 fn set_in_layout(grid: GridSpec, in_layout: bool) -> PyResult<()> {
     grid.set_in_layout(in_layout);
+    Ok(())
+}
+
+/// Sets whether the grid was made without a figure (`GridSpec(nrows,
+/// ncols)` with no `figure`). Constrained layout leaves such a grid out,
+/// unless a modern look chose the layout.
+fn set_without_figure(grid: GridSpec, without_figure: bool) -> PyResult<()> {
+    grid.set_without_figure(without_figure);
     Ok(())
 }
 
@@ -236,6 +244,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_overrides", set_overrides)?;
     module.add("locally_modified", locally_modified)?;
     module.add("set_in_layout", set_in_layout)?;
+    module.add("set_without_figure", set_without_figure)?;
     module.add("set_width_ratios", set_width_ratios)?;
     module.add("set_height_ratios", set_height_ratios)?;
     module.add("repr", repr)?;

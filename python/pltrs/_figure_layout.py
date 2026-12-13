@@ -560,9 +560,11 @@ class FigureLayout:
             like padding and margin sizes.  Only used if *layout* is a string.
 
         """
-        # Whether only the rc parameters choose the engine: such
+        # Whether only the rc parameters choose the engine. Such
         # constrained layout can end at `subplots_adjust`
-        # (`_ends_layout_of_look`).
+        # (`_ends_layout_of_look`). In the modern looks it places a
+        # `GridSpec` made without *figure*
+        # (``pltrs.gridspec.constrained_without_figure``).
         self._layout_engine_by_rc = layout is None and not kwargs
         self.__dict__.pop("_kept_tight_layout", None)
         if layout is None:
@@ -572,7 +574,7 @@ class FigureLayout:
                 layout = 'constrained'
             else:
                 self._layout_engine = None
-                _figure.set_layout_engine(self._native, None)
+                _figure.set_layout_engine(self._native, None, False)
                 return
         if layout == 'tight':
             new_layout_engine = TightLayoutEngine(**kwargs)
@@ -595,7 +597,7 @@ class FigureLayout:
             raise ValueError(f"Invalid value for 'layout': {layout!r}")
 
         if new_layout_engine is None:
-            _figure.set_layout_engine(self._native, None)
+            _figure.set_layout_engine(self._native, None, False)
         else:
             new_layout_engine._attach(self)
         self._layout_engine = new_layout_engine

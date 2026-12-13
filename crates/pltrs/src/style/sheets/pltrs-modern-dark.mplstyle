@@ -16,6 +16,8 @@ figure.constrained_layout.w_pad: 0.0833
 pltrs.tight_layout.keep_constrained: True
 # `subplots_adjust()` ends it: the margins are the program's from then on.
 pltrs.subplots_adjust.replace_constrained: True
+# Place grids made without a figure, margins or spacing.
+pltrs.gridspec.constrained_without_figure: True
 
 ## Type
 font.family: sans-serif

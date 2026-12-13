@@ -355,9 +355,13 @@ impl FromPy<'_> for EngineSpec {
 }
 
 /// Gives the figure the layout engine `engine` (`None`: none, or a
-/// placeholder for the engine it had; `set_layout_engine`).
-fn set_layout_engine(figure: Figure, engine: Option<EngineSpec>) -> PyResult<()> {
-    figure.set_layout_engine(engine.map(|spec| spec.0))?;
+/// placeholder for the engine it had; `set_layout_engine`). `by_rc` says
+/// that the rc parameters chose the engine (`set_layout_engine(None)`).
+fn set_layout_engine(figure: Figure, engine: Option<EngineSpec>, by_rc: bool) -> PyResult<()> {
+    match engine {
+        Some(spec) if by_rc => figure.set_layout_engine_by_rc(spec.0)?,
+        engine => figure.set_layout_engine(engine.map(|spec| spec.0))?,
+    };
     Ok(())
 }
 

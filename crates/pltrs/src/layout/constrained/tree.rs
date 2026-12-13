@@ -220,7 +220,13 @@ fn placement(fig: &FigureState, id: ArtistId) -> Option<(Option<SubplotSpec>, bo
         Some(axes) => (axes.subplot_spec.clone(), axes.base().in_layout),
         None => crate::mplot3d::axes3d_placement(&fig.store, id)?,
     };
-    Some((spec.filter(|spec| spec.gridspec().in_layout()), in_layout))
+    let placed = spec.filter(|spec| {
+        let grid = spec.gridspec();
+        grid.in_layout()
+            && (grid.has_figure()
+                || (fig.layout.places_grids_without_figure() && !grid.has_explicit_position()))
+    });
+    Some((placed, in_layout))
 }
 
 /// The grid cell of the 2-D or 3-D axes `id`, if it has one.

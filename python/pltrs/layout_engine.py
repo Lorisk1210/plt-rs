@@ -122,7 +122,10 @@ class LayoutEngine:
         from ._native import figure as _figure
         in_python = self._executes_in_python() or self._lays_out_kept_grids(fig)
         _figure.set_layout_engine(
-            fig._native, self._placeholder_spec() if in_python else self._native_spec())
+            fig._native, self._placeholder_spec() if in_python else self._native_spec(),
+            # Whether only the rc parameters chose the engine. The modern
+            # looks then lay out more (`.Figure.set_layout_engine`).
+            bool(fig.__dict__.get("_layout_engine_by_rc")))
         # An engine of the program's may not have run this class' __init__.
         self.__dict__.setdefault("_figures", weakref.WeakSet()).add(fig)
         if in_python:

@@ -33,6 +33,9 @@ struct GridData {
     parent: Option<SubplotSpec>,
     /// Whether constrained layout places the axes on the grid.
     in_layout: Cell<bool>,
+    /// Whether the grid was made without a figure
+    /// ([`GridSpec::set_without_figure`]).
+    without_figure: Cell<bool>,
 }
 
 pltrs_core::archive_struct!(GridData {
@@ -42,7 +45,8 @@ pltrs_core::archive_struct!(GridData {
     height_ratios,
     overrides,
     parent,
-    in_layout
+    in_layout,
+    without_figure
 } check GridData::valid);
 
 impl GridData {
@@ -115,15 +119,36 @@ impl GridSpec {
                 overrides: Cell::new(overrides),
                 parent,
                 in_layout: Cell::new(true),
+                without_figure: Cell::new(false),
             }),
         })
     }
 
-    /// Sets whether constrained layout places the axes on the grid, as it
-    /// does by default; matplotlib leaves out the grids made without a
-    /// figure (`GridSpec(nrows, ncols)` with no `figure`).
+    /// Excludes the grid and its nested grids from constrained layout
+    /// when `in_layout` is false.
     pub fn set_in_layout(&self, in_layout: bool) {
         self.data.in_layout.set(in_layout);
+    }
+
+    /// Marks a grid created without the `figure` argument in Python.
+    /// Only the automatic layout of the modern looks places such grids.
+    pub fn set_without_figure(&self, without_figure: bool) {
+        self.data.without_figure.set(without_figure);
+    }
+
+    pub(crate) fn has_figure(&self) -> bool {
+        !self.data.without_figure.get()
+            && self
+                .parent()
+                .is_none_or(|cell| cell.gridspec().has_figure())
+    }
+
+    /// Keep explicit margins and spacing, including a gap of zero.
+    pub(crate) fn has_explicit_position(&self) -> bool {
+        self.overrides() != SubplotOverrides::default()
+            || self
+                .parent()
+                .is_some_and(|cell| cell.gridspec().has_explicit_position())
     }
 
     /// Whether constrained layout places the axes on the grid: unless it

@@ -8,8 +8,14 @@ program did not choose that layout, so ``subplots_adjust`` ends it
 (``pltrs.subplots_adjust.replace_constrained``). The figure then behaves
 as a figure that never had a layout engine. A layout engine that the
 program chose stays, as in matplotlib.
+
+matplotlib leaves a ``GridSpec`` made without ``figure`` out of
+constrained layout and warns. The constrained layout of the modern looks
+places it (``pltrs.gridspec.constrained_without_figure``). A layout engine
+that the program chose leaves it out, as in matplotlib.
 """
 
+import io
 import pickle
 import warnings
 
@@ -17,6 +23,7 @@ import numpy as np
 import pytest
 
 import pltrs.pyplot as plt
+from pltrs.gridspec import GridSpec, GridSpecFromSubplotSpec
 from pltrs.layout_engine import ConstrainedLayoutEngine, PlaceHolderLayoutEngine
 
 NOT_CALLING = "not calling subplots_adjust"
@@ -190,3 +197,118 @@ def test_a_pickled_figure_remembers_who_chose_its_layout(modern):
     chosen = pickle.loads(pickle.dumps(plt.figure(layout="constrained")))
     with pytest.warns(UserWarning, match=NOT_CALLING):
         chosen.subplots_adjust(left=0.3)
+
+
+NO_GRIDS = "There are no gridspecs with layoutgrids"
+
+
+def _wide_over_narrow(fig, gridspec):
+    """A wide Axes over a narrow one on the 2 by 2 grid *gridspec*, each
+    with a title, drawn into a file."""
+    axes = [fig.add_subplot(gridspec[0, :]), fig.add_subplot(gridspec[1, 0])]
+    for ax in axes:
+        ax.set_title("title")
+    fig.savefig(io.BytesIO())
+    return axes
+
+
+def _by_subplot_params(make):
+    """The bounds of the Axes that *make* adds, in a figure without a
+    layout engine."""
+    with _without_engine():
+        return _bounds(*make(plt.figure()))
+
+
+def test_a_gridspec_made_without_a_figure_is_laid_out(modern):
+    """``GridSpec(2, 2)`` takes part as ``GridSpec(2, 2, figure=fig)``
+    does, and the draw gives no warning."""
+    fig = plt.figure()
+    wide, narrow = _wide_over_narrow(fig, GridSpec(2, 2))
+    expected = plt.figure()
+    assert _bounds(wide, narrow) == _bounds(
+        *_wide_over_narrow(expected, GridSpec(2, 2, figure=expected)))
+    # The lower title is clear of the tick labels of the upper Axes.
+    assert narrow.title.get_window_extent().y1 < wide.get_tightbbox().y0
+    assert _bounds(wide, narrow) != _by_subplot_params(
+        lambda fig: _wide_over_narrow(fig, GridSpec(2, 2)))
+
+
+def test_grids_nested_in_a_gridspec_without_a_figure_are_laid_out(modern):
+    def nested(fig, figure):
+        outer = GridSpec(1, 2, figure=figure)
+        inner = GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[0, 1])
+        axes = [fig.add_subplot(outer[0, 0]), fig.add_subplot(inner[0, 0]),
+                fig.add_subplot(inner[1, 0])]
+        for ax in axes:
+            ax.set_title("title")
+        fig.savefig(io.BytesIO())
+        return axes
+
+    fig, expected = plt.figure(), plt.figure()
+    assert _bounds(*nested(fig, None)) == _bounds(*nested(expected, expected))
+
+
+def test_a_colorbar_beside_a_gridspec_without_a_figure(modern):
+    def image_and_colorbar(fig, gridspec):
+        ax = fig.add_subplot(gridspec[0, 0])
+        colorbar = fig.colorbar(ax.imshow(np.arange(12.0).reshape(3, 4)), ax=ax)
+        fig.savefig(io.BytesIO())
+        return ax, colorbar.ax
+
+    fig, expected = plt.figure(), plt.figure()
+    ax, cax = image_and_colorbar(fig, GridSpec(1, 1))
+    assert _bounds(ax, cax) == _bounds(
+        *image_and_colorbar(expected, GridSpec(1, 1, figure=expected)))
+    assert ax.get_position().x1 < cax.get_position().x0
+
+
+@pytest.mark.parametrize("choose", [
+    lambda: plt.figure(layout="constrained"),
+    lambda: plt.figure(constrained_layout=True),
+    lambda: plt.figure().set_layout_engine("constrained"),
+    lambda: plt.figure().set_layout_engine(ConstrainedLayoutEngine()),
+])
+def test_a_chosen_engine_leaves_out_a_gridspec_without_a_figure(choose):
+    """As in matplotlib: the draw warns, and the subplot parameters place
+    the Axes."""
+    with plt.style.context("pltrs-modern"):
+        choose()
+        with pytest.warns(UserWarning, match=NO_GRIDS):
+            axes = _wide_over_narrow(plt.gcf(), GridSpec(2, 2))
+        assert _bounds(*axes) == _by_subplot_params(
+            lambda fig: _wide_over_narrow(fig, GridSpec(2, 2)))
+
+
+def test_the_matplotlib_look_leaves_out_a_gridspec_without_a_figure():
+    with plt.rc_context():
+        plt.rcdefaults()
+        plt.rcParams["figure.constrained_layout.use"] = True
+        fig = plt.figure()
+        assert isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine)
+        with pytest.warns(UserWarning, match=NO_GRIDS):
+            axes = _wide_over_narrow(fig, GridSpec(2, 2))
+        assert _bounds(*axes) == _by_subplot_params(
+            lambda fig: _wide_over_narrow(fig, GridSpec(2, 2)))
+
+
+def test_a_pickled_figure_lays_out_its_gridspec_without_a_figure(modern):
+    fig = plt.figure()
+    axes = _wide_over_narrow(fig, GridSpec(2, 2))
+    read = pickle.loads(pickle.dumps(fig))
+    before = _bounds(*axes)
+    assert _bounds(*read.axes) == before
+    for target in (fig, read):
+        target.axes[1].set_xlabel("x")
+        target.savefig(io.BytesIO())
+    assert _bounds(*read.axes) == _bounds(*axes)
+    assert read.axes[1].get_position().y0 > before[1][1]
+
+
+@pytest.mark.parametrize("params", [{"left": 0.35, "right": 0.75}, {"hspace": 0}, {"wspace": 0}])
+def test_a_gridspec_without_a_figure_keeps_explicit_margins_and_spacing(modern, params):
+    def make(fig):
+        return _wide_over_narrow(fig, GridSpec(2, 2, **params))
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=NO_GRIDS)
+        assert _bounds(*make(plt.figure())) == _by_subplot_params(make)

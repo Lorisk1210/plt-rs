@@ -452,8 +452,10 @@ class GridSpec(GridSpecBase):
             _gridspec_kept.native_ratios(self._row_height_ratios, nrows),
             _gridspec_kept.held(given)))
         if figure is None:
-            # Constrained layout only places the grids of a figure.
-            _gridspec.set_in_layout(self._native, False)
+            # Constrained layout only places the grids of a figure, unless
+            # a modern look chose that layout
+            # (``pltrs.gridspec.constrained_without_figure``).
+            _gridspec.set_without_figure(self._native, True)
         elif self._kept_params:
             _layout_checks.refresh_layout(figure)
 

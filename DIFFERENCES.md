@@ -37,6 +37,10 @@ a list allows is in this file.
   the matplotlib warning, and the subplot parameters then place the
   subplots as in matplotlib. If the program chose the layout engine,
   `subplots_adjust()` warns and does nothing, as in matplotlib.
+* In the modern looks, automatic constrained layout places a `GridSpec`
+  made without `figure=` if the grid has no explicit margins or spacing.
+  If the program selects constrained layout, it skips the grid and
+  warns, as in matplotlib.
 * In both looks, `rcdefaults()`, `rcParamsDefault` and
   `style.use("default")` give the matplotlib defaults.
 * `style.available` and `style.library` list two more style sheets:

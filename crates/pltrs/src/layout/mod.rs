@@ -359,6 +359,13 @@ impl LayoutState {
         self.engine_by_rc = false;
         self.pending = true;
     }
+
+    /// Only the automatic layout of the modern looks places these grids.
+    pub(crate) fn places_grids_without_figure(&self) -> bool {
+        self.engine_by_rc
+            && matches!(self.engine, Some(LayoutEngine::Constrained(_)))
+            && crate::rc::params().pltrs_gridspec_constrained_without_figure
+    }
 }
 
 impl Figure {
@@ -392,6 +399,22 @@ impl Figure {
         let has_colorbars = crate::colorbar::has_colorbars(&state.store);
         state.layout.swap_engine(engine.into(), has_colorbars)?;
         state.stale = true;
+        Ok(self)
+    }
+
+    /// Sets the engine chosen by the rc parameters, as in Python's
+    /// `set_layout_engine(None)`. The modern looks can then place grids
+    /// made without a figure and yield to [`subplots_adjust`](Self::subplots_adjust).
+    ///
+    /// # Errors
+    ///
+    /// As [`set_layout_engine`](Self::set_layout_engine).
+    pub fn set_layout_engine_by_rc(
+        &self,
+        engine: LayoutEngine,
+    ) -> Result<&Self, LayoutEngineError> {
+        self.set_layout_engine(engine)?;
+        self.raw().figure_state().borrow_mut().layout.engine_by_rc = true;
         Ok(self)
     }
 

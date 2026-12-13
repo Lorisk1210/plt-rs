@@ -1,9 +1,4 @@
-"""
-The colors that matplotlib fixes in its code follow the look in pltrs
-(Python), as they do in pltrs (Rust): the pltrs-only rcParams ``pltrs.ink``
-and ``pltrs.widgets.*`` replace them. A color that the program gives stays
-as given, and the matplotlib defaults keep the matplotlib values.
-"""
+"""Colors in the modern looks, with explicit colors and matplotlib defaults."""
 
 import inspect
 
@@ -16,6 +11,7 @@ from pltrs import colors as mcolors
 from pltrs._native import rcsetup as _rcsetup
 from pltrs.mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 from pltrs.quiver import Quiver
+from pltrs.table import Cell, Table
 from pltrs.widgets import (Button, CheckButtons, RadioButtons, RangeSlider, Slider,
                            TextBox)
 
@@ -114,6 +110,27 @@ def test_a_color_that_the_program_gives_stays(fig):
     assert _same(slider.track.get_facecolor(), "lightgrey")
 
 
+def test_added_cells_use_the_table_colors(fig):
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_axis_off()
+    table = Table(ax, bbox=[0.25, 0.25, 0.5, 0.5])
+    added = table.add_cell(0, 0, 1, 1)
+    ax.add_table(table)
+    face = _param("pltrs.table.facecolor")
+    edge = _param("pltrs.table.edgecolor")
+    for cell in (added, Cell((0, 0), 1, 1)):
+        assert _same(cell.get_facecolor(), face)
+        assert _same(cell.get_edgecolor(), edge)
+    fig.canvas.draw()
+    pixels = np.asarray(fig.canvas.buffer_rgba())
+    center = pixels[len(pixels) // 2, pixels.shape[1] // 2, :3]
+    assert mcolors.to_hex(center / 255) == mcolors.to_hex(face)
+
+    explicit = table.add_cell(0, 1, 1, 1, edgecolor="k", facecolor="w")
+    assert _same(explicit.get_facecolor(), "white")
+    assert _same(explicit.get_edgecolor(), "black")
+
+
 def test_buttons_and_text_boxes_take_the_colors_of_the_look(fig):
     button = Button(fig.add_axes([0.1, 0.1, 0.2, 0.1]), "go")
     assert _same(button.color, _param("pltrs.widgets.button.color"))
@@ -169,6 +186,9 @@ def test_the_look_frames_the_axes_of_widgets(fig):
 
 def test_the_matplotlib_defaults_keep_the_matplotlib_values(matplotlib_fig):
     fig = matplotlib_fig
+    cell = Cell((0, 0), 1, 1)
+    assert _same(cell.get_facecolor(), "white")
+    assert _same(cell.get_edgecolor(), "black")
     ax = fig.add_subplot()
     assert _same(_field(ax).get_facecolor()[0], "black")
     assert _same(_error_color(ax.bar([1, 2], [3, 4], yerr=[1, 1])), "black")
@@ -194,6 +214,7 @@ def test_the_matplotlib_defaults_keep_the_matplotlib_values(matplotlib_fig):
 
 @pytest.mark.parametrize(("function", "defaults"), [
     (Quiver.__init__, {"color": "k"}),
+    (Cell.__init__, {"edgecolor": "k", "facecolor": "w"}),
     (Button.__init__, {"color": "0.85", "hovercolor": "0.95"}),
     (TextBox.__init__, {"color": ".95", "hovercolor": "1"}),
     (Slider.__init__, {"initcolor": "r", "track_color": "lightgrey"}),

@@ -24,8 +24,8 @@ import weakref
 import numpy as np
 
 from . import _docstring
-from . import (_api, _artist_clipping, _handles, _live_transforms, _mirrors, _own_state, _pybind,
-               _python_drawing, _unusable, _values, cbook, colors as mcolors)
+from . import (_api, _artist_clipping, _handles, _live_transforms, _look, _mirrors, _own_state,
+               _pybind, _python_drawing, _unusable, _values, cbook, colors as mcolors)
 from ._drawn_with import DrawnWith
 from ._program_classes import takes_from_program
 from ._native import artist as _artist, table as _table
@@ -261,7 +261,8 @@ class Cell(DrawnWith, Rectangle):
                      }
 
     def __init__(self, xy, width, height, *,
-                 edgecolor='k', facecolor='w',
+                 edgecolor=_look.Fixed('k', 'pltrs.table.edgecolor'),
+                 facecolor=_look.Fixed('w', 'pltrs.table.facecolor'),
                  fill=True,
                  text='',
                  loc='right',
@@ -299,6 +300,7 @@ substring of 'BRTL'
         """
         # matplotlib's `Rectangle` adds the size to the corner first.
         xy[0] + width, xy[1] + height  # noqa: B018
+        edgecolor, facecolor = _look.chosen(edgecolor), _look.chosen(facecolor)
         self._table = _CellHolder()
         self._key = (0, 0)
         _table.add_cell(self._table._native, 0, 0, float(width), float(height))

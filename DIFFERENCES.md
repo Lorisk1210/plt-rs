@@ -58,6 +58,8 @@ a list allows is in this file.
   barbs, the error bars of bar charts, size bars, the markers of size
   legends, the marks of check and radio buttons and the cursor of text
   boxes. A color that the program gives applies as given.
+* In the modern look, table cells use the background and border colors
+  of the style (`pltrs.table.*`). Explicit colors take precedence.
 * In the modern look, buttons, text boxes and sliders have the colors of
   the look (`pltrs.widgets.*`). Buttons, text boxes, check buttons and
   radio buttons have a frame.

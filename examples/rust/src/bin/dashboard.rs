@@ -85,14 +85,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ax.set_title("Orders by weekday");
 
     let ax = &axd["C"];
-    let pie = PieOptions {
+    let donut = PieOptions {
         labels: channels.map(String::from).to_vec(),
         autopct: Some("%1.0f%%".into()),
+        pctdistance: 0.75, // the middle of the ring
         startangle: 90.0,
-        wedge_width: Some(0.45),
+        wedge_width: Some(0.5),
         ..PieOptions::default()
     };
-    ax.pie(share, pie)?;
+    let pie = ax.pie(share, donut)?;
+    for percent in &pie.pct_labels {
+        percent.set_fontsize(9.0);
+        percent.set_color("black");
+    }
     ax.set_title("Traffic by channel");
 
     fig.savefig("dashboard.png")?;

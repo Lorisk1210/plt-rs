@@ -37,7 +37,17 @@ ax.bar(weekdays, orders, color="C1")
 ax.set_title("Orders by weekday")
 
 ax = axd["C"]
-ax.pie(share, labels=channels, autopct="%1.0f%%", startangle=90, wedgeprops=dict(width=0.45))
+wedges, labels, percents = ax.pie(
+    share,
+    labels=channels,
+    autopct="%1.0f%%",
+    pctdistance=0.75,  # the middle of the ring
+    startangle=90,
+    wedgeprops=dict(width=0.5),
+)
+for percent in percents:
+    percent.set_fontsize(9)
+    percent.set_color("black")
 ax.set_title("Traffic by channel")
 
 fig.savefig("dashboard.png")

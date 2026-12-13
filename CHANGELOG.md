@@ -1,6 +1,33 @@
 # Changelog
 
-## <!--fact:version-->0.1.2 (2026-12-11)
+## <!--fact:version-->0.1.3 (2026-12-13)
+
+* Annotation arrows keep the `gid`, `url` and `snap` settings in
+  `arrowprops`. In SVG files, each arrow path links to the given URL.
+* If a scatter plot has a missing coordinate (`None`), `get_offsets()`
+  returns an unmasked NaN there. The point stays hidden.
+* Scatter plots keep the mask and the values under it when you replace
+  the offsets with `set_offsets` or read the figure back from a pickle.
+* In the modern looks, `Table.add_cell` and `Cell` use the same colors
+  as `Axes.table`. This keeps light text readable on a dark background.
+  You can still set the face and edge colors of each cell.
+* With `C` and `marginals=True`, `hexbin` passes lists to a custom
+  `reduce_C_function` for the hexagons and arrays for the marginal bars.
+  Both keep the data type of `C`.
+* With `marginals=True`, you can read and change the bars of a
+  `hexbin` plot through its `hbar` and `vbar` attributes.
+* `bar` and `barh` raise `TypeError` for a `None` height or width,
+  even after a valid bar. As in matplotlib, the preceding bars stay
+  on the axes. Use NaN for missing data.
+* At startup, pltrs ignores an invalid look setting and applies the
+  valid ones. For example, a typo in `PLTRS_CHROME_LOOK` no longer
+  cancels `PLTRS_LOOK=matplotlib`.
+* In the modern looks, the default layout makes room for titles and
+  tick labels on a `GridSpec` made without `figure=`. If you specify
+  margins or spacing on the grid, pltrs keeps them.
+* In the dashboard example, the percentages now fit inside the ring.
+
+## 0.1.2 (2026-12-11)
 
 All changes are in the modern look. The matplotlib look did not change.
 

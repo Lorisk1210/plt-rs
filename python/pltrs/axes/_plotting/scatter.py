@@ -61,19 +61,6 @@ def _rc_cmap_found_natively():
     return getattr(mcolorizer._mpl().colormaps, "_native_mirror", False)
 
 
-def _keep_masked_values(collection, x, y, c):
-    """Give the scatter *collection* of the points *x*, *y* mapping the
-    values *c* (None for given colours), with the masks combined, the
-    values the masks hide, which matplotlib's offsets and array keep and
-    pltrs (Rust) holds as NaN."""
-    if not np.ma.is_masked(x):
-        return
-    if x.dtype.kind in "biuf" and y.dtype.kind in "biuf":
-        collection._keep_given_offsets(np.ma.column_stack([x, y]).astype(float))
-    if c is not None and np.ma.is_masked(c):
-        collection._mapped = cbook.safe_masked_invalid(c, copy=True)
-
-
 class ScatterMixin:
     """`scatter`."""
 
@@ -464,6 +451,14 @@ class ScatterMixin:
             alphas, alpha = [float(a) for a in alpha], None
         # The collection's `set_sizes` (numpy warns of a negative area).
         mcoll._scale_of(s)
+        # matplotlib combines masks before it converts object arrays to float.
+        # None becomes an unmasked NaN. A masked number keeps its original value.
+        masked = np.ma.is_masked(x)
+        offsets = None
+        if (x.dtype.kind == "O" or y.dtype.kind == "O"
+                or (masked and x.dtype.kind in "biuf" and y.dtype.kind in "biuf")):
+            offsets = np.asanyarray(np.ma.column_stack([x, y]), float)
+            x, y = offsets.T
         native = _plotting.scatter(
             self._native, (floats(x), floats(y)),
             np.ma.filled(s.astype(float), np.nan), faces,
@@ -492,7 +487,10 @@ class ScatterMixin:
             _values.remember(collection, "alpha", alpha)
         if made is not None:
             collection._attach_native_mapping(colorizer=made)
-        _keep_masked_values(collection, x, y, c if made is not None else None)
+            if masked and np.ma.is_masked(c):
+                collection._mapped = cbook.safe_masked_invalid(c, copy=True)
+        if offsets is not None:
+            collection._keep_given_offsets(offsets)
         if given_linewidths is not None or (widths_as_given is not None
                                             and not len(widths_as_given)):
             # Widths no number reads, or none, which renderers fail on.

@@ -312,8 +312,6 @@ because of a bug. pltrs draws or gives an answer.
   a new draw. pltrs returns the place where it will draw the arrow.
   matplotlib returns the arrow as it was last placed. Before any draw,
   that is its unplaced path from (0, 0) to (1, 1).
-* If a scatter gets `None` among its points, its `get_offsets()` holds
-  `None` there. matplotlib holds `nan`. Both draw the other points.
 * A scatter read back from a pickle holds NaN under the mask of its
   offsets. matplotlib keeps the values that the mask hides.
 * A color-mapped scatter can have alphas that do not fit its points. After

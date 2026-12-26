@@ -446,6 +446,10 @@ def _to_rgba_no_colorcycle(c, alpha=None):
         raise ValueError("'alpha' must be between 0 and 1, inclusive")
     if c is np.ma.masked:
         return (0., 0., 0., 0.)
+    # to_rgba_array tries the whole palette as one color first. The native
+    # error would format every row before to_rgba_array discards it.
+    if (type(c) is list or type(c) is tuple) and len(c) > 4:
+        raise ValueError("RGBA sequence should have length 3 or 4")
     if isinstance(c, np.ndarray):
         orig_c = c
         if c.ndim == 2 and c.shape[0] == 1:

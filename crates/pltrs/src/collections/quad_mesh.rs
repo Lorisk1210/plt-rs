@@ -165,11 +165,18 @@ impl MeshGeometry {
 
         // Path::contains_point counts crossings of a horizontal ray.
         // Use its exact transform and comparison once per shared vertex.
-        // Only cells with vertices on both sides need a path.
+        // Keep only the two rows that bound the current cells.
         let mut hits = Vec::new();
-        let above = grid.map(|&p| transform.agg_transform_point(p).y >= at.y);
+        let classify = |r, flags: &mut [bool]| {
+            for (&p, flag) in grid.row(r).iter().zip(flags) {
+                *flag = transform.agg_transform_point(p).y >= at.y;
+            }
+        };
+        let mut flags = vec![false; 2 * cols];
+        let (mut top, mut bottom) = flags.split_at_mut(cols);
+        classify(0, top);
         for r in 0..rows - 1 {
-            let (top, bottom) = (above.row(r), above.row(r + 1));
+            classify(r + 1, bottom);
             for c in 0..cols - 1 {
                 if top[c] == top[c + 1] && top[c] == bottom[c] && top[c] == bottom[c + 1] {
                     continue;
@@ -185,6 +192,7 @@ impl MeshGeometry {
                     hits.push(r * (cols - 1) + c);
                 }
             }
+            std::mem::swap(&mut top, &mut bottom);
         }
         (!hits.is_empty()).then_some(hits)
     }
@@ -385,6 +393,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn mesh_picks_keep_row_order_across_folds_and_coordinate_changes() {
+        let ax = Figure::new().subplot();
+        let heights = [0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0];
+        let grid = Grid::from_fn(heights.len(), 3, |r, c| Point::new(c as f64, heights[r]));
+        let mesh = ax.add_collection(
+            CollectionSpec::quad_mesh(grid.clone(), MeshShading::Flat)
+                .with_transform(Transform::Display),
+        );
+        let at = Point::new(0.5, 0.5);
+        assert_eq!(mesh.contains(at), Some(vec![0, 4, 8, 10]));
+        assert_eq!(mesh.contains(Point::new(0.5, 0.0)), None);
+        assert!(mesh.set_mesh_coordinates(grid.map(|p| Point::new(p.x - 1.0, p.y))));
+        assert_eq!(mesh.contains(at), Some(vec![1, 5, 9, 11]));
     }
 
     #[test]

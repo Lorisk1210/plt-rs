@@ -109,6 +109,11 @@ def _get_inverse_dash_pattern(offset, dashes):
 def _scale_dashes(offset, dashes, lw):
     if not _rcParams()['lines.scale_dashes']:
         return offset, dashes
+    return _dashes_times(offset, dashes, lw)
+
+
+def _dashes_times(offset, dashes, lw):
+    """The dash pattern ``(offset, dashes)`` times the line width *lw*."""
     scaled_offset = offset * lw
     scaled_dashes = ([x * lw if x is not None else None for x in dashes]
                      if dashes is not None else None)

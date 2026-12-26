@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+import pltrs
 from pltrs.collections import LineCollection
 
 
@@ -73,3 +74,16 @@ def test_style_setters_keep_scalar_conversions():
     with pytest.raises(ValueError, match="truth value of an array"):
         lines.set_antialiaseds(np.ones((2, 2), dtype=bool))
     assert lines.get_antialiaseds().tolist() == [False, True]
+
+
+@pytest.mark.parametrize("scale", [True, False])
+def test_widths_and_dashes_cycle_together(scale):
+    with pltrs.rc_context({"lines.scale_dashes": scale}):
+        lines = LineCollection([], linewidths=[1., 2., 4.],
+                               linestyles=[(1, (3, 1)), "solid"])
+        assert lines.get_linewidth() == [1, 2, 4] * 2
+        by = [1, 2, 4] if scale else [1, 1, 1]
+        assert [(offset, None if dashes is None else list(dashes))
+                for offset, dashes in lines.get_linestyle()] == [
+            (by[0], [3 * by[0], by[0]]), (0, None), (by[2], [3 * by[2], by[2]]),
+            (0, None), (by[1], [3 * by[1], by[1]]), (0, None)]

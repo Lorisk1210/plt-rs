@@ -1258,9 +1258,12 @@ class Collection(mcolorizer.ColorizingArtist):
             dashes = list(dashes) * (l_lw // gcd)
             linewidths = list(linewidths) * (l_dashes // gcd)
 
-        # scale the dash patterns
-        dashes = [mlines._scale_dashes(o, d, lw)
-                  for (o, d), lw in zip(dashes, linewidths)]
+        # scale the dash patterns, reading the parameter once for them all
+        if _rcParams()['lines.scale_dashes']:
+            dashes = [mlines._dashes_times(o, d, lw)
+                      for (o, d), lw in zip(dashes, linewidths)]
+        else:
+            dashes = list(dashes)
 
         return linewidths, dashes
 

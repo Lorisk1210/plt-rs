@@ -53,15 +53,17 @@ impl Palette {
         let mut entries: Vec<(Packed, u64)> = histogram.into_iter().collect();
         entries.sort_unstable();
         let capacity = MAX_COLORS - usize::from(transparent);
-        let mut colors: Vec<[u8; 3]> = if entries.len() <= capacity {
-            entries.iter().map(|&(color, _)| unpack(color)).collect()
+        let (mut colors, lookup) = if entries.len() <= capacity {
+            entries
+                .iter()
+                .enumerate()
+                .map(|(i, &(color, _))| (unpack(color), (color, index_of(i))))
+                .unzip()
         } else {
-            median_cut(&mut entries, capacity)
+            let colors = median_cut(&mut entries, capacity);
+            let lookup = match_colors(&colors, &entries);
+            (colors, lookup)
         };
-        let lookup = entries
-            .iter()
-            .map(|&(color, _)| (color, nearest(&colors, unpack(color))))
-            .collect();
         let transparent = transparent.then(|| {
             colors.push([0, 0, 0]);
             index_of(colors.len() - 1)
@@ -83,8 +85,17 @@ impl Palette {
         self.transparent
     }
 
+    /// Only a frame outside the original histogram can miss the lookup.
+    #[cold]
+    fn unlisted(&self, color: Packed) -> u8 {
+        ColorMatcher::new(&self.colors).nearest(unpack(color))
+    }
+
     /// The palette index of every pixel of an RGBA frame.
     pub(super) fn indices(&self, frame: &[u8]) -> Vec<u8> {
+        if self.colors.len() == 1 {
+            return vec![0; frame.len() / 4];
+        }
         let mut indices = Vec::with_capacity(frame.len() / 4);
         for (color, run) in runs(frame) {
             let index = match color {
@@ -92,7 +103,7 @@ impl Palette {
                     .lookup
                     .get(&color)
                     .copied()
-                    .unwrap_or_else(|| nearest(&self.colors, unpack(color))),
+                    .unwrap_or_else(|| self.unlisted(color)),
                 None => self.transparent.unwrap_or(0),
             };
             let run = usize::try_from(run).expect("a run is no longer than its frame");
@@ -127,21 +138,54 @@ fn index_of(index: usize) -> u8 {
     u8::try_from(index).expect("palettes hold at most 256 colours")
 }
 
-/// The index of the colour of `colors` closest to `color`.
-fn nearest(colors: &[[u8; 3]], color: [u8; 3]) -> u8 {
-    let distance = |other: &[u8; 3]| -> u32 {
-        other
-            .iter()
-            .zip(color)
-            .map(|(&a, b)| u32::from(a.abs_diff(b)).pow(2))
-            .sum()
-    };
-    let best = colors
+/// Keep the channel arrays off the stack when all colours fit in the palette.
+#[inline(never)]
+fn match_colors(colors: &[[u8; 3]], entries: &[(Packed, u64)]) -> HashMap<Packed, u8> {
+    let matcher = ColorMatcher::new(colors);
+    entries
         .iter()
-        .enumerate()
-        .min_by_key(|(_, other)| distance(other))
-        .map_or(0, |(index, _)| index);
-    index_of(best)
+        .map(|&(color, _)| (color, matcher.nearest(unpack(color))))
+        .collect()
+}
+
+/// Separate channels let the compiler compare several colours at once.
+/// A channel difference fits in `i16`. Its square needs `i32`.
+struct ColorMatcher {
+    channels: [[i16; MAX_COLORS]; 3],
+    len: usize,
+}
+
+impl ColorMatcher {
+    fn new(colors: &[[u8; 3]]) -> Self {
+        let mut matcher = Self {
+            channels: [[0; MAX_COLORS]; 3],
+            len: colors.len(),
+        };
+        for (i, &color) in colors.iter().enumerate() {
+            for (channel, value) in matcher.channels.iter_mut().zip(color) {
+                channel[i] = i16::from(value);
+            }
+        }
+        matcher
+    }
+
+    fn nearest(&self, color: [u8; 3]) -> u8 {
+        if self.len == 0 {
+            return 0;
+        }
+        let [red, green, blue] = &self.channels;
+        let [r, g, b] = color.map(i16::from);
+        let mut best = i32::MAX;
+        for i in 0..self.len {
+            let dr = i32::from(red[i] - r);
+            let dg = i32::from(green[i] - g);
+            let db = i32::from(blue[i] - b);
+            let distance = dr * dr + dg * dg + db * db;
+            // The distance needs 18 bits. The low byte breaks ties in palette order.
+            best = best.min((distance << 8) | i as i32);
+        }
+        best as u8
+    }
 }
 
 /// A box of the colour cube: a range of the sorted histogram.
@@ -241,9 +285,57 @@ fn representative(entries: &[(Packed, u64)], population: u64) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::Rng;
 
     fn rgba(colors: &[[u8; 4]]) -> Vec<u8> {
         colors.iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn a_single_palette_entry_covers_the_whole_frame() {
+        for alpha in [0, 127, 128, 255] {
+            let frame = rgba(&[[50, 25, 10, alpha]; 17]);
+            let palette = Palette::for_frames(&[&frame]);
+            assert_eq!(palette.indices(&frame), [0; 17]);
+            assert_eq!(palette.transparent(), (alpha < 128).then_some(0));
+        }
+    }
+
+    #[test]
+    fn nearest_chooses_the_first_colour_on_a_tie() {
+        let mut colors = [[255; 3]; MAX_COLORS];
+        colors[7..].fill([255, 255, 1]);
+        colors[8] = [1, 255, 255];
+        assert_eq!(ColorMatcher::new(&colors).nearest([0; 3]), 7);
+
+        // The last colour wins by one unit of squared distance.
+        colors[255] = [255, 255, 0];
+        assert_eq!(ColorMatcher::new(&colors).nearest([0; 3]), 255);
+    }
+
+    #[test]
+    fn nearest_matches_a_scalar_search_at_every_palette_size() {
+        let mut rng = Rng::new(37);
+        let mut random_color = || unpack(rng.next_u64() as u32);
+        for len in 0..=MAX_COLORS {
+            let colors: Vec<_> = (0..len).map(|_| random_color()).collect();
+            let matcher = ColorMatcher::new(&colors);
+            for _ in 0..16 {
+                let color = random_color();
+                let expected = (0..len)
+                    .min_by_key(|&i| {
+                        (0..3)
+                            .map(|c| u32::from(colors[i][c].abs_diff(color[c])).pow(2))
+                            .sum::<u32>()
+                    })
+                    .unwrap_or(0);
+                assert_eq!(
+                    usize::from(matcher.nearest(color)),
+                    expected,
+                    "{len} colours"
+                );
+            }
+        }
     }
 
     #[test]
@@ -266,6 +358,18 @@ mod tests {
         assert_eq!(palette.colors(), [[200, 0, 0], [0, 0, 0]]);
         assert_eq!(palette.transparent(), Some(1));
         assert_eq!(palette.indices(&frame), [1, 0, 1]);
+    }
+
+    #[test]
+    fn a_full_table_reserves_the_last_index_for_transparency() {
+        let mut pixels: Vec<_> = (0..=255).map(|i| [i, 0, 0, 128]).collect();
+        pixels.push([0, 0, 0, 127]);
+        let frame = rgba(&pixels);
+        let palette = Palette::for_frames(&[&frame]);
+        let indices = palette.indices(&frame);
+        assert_eq!(palette.transparent(), Some(255));
+        assert!(!indices[..256].contains(&255));
+        assert_eq!(indices[256], 255);
     }
 
     #[test]

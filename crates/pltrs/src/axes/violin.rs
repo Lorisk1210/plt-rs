@@ -245,7 +245,10 @@ impl Axes {
         style: BodyStyle,
         options: &ViolinDrawOptions,
     ) -> Result<Collection, PlotError> {
-        let peak = stats.vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        // numpy's max propagates NaN to every scaled width in this body.
+        let peak = stats.vals.iter().copied().fold(f64::NEG_INFINITY, |a, b| {
+            if a.is_nan() || a > b { a } else { b }
+        });
         let vals: Vec<f64> = stats.vals.iter().map(|v| 0.5 * width * v / peak).collect();
         let side = |v: f64, outward: bool| if outward { pos + v } else { pos };
         let low: Vec<f64> = vals
@@ -354,6 +357,21 @@ mod tests {
 
     fn data() -> Vec<Vec<f64>> {
         vec![vec![1.0, 2.0, 2.0, 3.0, 5.0], vec![0.0, 1.0, 4.0]]
+    }
+
+    #[test]
+    fn a_nan_density_leaves_only_the_statistic_lines() {
+        let ax = Figure::new().subplot();
+        let stats = ViolinStats {
+            coords: vec![1.0, 2.0, 3.0],
+            vals: vec![1.0, f64::NAN, 2.0],
+            min: 1.0,
+            max: 3.0,
+            ..ViolinStats::default()
+        };
+        let parts = ax.violin(&[stats], ViolinDrawOptions::default()).unwrap();
+        assert_eq!(parts.bodies[0].paths().len(), 0);
+        assert_eq!(parts.cbars.unwrap().paths().len(), 1);
     }
 
     #[test]

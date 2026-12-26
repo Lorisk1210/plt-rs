@@ -653,6 +653,37 @@ mod tests {
     }
 
     #[test]
+    fn alpha_lookup_reuses_the_first_match_and_writes_duplicates_in_order() {
+        let mut pdf = document();
+        assert_eq!(pdf.new_alpha_state((-0.0, 0.25)), "A1");
+        assert_eq!(pdf.alpha_state((0.0, 0.25)), "A1");
+        assert_eq!(pdf.new_alpha_state((0.0, 0.25)), "A2");
+        assert_eq!(pdf.alpha_state((0.0, 0.25)), "A1");
+        assert_eq!(pdf.alpha_state((0.25, 0.0)), "A3");
+        assert_eq!(pdf.alpha_state((0.25, -0.0)), "A3");
+        assert_eq!(pdf.alpha_state((0.25_f64.next_up(), 0.0)), "A4");
+        pdf.write_ext_gstates().unwrap();
+        assert!(text(&pdf).contains(
+            "/A1 << /Type /ExtGState /CA -0 /ca 0.25 >>\n\
+             /A2 << /Type /ExtGState /CA 0 /ca 0.25 >>\n\
+             /A3 << /Type /ExtGState /CA 0.25 /ca 0 >>"
+        ));
+    }
+
+    #[test]
+    fn nan_alphas_never_match_and_fail_on_write() {
+        let mut pdf = document();
+        assert_eq!(pdf.alpha_state((f64::NAN, 1.0)), "A1");
+        assert_eq!(pdf.alpha_state((f64::NAN, 1.0)), "A2");
+        assert_eq!(pdf.alpha_state((1.0, f64::NAN)), "A3");
+        assert_eq!(pdf.alpha_state((1.0, f64::NAN)), "A4");
+        assert!(matches!(
+            pdf.write_ext_gstates(),
+            Err(VectorError::NonFinite(_))
+        ));
+    }
+
+    #[test]
     fn resources_are_named_and_the_file_finished_on_demand() {
         let mut pdf = document();
         assert_eq!(pdf.alpha_state((0.5, 0.5)), "A1");

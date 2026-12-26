@@ -429,8 +429,7 @@ default: %(va)s
         if len(axes) == 1:
             turned = [(self.axes[0], True)]
         elif allsubplots:
-            turned = [(ax, ax.get_subplotspec().is_last_row())
-                      for ax in self.get_axes()]
+            turned = [(ax, ax.get_subplotspec().is_last_row()) for ax in axes]
         else:
             return
         for ax, turns in turned:
@@ -499,6 +498,8 @@ default: %(va)s
                 if ax.get_visible():
                     ax.stale = True
         else:
+            if renderer is None:
+                renderer = self.get_figure(root=True)._get_renderer()
             boxes = [artist.get_tightbbox(renderer) for artist in bbox_extra_artists]
             for ax in self.axes:
                 if ax.get_visible():

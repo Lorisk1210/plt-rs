@@ -123,7 +123,7 @@ impl LineArtist {
         }
         let subslice = self.subslice(layout);
         let keep = subslice.is_none();
-        let range = subslice.filter(|range| *range != (0..self.xdata.len()));
+        let range = subslice.filter(|range| *range != (0..self.xdata().len()));
         let drawn = self.drawn_path(range).ok()?.into_owned();
         if self.kept_paths.kept(&resolved, &drawn, keep) {
             return None;

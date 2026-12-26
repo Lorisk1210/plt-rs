@@ -1,10 +1,9 @@
-//! The geometry of annuli, arrows and polygonal circles: matplotlib's
-//! `Annulus` getters and setters (`center`, `radii`, `width`, `angle`),
-//! `Arrow.set_data`, `FancyArrow.verts` and `FancyArrow.set_data`, the
-//! polygon a `FancyArrow` is, and the `RegularPolygon` attributes of a
-//! `CirclePolygon`.
+//! The geometry of annuli and arrows: matplotlib's `Annulus` getters and
+//! setters (`center`, `radii`, `width`, `angle`), `Arrow.set_data`,
+//! `FancyArrow.verts` and `FancyArrow.set_data`, and the polygon a
+//! `FancyArrow` is.
 
-use pltrs::patches::{Annulus, Arrow, CirclePolygon, FancyArrow, Patch};
+use pltrs::patches::{Annulus, Arrow, FancyArrow, Patch};
 use pltrs_core::Point;
 
 use super::super::transforms::{points, points_array};
@@ -114,18 +113,6 @@ fn set_fancy_arrow(
     Ok(())
 }
 
-/// The polygon of a fancy arrow: its vertices (with the closing one of a
-/// closed outline) and whether it is closed (matplotlib's `Polygon.get_xy`
-/// and `get_closed` on the arrow).
-fn fancy_arrow_outline(patch: Patch<FancyArrow>) -> PyResult<(NdArray, bool)> {
-    let outline = patch.shape().outline();
-    let vertices = outline.vertices();
-    Ok((
-        points_array(vertices, vec![vertices.len(), 2])?,
-        outline.is_closed(),
-    ))
-}
-
 /// Draws a fancy arrow through `vertices`, `closed` or not, until its
 /// geometry changes (matplotlib's `Polygon.set_xy` and `set_closed` on
 /// the arrow).
@@ -142,28 +129,13 @@ fn set_fancy_arrow_outline(
     Ok(())
 }
 
-/// `(x, y, numvertices, radius, orientation)` of a polygonal circle, as
-/// the regular polygon it is (matplotlib's `CirclePolygon` attributes).
-fn circle_polygon(patch: Patch<CirclePolygon>) -> PyResult<(f64, f64, usize, f64, f64)> {
-    let shape = patch.shape();
-    Ok((
-        shape.center.x,
-        shape.center.y,
-        shape.resolution,
-        shape.radius,
-        0.0,
-    ))
-}
-
 /// Registers the module's functions.
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("annulus", annulus)?;
     module.add("set_annulus", set_annulus)?;
     module.add("arrow", arrow)?;
-    module.add("circle_polygon", circle_polygon)?;
     module.add("fancy_arrow_verts", fancy_arrow_verts)?;
     module.add("set_fancy_arrow", set_fancy_arrow)?;
-    module.add("fancy_arrow_outline", fancy_arrow_outline)?;
     module.add("set_fancy_arrow_outline", set_fancy_arrow_outline)?;
     module.add("set_arrow", set_arrow)
 }

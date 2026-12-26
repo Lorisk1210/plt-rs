@@ -227,7 +227,13 @@ fn current_axes(figure: Figure) -> PyResult<Option<Axes>> {
     Ok(figure.current_axes())
 }
 
-/// Makes `axes` the current axes.
+/// Whether `axes` is on the figure's axes stack.
+fn in_axes_stack(figure: Figure, axes: Axes) -> PyResult<bool> {
+    Ok(figure.in_axes_stack(&axes))
+}
+
+/// Makes `axes` current. A text transform can check membership during
+/// measurement. The binding can defer this change only if it returns nothing.
 fn sca(figure: Figure, axes: Axes) -> PyResult<()> {
     figure.sca(&axes);
     Ok(())
@@ -287,15 +293,6 @@ pub(super) fn projection_kind(name: &str) -> PyResult<ProjectionKind> {
         .into_iter()
         .find(|kind| kind.name() == name)
         .ok_or_else(|| PyErr::value_error(format!("Unknown projection {name:?}")))
-}
-
-/// The topmost visible axes containing the display point `(x, y)`
-/// (matplotlib's `canvas.inaxes`).
-fn axes_at(figure: Figure, x: f64, y: f64) -> PyResult<Option<Axes>> {
-    Ok(pltrs::navigation::axes_at(
-        &figure,
-        pltrs::transforms::Point::new(x, y),
-    ))
 }
 
 /// The Python description of a constrained layout engine: `("constrained",
@@ -570,7 +567,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("clear", clear)?;
     module.add("subfigures", subfigures)?;
     module.add("add_subfigure", add_subfigure)?;
-    module.add("axes_at", axes_at)?;
     module.add("get_size_inches", get_size_inches)?;
     module.add("set_size_inches", set_size_inches)?;
     module.add("get_dpi", get_dpi)?;
@@ -582,6 +578,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_linewidth", set_linewidth)?;
     module.add("set_frameon", set_frameon)?;
     module.add("current_axes", current_axes)?;
+    module.add("in_axes_stack", in_axes_stack)?;
     module.add("sca", sca)?;
     module.add("axes", axes)?;
     module.add("suptitle", suptitle)?;

@@ -256,12 +256,15 @@ impl Norm for CenteredNorm {
         self.limits.clip = clip;
     }
 
-    /// Sets the half-range to the data's largest distance from the centre
-    /// (no-op for data without unmasked values).
+    /// Sets the half-range to the data's largest distance from the centre.
     fn autoscale(&mut self, data: &[Option<f64>]) {
         if let Some((min, max)) = data_range(data.iter().flatten()) {
             let halfrange = py_max(self.vcenter - min, max - self.vcenter);
             self.set_halfrange(Some(halfrange));
+        } else if !data.is_empty() {
+            // Both masked limits become zero. The last setter mirrors
+            // that upper limit about the centre.
+            self.set_vmax(Some(0.0));
         }
     }
 
@@ -320,6 +323,16 @@ mod tests {
             TwoSlopeNorm::new(0.0, None, None).unwrap().inverse(&[0.5]),
             Err(NormError::Unscaled)
         );
+    }
+
+    #[test]
+    fn fully_masked_limits_reflect_the_centre() {
+        let mut centered = CenteredNorm::new(3.0, None);
+        centered.autoscale_none(&[None, None]);
+        assert_eq!((centered.vmin(), centered.vmax()), (Some(6.0), Some(0.0)));
+        let mut two_slope = TwoSlopeNorm::new(3.0, None, None).unwrap();
+        two_slope.autoscale_none(&[None, None]);
+        assert_eq!((two_slope.vmin(), two_slope.vmax()), (Some(0.0), Some(6.0)));
     }
 
     #[test]

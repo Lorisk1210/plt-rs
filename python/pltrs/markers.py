@@ -39,19 +39,23 @@ def _rc(key):
     return rcParams._get(key)
 
 
-#: The kinds of marker spec whose paths are matplotlib's built-in ones.
-_BUILTIN_KINDS = ("code", "polygon")
-
 #: The built-in marker paths, by their vertices and codes.
 _BUILTIN_PATHS = {}
 
 
-def _builtin_path(vertices, codes):
-    """
-    The `.Path` of *vertices* and *codes*, one object for every marker of
-    those, as matplotlib's markers share the paths of the built-in shapes
-    (`.Path.unit_circle`, the class attributes of `MarkerStyle`).
-    """
+def _builtin_path(marker, vertices, codes, half):
+    """Share unit paths and the fixed paths of the marker class."""
+    if marker in (".", "o"):
+        return Path.unit_circle_righthalf() if half else Path.unit_circle()
+    if half and marker in ("s", "D", "d", "p", "*", "h", "H", "8"):
+        # Each marker owns the paths cut from its unit shape.
+        return Path(vertices, codes)
+    if marker in (",", "s", "D", "d"):
+        return Path.unit_rectangle()
+    if marker == "*":
+        return Path.unit_regular_star(5, innerCircle=0.381966)
+    if marker in ("p", "h", "H", "8"):
+        return Path.unit_regular_polygon({"p": 5, "h": 6, "H": 6, "8": 8}[marker])
     vertices = np.asarray(vertices)
     key = (vertices.shape, vertices.tobytes(),
            None if codes is None else np.asarray(codes).tobytes())
@@ -194,6 +198,11 @@ class MarkerStyle:
         kind, given = self._spec
         if kind == "path":
             self._path = given
+        elif kind == "polygon":
+            sides, style, _ = given
+            self._path = _POLYGON_PATHS[style](sides)
+        elif kind == "code":
+            self._path = _builtin_path(given, *path, half=alt is not None)
         elif kind == "math" and len(path[0]):
             # matplotlib's marker holds the text path it measured itself by
             # (`_set_mathtext_path`): the outline pltrs (Rust) typeset, the
@@ -201,13 +210,14 @@ class MarkerStyle:
             from .textpath import TextPath
             self._path = TextPath._of_outline(*path)
         else:
-            self._path = (_builtin_path if kind in _BUILTIN_KINDS else Path)(*path)
+            self._path = Path(*path)
         self._transform = Affine2D(mtx)
         if alt is None:
             self._alt_path = None
             self._alt_transform = None
         else:
-            self._alt_path = _builtin_path(*alt[0])
+            self._alt_path = (self._path if given == "8" else
+                              _builtin_path(given, *alt[0], half=True))
             self._alt_transform = Affine2D(alt[1])
         self._joinstyle = JoinStyle(joinstyle)
         self._capstyle = CapStyle(capstyle)

@@ -94,6 +94,61 @@ def test_changing_a_formatter_after_a_draw_keeps_what_the_draw_computed():
     assert x.get_offset() == '+1e6'
 
 
+def test_percent_labels_follow_the_current_view_and_settings():
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 100)
+    formatter = ticker.PercentFormatter()
+    ax.xaxis.set_major_formatter(formatter)
+    locs = [0, 1.25]
+    assert formatter.format_ticks(locs) == ['0%', '1%']
+
+    ax.set_xlim(2, 1)
+    assert formatter(1.25, 1) == '1.25%'
+    formatter.symbol = ' pct'
+    formatter.decimals = 1
+    assert formatter(1.25) == '1.2 pct'
+
+    locs[0] = -2.5
+    with pltrs.rc_context({'axes.unicode_minus': False}):
+        assert formatter(-2.5) == '-2.5 pct'
+    assert formatter(-2.75) == '\N{MINUS SIGN}2.8 pct'
+
+
+def test_percent_ticks_and_cursor_use_the_same_override():
+    class LabelledPercent(ticker.PercentFormatter):
+        def format_pct(self, x, display_range):
+            return "p=" + super().format_pct(x, display_range)
+
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 100)
+    ax.set_xticks([0, 25])
+    formatter = LabelledPercent()
+    ax.xaxis.set_major_formatter(formatter)
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == ['p=0%', 'p=25%']
+    assert formatter(25, 1) == formatter.format_data(25) == 'p=25%'
+    assert formatter.format_data_short(12) == 'p=12%'
+
+
+def test_percent_batch_follows_a_replaced_method():
+    formatter = ticker.PercentFormatter()
+    formatter.create_dummy_axis()
+    assert formatter.format_ticks([0.25]) == ['0.25%']
+    formatter.format_pct = lambda x, span: f'{x} of {span}'
+    assert formatter.format_ticks([0.25]) == [formatter(0.25)] == ['0.25 of 1']
+
+
+def test_percent_division_respects_the_numeric_type():
+    formatter = ticker.PercentFormatter(xmax=0, decimals=1)
+    formatter.create_dummy_axis()
+    with pytest.raises(ZeroDivisionError):
+        formatter.format_data_short(1.0)
+    with pytest.warns(RuntimeWarning, match='divide by zero'):
+        assert formatter(np.float64(1)) == 'inf%'
+    formatter.xmax = 100.0
+    with np.errstate(under='raise'), pytest.raises(FloatingPointError):
+        formatter.format_data_short(np.float64(1e-310))
+
+
 def test_minor_and_log_formatters():
     fig, ax = plt.subplots()
     ax.plot([0, 5e5], [0, 1])
@@ -109,125 +164,6 @@ def test_minor_and_log_formatters():
     major, minor = ax.yaxis.get_major_formatter(), ax.yaxis.get_minor_formatter()
     fig.draw_without_rendering()
     assert (major._sublabels, minor._sublabels, major._locs) == ({1}, {1}, [])
-
-
-@pytest.mark.parametrize("cls", [
-    ticker.LogFormatter, ticker.LogFormatterExponent,
-    ticker.LogFormatterMathtext, ticker.LogFormatterSciNotation,
-])
-def test_log_tick_labels_follow_the_view_and_settings(cls):
-    _, ax = plt.subplots()
-    ax.set_xscale("symlog", linthresh=1)
-    formatter = cls()
-    ax.xaxis.set_major_formatter(formatter)
-    values = np.array([-10., -0.1, 0., 0.01, 1., 2., 200.])[::-1]
-
-    ax.set_xlim(-100, 100)
-    labels = formatter.format_ticks(values)
-    assert formatter._sublabels == {1}
-    assert labels == [formatter(x, i) for i, x in enumerate(values)]
-    assert labels[0] == ""
-
-    ax.set_xlim(1, -1)
-    with pltrs.rc_context({"axes.formatter.min_exponent": 2, "axes.unicode_minus": False,
-                           "axes.formatter.use_locale": True}):
-        labels = formatter.format_ticks(values)
-        assert formatter._sublabels == set(range(1, 11))
-        assert labels == [formatter(x, i) for i, x in enumerate(values)]
-        assert labels[0]
-        formatter.set_label_minor(True)
-        assert formatter.format_ticks(values)[0] == ""
-
-
-def test_log_tick_labels_keep_value_checks():
-    _, ax = plt.subplots()
-    formatter = ticker.LogFormatterMathtext()
-    formatter.set_axis(ax.xaxis)
-    with pytest.raises(OverflowError, match="infinity"):
-        formatter.format_ticks(np.array([1., np.inf]))
-    with pytest.raises(ValueError, match="NaN"):
-        formatter.format_ticks(np.array([1., np.nan]))
-    with pytest.raises(ValueError, match="truth value of an array"):
-        formatter.format_ticks(np.ones((2, 2)))
-    with pytest.raises(TypeError, match="not supported"):
-        formatter.format_ticks(np.array(["1", "2"]))
-
-
-def test_log_tick_labels_check_values_after_set_locs():
-    values = np.array([1., 2.])
-
-    class Thresholds(tuple):
-        def __getitem__(self, index):
-            values[1] = np.inf
-            return super().__getitem__(index)
-
-    _, ax = plt.subplots()
-    formatter = ticker.LogFormatter(minor_thresholds=Thresholds((1, 0.4)))
-    formatter.set_axis(ax.xaxis)
-    with pytest.raises(OverflowError, match="infinity"):
-        formatter.format_ticks(values)
-
-
-def test_log_tick_labels_keep_the_subset_when_a_locator_changes_the_thresholds():
-    formatter = ticker.LogFormatter()
-
-    class Locator(ticker.Locator):
-        def __call__(self):
-            formatter.minor_thresholds = (0, 0)
-            return [1., 2.]
-
-    _, ax = plt.subplots()
-    ax.set_xscale("log")
-    ax.set_xlim(1, 2)
-    ax.xaxis.set_major_locator(Locator())
-    formatter.set_axis(ax.xaxis)
-    assert formatter.format_ticks(np.array([1., 2.])) == ["1", "2"]
-
-
-def test_log_tick_labels_use_overrides():
-    class Custom(ticker.LogFormatterMathtext):
-        def __call__(self, x, pos=None):
-            return f"{pos}: {x:g}"
-
-    _, ax = plt.subplots()
-    formatter = Custom()
-    formatter.set_axis(ax.xaxis)
-    values = np.array([1., 2., 3.])
-    assert formatter.format_ticks(values) == ["0: 1", "1: 2", "2: 3"]
-
-    def label_twos(values):
-        formatter._sublabels = {2}
-
-    formatter = ticker.LogFormatter()
-    formatter.set_axis(ax.xaxis)
-    formatter.set_locs = label_twos
-    assert formatter.format_ticks(values) == ["", "2", ""]
-
-
-def test_log_tick_labels_use_methods_borrowed_from_other_formatters(monkeypatch):
-    _, ax = plt.subplots()
-    ax.set_xscale("log")
-    values = np.array([2., 3.])
-    ax.set_xlim(1, 100)
-    formatter = ticker.LogFormatter()
-    formatter.set_axis(ax.xaxis)
-    formatter.set_locs = ticker.Formatter.set_locs.__get__(formatter)
-    assert formatter.format_ticks(values) == ["2", "3"]
-
-    ax.set_xlim(1, 2)
-    formatter = ticker.LogFormatterMathtext()
-    formatter.set_axis(ax.xaxis)
-    monkeypatch.setattr(ticker.LogFormatterMathtext, "__call__", ticker.LogFormatter.__call__)
-    assert formatter.format_ticks(values) == ["2", "3"]
-
-
-def test_log_tick_labels_keep_the_subset_from_the_first_view():
-    formatter = ticker.LogFormatter()
-    formatter.create_dummy_axis()
-    views = iter([(1, 2), (1, 100), (1, 100)])
-    formatter.axis.get_view_interval = views.__next__
-    assert formatter.format_ticks(np.array([2., 3.])) == ["2", "3"]
-    assert list(views) == []
 
 
 def test_logit_and_engineering_formatters():

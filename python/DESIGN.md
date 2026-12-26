@@ -171,7 +171,7 @@ above it are safe Rust and never see a raw pointer.
   tuple takes an iterable of its length. `BTreeMap<String, V>` takes any
   object with `items()`. `PathBuf` takes `os.PathLike`, and `Bytes` takes
   `bytes`.
-* `NdArray<T>` (`T` is `f64`, `i64`, `u8` or `bool`) moves numbers in
+* `NdArray<T>` (`T` is `f64`, `f32`, `i64`, `u8` or `bool`) moves numbers in
   bulk. It reads nested sequences and any buffer exporter: numpy arrays
   of any numeric dtype, byte order and strides, `array.array` and
   `memoryview`. It returns a numpy array that owns a copy. `FloatArray` reads an
@@ -1084,11 +1084,10 @@ copy of each changed object. The cost is per call so that `contains`, a
 measure and a getter see the change at once. Three rules keep it small:
 
 * *Native functions that read none of this state tell nobody.* They are
-  listed in `binding::own_state::PASSING_BY`. The list has 35 functions,
-  each with a line that says what it reads or writes. The hand-over waits
-  for the next call that reads the artist. Thus a setter and a change in
-  place are two writes in either order, as in matplotlib. Follow these
-  rules for the list:
+  listed in `binding::own_state::PASSING_BY`, each with a line that says
+  what it reads or writes. The hand-over waits for the next call that
+  reads the artist. Thus a setter and a change in place are two writes
+  in either order, as in matplotlib. Follow these rules for the list:
   * Add a function only after you read its Rust code. An unlisted
     function tells, which is slower but never wrong.
   * If a listed function writes recorded state, only setters that forget
@@ -1747,8 +1746,10 @@ At these sites, pltrs (Rust) calls the `TickUpdater` of the figure
 such an axis. It runs the matplotlib `_update_ticks` with the program
 objects. So the program code runs as often, in the same order and with
 the same arguments as under matplotlib. pltrs computes its own helpers
-natively where it needs them. The ticks that the program gave stay valid
-while the geometry stays the same.
+natively where it needs them. If the scale is the linear or log scale of
+the package, one call maps all ticks. If the formatter is a log formatter
+of the package, one call labels all ticks of a level. The ticks that the
+program gave stay valid while the geometry stays the same.
 
 If a program axis class answers `get_view_interval` itself (as skewt
 does), the program also ticks that axis (`AxisState::program_view`). The

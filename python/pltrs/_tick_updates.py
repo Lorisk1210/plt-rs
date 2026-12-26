@@ -52,6 +52,10 @@ _OWN_LEVELS = weakref.WeakKeyDictionary()
 #: How many updates `_OWN_LEVELS` remembers per axis.
 _OWN_LEVELS_KEPT = 8
 
+#: The types of the tick locations numpy maps alone as in an array of
+#: doubles (it maps narrower ones in their own precision).
+_DOUBLES = {float, np.float64, np.int64}
+
 
 def install(owner):
     """Have the axes of the root figure of *owner* (a figure, or Axes, also
@@ -360,9 +364,18 @@ def _minor_locs(axis, info):
 def _drawn(axis, locs):
     """Whether each tick at *locs* is drawn: inside the view, through the
     axis' scale (the end of matplotlib's ``_update_ticks``)."""
-    from .transforms import _interval_contains_close
+    from .scale import LinearScale, LogScale, LogTransform
+    from .transforms import IdentityTransform, _interval_contains_close
     view_low, view_high = sorted(axis.get_view_interval())
-    interval_t = _transform(axis).transform([view_low, view_high])
+    transform = _transform(axis)
+    interval_t = transform.transform([view_low, view_high])
+    if (type(transform) in (IdentityTransform, LogTransform)
+            and type(axis._scale) in (LinearScale, LogScale)
+            and {*map(type, locs)} <= _DOUBLES):
+        # No code of the program's sees these scales map the ticks, and
+        # they never warn, so they map them all at once.
+        return [bool(_interval_contains_close(interval_t, loc_t))
+                for loc_t in transform.transform(np.asarray(locs, dtype=float))]
     drawn = []
     for loc in locs:
         try:

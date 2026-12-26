@@ -20,7 +20,6 @@ import inspect
 import itertools
 import logging
 import math
-from numbers import Real
 import os
 import pathlib
 import signal
@@ -1844,23 +1843,9 @@ class FigureCanvasBase:
             The topmost visible Axes containing the point, or None if there
             is no Axes at the point.
         """
-        if not self.figure.get_axes():
-            return None
-        # matplotlib's patches read the point's coordinates first, and
-        # hit-test their paths with them (``point_in_path``, which refuses
-        # what are no numbers).
-        x, y = xy[0], xy[1]
-        if not all(isinstance(value, Real) for value in (x, y)):
-            for axes in self.figure.get_axes():
-                axes.patch.contains_point(xy)
-        axes_list = self.figure.get_axes()
-        if any(axes.name == "3d" for axes in axes_list):
-            # The 3D Axes among the others, which pltrs (Rust) keeps apart:
-            # matplotlib's test of every Axes' patch.
-            axes_list = [a for a in axes_list
-                         if a.patch.contains_point(xy) and a.get_visible()]
-            return cbook._topmost_artist(axes_list) if axes_list else None
-        return self.figure._axes_at(x, y)
+        from ._background_patch import axes_at_point
+        hits = axes_at_point(self.figure.get_axes(), xy)
+        return cbook._topmost_artist(hits) if hits else None
 
     def grab_mouse(self, ax):
         """
@@ -2324,6 +2309,13 @@ class FigureCanvasBase:
             **settings,
         }
 
+    def _predraw_for_print(self, renderer):
+        """Call a figure subclass for the layout draw before the print."""
+        if (self._print_options.get("predrawn")
+                and takes_from_program(type(self.figure), "draw")):
+            from . import _figure_draws
+            _figure_draws.draw(self.figure, lambda: None, renderer)
+
     def _print_native(self, fmt, filename_or_obj, **kwargs):
         """
         Write the figure as a file of *fmt*, which pltrs (Rust) renders with
@@ -2334,23 +2326,30 @@ class FigureCanvasBase:
         """
         _print_targets.check(fmt, filename_or_obj)
         printed = []
+        raw_buffer = fmt == "raw" and not isinstance(filename_or_obj, (str, os.PathLike))
+
+        def render():
+            on_draw = self._draw_event_sender()
+            if raw_buffer and self._print_area(None) is not None:
+                # Only the renderer used during the draw has the cropped size.
+                on_draw = on_draw or self.get_renderer
+            data = _backends.print_figure(
+                self.figure._native, fmt, self._print_settings(**kwargs), on_draw)
+            if raw_buffer:
+                width, height = self.renderer.get_canvas_width_height()
+                data = np.frombuffer(data, np.uint8).reshape(height, width, 4)
+            printed.append(data)
+
         with self._program_drawing(kwargs.get("bbox_inches_restore")):
             # Through the figure's class' own draw, if it has one, with the
             # renderer of the print (`._figure_draws`).
             from . import _figure_draws
             from ._python_drawing import installed_renderer
-            if (self._print_options.get("predrawn")
-                    and takes_from_program(type(self.figure), "draw")):
-                # matplotlib's draw before the print (the layout, the tight
-                # box), whose drawing the print draws over.
-                _figure_draws.draw(
-                    self.figure, lambda: None,
-                    lambda: installed_renderer() or self.figure._get_renderer())
+            self._predraw_for_print(
+                lambda: installed_renderer() or self.figure._get_renderer())
             _figure_draws.draw(
                 self.figure,
-                lambda: printed.append(_backends.print_figure(
-                    self.figure._native, fmt, self._print_settings(**kwargs),
-                    self._draw_event_sender())),
+                render,
                 lambda: installed_renderer() or self.figure._get_renderer())
         _write_bytes(printed[0], filename_or_obj, fmt)
 
@@ -3258,11 +3257,16 @@ class NavigationToolbar2:
                 pass
             else:
                 s = s.rstrip()
-                # pltrs (Rust) finds the topmost visible artist with
-                # mouseover set under the pointer and formats its data.
-                data_str = event.inaxes._cursor_text(event)
-                if data_str:
-                    s = s + '\n' + data_str.rstrip()
+                artists = [a for a in event.inaxes._mouseover_set
+                           if a.contains(event)[0] and a.get_visible()]
+                if artists:
+                    artist = cbook._topmost_artist(artists)
+                    if artist is not event.inaxes.patch:
+                        data = artist.get_cursor_data(event)
+                        if data is not None:
+                            data_str = artist.format_cursor_data(data).rstrip()
+                            if data_str:
+                                s = s + '\n' + data_str
                 return s
         return ""
 

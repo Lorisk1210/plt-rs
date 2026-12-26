@@ -23,7 +23,6 @@ offset) are `._tick_state.ticked` attributes, which a helper pltrs (Rust)
 ticks with natively computes again from the last ticks of its axis.
 """
 
-from collections.abc import Mapping
 import locale
 import logging
 import math
@@ -33,7 +32,7 @@ import string
 
 import numpy as np
 
-from . import (_api, _docstring, _lazy_imports, _locators_as_matplotlib, _logit_reference,
+from . import (_api, _lazy_imports, _locators_as_matplotlib, _logit_reference,
                _program_classes, _qualnames, _tick_helpers, _tick_state, cbook)
 from ._native import axis as _axis, register as _register, ticker as _ticker
 
@@ -1074,16 +1073,27 @@ class ScalarFormatter(_NativeFormatter):
         if value is np.ma.masked:
             return ""
         if isinstance(value, Integral):
-            return self.fix_minus("%d" % value)
-        if getattr(self.axis, "__name__", "") in ("xaxis", "yaxis"):
-            if not isinstance(value, numbers.Real):
-                # matplotlib measures the value's distance to the values of
-                # its neighbouring pixels, as given.
-                abs(np.zeros(2) - value).max()
-            text = _axis.format_data_short(*self.axis._args(), float(value))
-            if text is not None:
-                return text
-        return super().format_data_short(value)
+            return self._format_maybe_minus_and_locale("%d", value)
+        name = getattr(self.axis, "__name__", "")
+        if name in ("xaxis", "yaxis"):
+            if (not self._useLocale and hasattr(self.axis, "_args")
+                    and not getattr(self.axis, "_held", False)
+                    and isinstance(value, numbers.Real)):
+                text = _axis.format_data_short(*self.axis._args(), float(value))
+                if text is not None:
+                    return text
+            # Use the distance to the neighbouring pixels in data coordinates.
+            transform = getattr(self.axis.axes, f"get_{name}_transform")()
+            along = 0 if name == "xaxis" else 1
+            point = transform.transform((value, 0) if along == 0 else (0, value))
+            steps = [[-1, 0], [1, 0]] if along == 0 else [[0, -1], [0, 1]]
+            neighbours = transform.inverted().transform(point + steps)[:, along]
+            delta = abs(neighbours - value).max()
+        else:
+            low, high = self.axis.get_view_interval()
+            delta = (high - low) / 1e4
+        fmt = f"%-#.{cbook._g_sig_digits(value, delta)}g"
+        return self._format_maybe_minus_and_locale(fmt, value)
 
 
 class LogFormatter(Formatter):
@@ -1203,33 +1213,17 @@ class LogFormatter(Formatter):
                            else set(np.asarray(sublabels)))
 
     @_qualnames.named_as("Formatter.format_ticks")
-    @_docstring.copy(Formatter.format_ticks)
     def format_ticks(self, values):
-        cls = type(self)
-        if (type(cls) is not type or cls not in _LOG_CALLS
-                or cls.__call__ is not _LOG_CALLS[cls]
-                or cls.set_locs is not _LOG_SET_LOCS or "set_locs" in vars(self)):
-            return super().format_ticks(values)
-
-        # A locator can change the values or settings when we read the axis.
+        # docstring inherited
         self.set_locs(values)
-        if (type(values) is np.ndarray and values.ndim == 1 and values.size > 1
-                and values.dtype.kind == "f" and values.itemsize <= 8
-                and self._can_share_log_settings() and np.isfinite(values).all()):
-            labels, _ = _ticker.format_ticks(self._spec(), values, self._axis_info())
-            return labels
+        if (type(self).__call__ is type(self)._own_call
+                and self._drawn_axis is not None and self.axis is not None
+                and type(values) is np.ndarray and values.ndim == 1
+                and values.dtype == np.float64 and np.isfinite(values).all()):
+            # The view stays while the axis is drawn, so no code of the
+            # program's sees that matplotlib labels each tick alone.
+            return self._log_labels(values)
         return [self(value, i) for i, value in enumerate(values)]
-
-    def _can_share_log_settings(self):
-        """Can the native formatter select the same labels without Python callbacks?"""
-        return (type(self.labelOnlyBase) is bool
-                and type(self.minor_thresholds) in (tuple, list)
-                and all(type(t) in (float, int) for t in self.minor_thresholds)
-                and (self._linthresh is None or type(self._linthresh) in (float, int))
-                and getattr(self.axis, "_held", True) is False
-                and not _asks_program_view(self.axis)
-                and (self._drawn_axis is not None
-                     or "_native_spec" in vars(self.axis.major.locator)))
 
     #: matplotlib's first steps with the value (see `_first_steps`): it
     #: tests for zero (``x == 0.0``), then takes its absolute value.
@@ -1241,6 +1235,9 @@ class LogFormatter(Formatter):
         # calls this method on it (its exponents label as their class).
         kind = None if self._kind == LogFormatterExponent._kind else LogFormatter._kind
         return self._log_label(x, LogFormatter._value_steps, kind, reads_view=True)
+
+    #: The ``__call__`` that labels as formatters of the class' `_kind` do.
+    _own_call = __call__
 
     def _log_label(self, x, steps, kind=None, reads_view=False):
         """The label of *x*, after matplotlib's first *steps* with it (its
@@ -1255,10 +1252,16 @@ class LogFormatter(Formatter):
         if (reads_view and x != 0 and math.isfinite(x) and not self.labelOnlyBase
                 and self._sublabels is None):
             self._axis_or_fail("get_view_interval")
+        [label] = self._log_labels([float(x)], kind)
+        return label
+
+    def _log_labels(self, values, kind=None):
+        """The labels pltrs (Rust) writes for *values*, as the formatters of
+        *kind* write them (by default, as this one's)."""
         spec = self._spec()
         if kind is not None:
             spec["kind"] = kind
-        return _ticker.log_label(spec, float(x), self._sublabels, self._axis_info())
+        return _ticker.log_labels(spec, values, self._sublabels, self._axis_info())
 
     def format_data(self, value):
         # docstring inherited
@@ -1295,6 +1298,8 @@ class LogFormatterMathtext(LogFormatter):
         # docstring inherited
         return self._log_label(x, LogFormatterMathtext._value_steps)
 
+    _own_call = __call__
+
 
 class LogFormatterSciNotation(LogFormatterMathtext):
     """
@@ -1302,11 +1307,6 @@ class LogFormatterSciNotation(LogFormatterMathtext):
     """
 
     _kind = "log_scinotation"
-
-
-_LOG_SET_LOCS = LogFormatter.set_locs
-_LOG_CALLS = {cls: cls.__call__ for cls in (
-    LogFormatter, LogFormatterExponent, LogFormatterMathtext, LogFormatterSciNotation)}
 
 
 class LogitFormatter(_NativeFormatter):
@@ -1367,13 +1367,7 @@ class LogitFormatter(_NativeFormatter):
         # matplotlib's logit formatter keeps its locations as an array.
         return np.array(locs)
 
-    @_qualnames.named_as("Formatter.format_data")
-    def format_data(self, value):
-        # docstring inherited
-        # matplotlib's formats it through `__call__`, which first tests it
-        # against the interval (``x <= 0 or x >= 1``).
-        _first_steps(value, lambda x: bool(x <= 0 or x >= 1))
-        return super().format_data(value)
+    format_data = Formatter.format_data
 
     def use_overline(self, use_overline):
         r"""
@@ -1421,7 +1415,7 @@ class LogitFormatter(_NativeFormatter):
         """
         self._minor_number = minor_number
 
-    #: matplotlib's labelling, for locations that are no finite numbers.
+    #: Format one value with the locations that set_locs selected.
     _matplotlib_call = _logit_reference.call
 
     def _format_value(self, x, locs, sci_notation=True):
@@ -1451,11 +1445,7 @@ class LogitFormatter(_NativeFormatter):
 
     def __call__(self, x, pos=None):
         # docstring inherited
-        # matplotlib's first steps: an unlabelled minor tick, then the
-        # interval (``x <= 0 or x >= 1``).
-        if not (self._minor and x not in self._labelled):
-            _first_steps(x, lambda v: v <= 0 or v >= 1)
-        return super().__call__(x, pos)
+        return self._matplotlib_call(x, pos)
 
     def format_data_short(self, value):
         # docstring inherited
@@ -1469,10 +1459,6 @@ class EngFormatter(ScalarFormatter):
     Format axis values using engineering prefixes to represent powers
     of 1000, plus a specified unit, e.g., 10 MHz instead of 1e7.
     """
-
-    # The offset pltrs (Rust) gives its labels, as matplotlib's formatter
-    # gives its own.
-    get_offset = _NativeFormatter.get_offset
 
     # The SI engineering prefixes
     ENG_PREFIXES = {
@@ -1568,7 +1554,7 @@ class EngFormatter(ScalarFormatter):
         If there is no currently offset in the data, it returns the best
         engineering formatting that fits the given argument, independently.
         """
-        if len(self._locs) == 0 or self._offset == '':
+        if len(self._locs) == 0 or self.offset == 0:
             if not isinstance(x, numbers.Real):
                 # matplotlib's arithmetic, on what is no number.
                 return self.fix_minus(self.format_data(x))
@@ -1576,7 +1562,7 @@ class EngFormatter(ScalarFormatter):
                 {**self._spec(), "use_offset": False},
                 np.asarray([x], dtype=float), self._axis_info())
             return labels[0]
-        return _NativeFormatter.__call__(self, x, pos)
+        return super().__call__(x, pos)
 
     def format_eng(self, num):
         """Alias to EngFormatter.format_data"""
@@ -1638,6 +1624,11 @@ class EngFormatter(ScalarFormatter):
     def set_locs(self, locs):
         # docstring inherited
         super().set_locs(locs)
+        if len(self._locs) and not self._useOffset and self.offset:
+            # The native engineering formatter only accepts a boolean.
+            # Choose the precision after subtracting the explicit offset.
+            self._format = _scalar_reference.label_format(self, self._locs)
+            self._labels = [ScalarFormatter.__call__(self, x) for x in self._locs]
 
     def _orders_by_view(self):
         # docstring inherited: matplotlib's engineering formatter takes the
@@ -1650,9 +1641,16 @@ class EngFormatter(ScalarFormatter):
         return self._useOffset
 
     def get_offset(self):
-        # docstring inherited; the offset pltrs (Rust) gives its labels, as
-        # matplotlib's formatter gives its own.
-        return _NativeFormatter.get_offset(self)
+        # docstring inherited
+        if not len(self._locs) or not self.offset:
+            return ""
+        offset = self.format_data(self.offset)
+        if self.offset > 0:
+            offset = "+" + offset
+        scale = self.format_data(10 ** self._orderOfMagnitude)
+        if self._useMathText or self._usetex:
+            return self.fix_minus(rf"$\times{scale}{offset}$")
+        return self.fix_minus(scale + offset)
 
 
 class PercentFormatter(_NativeFormatter):
@@ -1698,6 +1696,15 @@ class PercentFormatter(_NativeFormatter):
                 "decimals": None if decimals is None else _held(decimals, int),
                 "symbol": self._symbol, "is_latex": bool(self._is_latex)}
 
+    def _as_matplotlib(self, *values):
+        # A batch must call the same label methods as a single tick.
+        cls, state = type(self), vars(self)
+        for name in ("format_pct", "fix_minus", "convert_to_pct", "symbol"):
+            if name in state or getattr(cls, name) is not getattr(PercentFormatter, name):
+                return True
+        # Python raises on division by zero. Numpy follows its error settings.
+        return super()._as_matplotlib(*values) or self.xmax == 0
+
     def _matplotlib_call(self, x, pos=None):
         """matplotlib's ``__call__``: *x* as a percentage, with the
         decimals the axis' view asks for."""
@@ -1705,27 +1712,13 @@ class PercentFormatter(_NativeFormatter):
         display_range = abs(ax_max - ax_min)
         return self.fix_minus(self.format_pct(x, display_range))
 
-    @_qualnames.named_as("Formatter.format_data_short")
-    def format_data_short(self, value):
-        # docstring inherited
-        self._axis_or_fail("get_view_interval")
-        if self._as_matplotlib(value):
-            return self(value)
-        # matplotlib's formats it through `__call__`, its first steps the
-        # percentage (``x / self.xmax``) written with decimals.
-        _first_steps(value, lambda x: f'{self.convert_to_pct(x):0.1f}')
-        return super().format_data_short(value)
+    format_data = Formatter.format_data
+    format_data_short = Formatter.format_data_short
 
     def __call__(self, x, pos=None):
         """Format the tick as a percentage with the appropriate scaling."""
-        self._axis_or_fail("get_view_interval")
-        if self._as_matplotlib(x):
-            return self._matplotlib_call(x, pos)
-        if not np.iterable(self._locs) or len(self._locs) == 0:
-            labels, _ = _ticker.format_ticks(
-                self._spec(), np.asarray([x], dtype=float), self._axis_info())
-            return labels[0]
-        return super().__call__(x, pos)
+        # A zoom can change the precision even when the tick stays in place.
+        return self._matplotlib_call(x, pos)
 
     def convert_to_pct(self, x):
         return 100.0 * (x / self.xmax)
@@ -1753,6 +1746,8 @@ class PercentFormatter(_NativeFormatter):
         are percentages displayed on a reasonable scale.
         """
         if not self._as_matplotlib(x, display_range):
+            # Let numpy report overflow or underflow before conversion to float.
+            _first_steps(x, self.convert_to_pct)
             return _ticker.format_pct(self._spec(), float(x), float(display_range))
         # matplotlib's, for values or parameters that are no numbers.
         x = self.convert_to_pct(x)
@@ -2098,13 +2093,18 @@ class FixedLocator(_NativeLocator):
 
             Because the values are fixed, *vmin* and *vmax* are not used.
         """
+        # Return a view of the original array. A round trip through native
+        # doubles can merge distinct integers and loses the array's dtype.
+        locs = self.locs
         if self.nbins is None:
-            return self._locs
-        # A subset of the locations, as matplotlib slices them.
-        ticks = super().tick_values(0.0, 0.0)
-        if self._locs.dtype.kind in "iu":
-            return ticks.astype(self._locs.dtype)
-        return ticks
+            return locs
+        step = max(int(np.ceil(len(locs) / self.nbins)), 1)
+        ticks = locs[::step]
+        for start in range(1, step):
+            candidate = locs[start::step]
+            if np.abs(candidate).min() < np.abs(ticks).min():
+                ticks = candidate
+        return self.raise_if_exceeds(ticks)
 
 
 class NullLocator(Locator):
@@ -2152,10 +2152,18 @@ class LinearLocator(_NativeLocator):
             ``(vmin, vmax)``.
         """
         self.numticks = numticks
-        if presets is None:
-            self.presets = {}
-        else:
-            self.presets = presets
+        self._presets = presets
+
+    @property
+    def presets(self):
+        """The mapping from view limits to tick locations."""
+        if self._presets is None:
+            self._presets = {}
+        return self._presets
+
+    @presets.setter
+    def presets(self, presets):
+        self._presets = presets
 
     @property
     def numticks(self):
@@ -2166,13 +2174,13 @@ class LinearLocator(_NativeLocator):
     def numticks(self, numticks):
         self._numticks = numticks
 
+    def _held_spec(self):
+        # Once the program has the mapping it can edit any list of ticks.
+        # Ask tick_values for each view instead of storing a copy.
+        return self._spec() if self._presets is None else None
+
     def _spec(self):
-        # Presets that are no mapping, which matplotlib keeps, preset no
-        # ticks of the axis (`tick_values` looks them up as matplotlib does).
-        presets = self.presets.items() if isinstance(self.presets, Mapping) else ()
-        return {"kind": "linear", "numticks": self.numticks,
-                "presets": [((float(a), float(b)), [float(v) for v in locs])
-                            for (a, b), locs in presets]}
+        return {"kind": "linear", "numticks": self.numticks, "presets": []}
 
     def set_params(self, numticks=None, presets=None):
         """Set parameters within this locator."""
@@ -2190,8 +2198,8 @@ class LinearLocator(_NativeLocator):
         # docstring inherited
         from .transforms import _nonsingular
         bounds = _nonsingular(vmin, vmax, expander=0.05)
-        if bounds in self.presets:
-            return self.presets[bounds]
+        if self._presets is not None and bounds in self._presets:
+            return self._presets[bounds]
         return super().tick_values(vmin, vmax)
 
     def view_limits(self, vmin, vmax):

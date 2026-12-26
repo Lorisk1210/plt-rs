@@ -504,6 +504,10 @@ class FigureCanvasSVG(FigureCanvasBase):
                         metadata=metadata)
 
     def print_svgz(self, filename, **kwargs):
+        if not rcParams["svg.image_inline"]:
+            with (cbook.open_file_cm(filename, "wb") as file,
+                  gzip.GzipFile(mode="wb", fileobj=file) as compressed):
+                return self.print_svg(compressed, **kwargs)
         self._print_svg("svgz", filename, **kwargs)
 
     @_named.named("FigureCanvasSVG.print_svg")

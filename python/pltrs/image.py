@@ -881,6 +881,9 @@ class AxesImage(_ImageBase):
                                measured=False)
             else:
                 _values.remember(self, "extent", extent)
+                if type(extent) is list and not isinstance(self, NonUniformImage):
+                    # The caller can edit this list before the first get_extent().
+                    _own_state.keep(self, _EXTENT, extent)
 
     def _new_native(self, colorizer, spec):
         extent = self._extent_given
@@ -933,13 +936,16 @@ class AxesImage(_ImageBase):
         extent = self._read_extent()
         if type(extent) is not list:
             return extent
-        return _own_state.hand_out(self, _EXTENT)
+        return _own_state.hand_out_kept(self, _EXTENT, extent)
 
     def _read_extent(self):
-        """The extent as given, while pltrs (Rust) holds it, else as pltrs
-        (Rust) holds it."""
-        if ("_mapped" in self.__dict__ and self._mapped is None
-                and "extent" not in self.__dict__.get("_given_values", {})):
+        """Return the fixed extent or ask pltrs (Rust) for the current pixel bounds."""
+        extent = self.__dict__.get("_given_values", {}).get("extent")
+        if type(extent) in (list, tuple):
+            # Only Python changes a fixed extent. A native read would also
+            # compare every pixel and mask entry after get_array().
+            return extent
+        if extent is None and "_mapped" in self.__dict__ and self._mapped is None:
             # matplotlib sizes an extent it was not given from the data.
             self.get_size()
         return _values.given(self, "extent", _native_image.get_extent(self._native))

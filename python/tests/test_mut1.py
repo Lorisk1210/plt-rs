@@ -208,6 +208,58 @@ def test_a_collection_keeps_the_paths_it_is_given():
     assert read_back.get_paths()[0].vertices[2].tolist() == [0, 3]
 
 
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+def test_reading_a_fixed_extent_skips_the_image_array():
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(6.0).reshape(2, 3).T)
+    before = pixels(fig)
+    data = image.get_array()
+    data[0, 0] = 5
+    assert hand_overs(image, image.get_extent) == 0
+    recolored = pixels(fig)
+    assert (recolored != before).any()
+    assert image.get_clim() == (0, 5)
+    extent = image.get_extent()
+    extent[1] = 1
+    assert hand_overs(image, image.get_extent) == 0
+    assert image.get_extent() is extent
+    assert (pixels(fig) != recolored).any()
+    ax.relim()
+    assert ax.dataLim.x1 == 1
+
+
+def test_an_image_keeps_the_extent_list_until_set_extent():
+    fig, ax = small_axes()
+    extent = [0, 3, 0, 3]
+    image = pltrs.image.AxesImage(ax, extent=extent)
+    image.set_data(np.arange(6.0).reshape(2, 3))
+    ax.add_image(image)
+    before = pixels(fig)
+    extent[1] = 2
+    assert image.get_extent() is extent
+    assert (pixels(fig) != before).any()
+    image.set_extent((0, 3, 0, 3))
+    extent[1] = 1
+    assert image.get_extent() == [0, 3, 0, 3]
+    assert np.array_equal(pixels(fig), before)
+
+
+@pytest.mark.filterwarnings("ignore:Setting the shape on a NumPy array:DeprecationWarning")
+def test_an_image_without_a_fixed_extent_follows_the_array_shape():
+    fig, ax = small_axes()
+    image = pltrs.image.AxesImage(ax, origin="upper")
+    image.set_data(np.arange(6.0).reshape(2, 3))
+    data = image.get_array()
+    assert image.get_extent() == (-0.5, 2.5, 1.5, -0.5)
+    data.shape = (3, 2)
+    assert image.get_extent() == (-0.5, 1.5, 2.5, -0.5)
+    image.origin = "lower"
+    assert image.get_extent() == (-0.5, 1.5, -0.5, 2.5)
+    image.set_extent((0, 2, 0, 3))
+    data.shape = (2, 3)
+    assert image.get_extent() == [0, 2, 0, 3]
+
+
 def test_an_image_follows_its_array_and_its_extent():
     fig, ax = small_axes()
     image = ax.imshow(np.arange(9.0).reshape(3, 3), extent=(0, 3, 0, 3))

@@ -1844,38 +1844,20 @@ class FigureCanvasBase:
             The topmost visible Axes containing the point, or None if there
             is no Axes at the point.
         """
-        if not self.figure.get_axes():
+        axes_list = self.figure.get_axes()
+        if not axes_list:
             return None
         # matplotlib's patches read the point's coordinates first, and
         # hit-test their paths with them (``point_in_path``, which refuses
         # what are no numbers).
         x, y = xy[0], xy[1]
         if not all(isinstance(value, Real) for value in (x, y)):
-            for axes in self.figure.get_axes():
-                axes.patch.contains_point(xy)
-        axes_list = self.figure.get_axes()
-        if any(axes.name == "3d" for axes in axes_list):
-            from ._native import navigation
-            from .axes import Axes
-            from .patches import Patch, Rectangle
-
-            # Rust lists 3D axes separately. Keep the figure's order for ties.
-            default_test = not (from_program(Rectangle.contains_point)
-                                or from_program(Patch.contains_point))
-            hits = []
             for axes in axes_list:
-                # Once Python makes the patch, a program can change its
-                # shape or picker. Until then, test the default rectangle
-                # with the current transform, which Python can also change.
-                if (type(axes) is not Axes or "_patch" in axes.__dict__
-                        or not default_test or from_program(axes._gen_axes_patch)):
-                    inside = axes.patch.contains_point(xy)
-                elif "transAxes" in axes.__dict__:
-                    inside = Path.unit_rectangle().contains_point(xy, axes.transAxes)
-                else:
-                    inside = navigation.contains_point(axes._native, x, y)
-                if inside and axes.get_visible():
-                    hits.append(axes)
+                axes.patch.contains_point(xy)
+        if any(axes.name == "3d" for axes in axes_list):
+            # Rust lists 3D axes separately. Test the patches in figure order.
+            from ._background_patch import axes_at_point
+            hits = axes_at_point(axes_list, xy)
             return cbook._topmost_artist(hits) if hits else None
         return self.figure._axes_at(x, y)
 

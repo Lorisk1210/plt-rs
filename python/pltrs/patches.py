@@ -56,7 +56,7 @@ def _cycle_color(color):
     key = color[0] if pair else color
     if not mcolors._is_nth_color(key):
         return color
-    colors = _rcParams()['axes.prop_cycle'].by_key().get('color', ['k'])
+    colors = _rcParams()._get("axes.prop_cycle").by_key().get('color', ['k'])
     entry = colors[int(key[1:]) % len(colors)]
     return (entry, color[1]) if pair else entry
 

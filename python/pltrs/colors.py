@@ -444,7 +444,7 @@ def to_rgba(c, alpha=None):
     # Resolve the current cycle before caching the color or applying alpha.
     if _is_nth_color(c):
         from . import rcParams
-        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
+        colors = rcParams._get("axes.prop_cycle").by_key().get('color', ['k'])
         c = colors[int(c[1:]) % len(colors)]
     try:
         rgba = _colors_full_map.cache[c, alpha]
@@ -646,7 +646,7 @@ def _to_rgba_rows(c):
     if any(_is_nth_color(cc) for cc in c):
         # One look at the cycle for all entries.
         from . import rcParams
-        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
+        colors = rcParams._get("axes.prop_cycle").by_key().get('color', ['k'])
         c = [colors[int(cc[1:]) % len(colors)] if _is_nth_color(cc) else cc
              for cc in c]
     if any(isinstance(cc, tuple) and len(cc) == 2 or cc is np.ma.masked

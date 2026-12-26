@@ -158,8 +158,8 @@ def split_de_casteljau(beta, t):
         return left_beta, right_beta
     given, beta = beta, np.asarray(beta, float)
     left, right = _bezier.split_de_casteljau(beta.reshape((len(beta), -1)), t)
-    # Lists of control points, as matplotlib's.
-    return _as_given(given, left, right)
+    # Only the native call needs a flat row for each control point.
+    return _as_given(given, left.reshape(beta.shape), right.reshape(beta.shape))
 
 
 def _de_casteljau1(beta, t):

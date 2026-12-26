@@ -3258,11 +3258,16 @@ class NavigationToolbar2:
                 pass
             else:
                 s = s.rstrip()
-                # pltrs (Rust) finds the topmost visible artist with
-                # mouseover set under the pointer and formats its data.
-                data_str = event.inaxes._cursor_text(event)
-                if data_str:
-                    s = s + '\n' + data_str.rstrip()
+                artists = [a for a in event.inaxes._mouseover_set
+                           if a.contains(event)[0] and a.get_visible()]
+                if artists:
+                    artist = cbook._topmost_artist(artists)
+                    if artist is not event.inaxes.patch:
+                        data = artist.get_cursor_data(event)
+                        if data is not None:
+                            data_str = artist.format_cursor_data(data).rstrip()
+                            if data_str:
+                                s = s + '\n' + data_str
                 return s
         return ""
 

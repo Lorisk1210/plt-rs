@@ -84,6 +84,35 @@ impl Element for f64 {
     dtype_cell!();
 }
 
+impl Element for f32 {
+    const DTYPE: &'static str = "<f4";
+
+    fn from_scalar(value: Scalar) -> Option<Self> {
+        f64::from_scalar(value).map(|x| x as Self)
+    }
+
+    fn from_object(object: &Bound<'_>) -> PyResult<Self> {
+        object.extract()
+    }
+
+    fn write_le(self, out: &mut [u8]) {
+        out.copy_from_slice(&self.to_le_bytes());
+    }
+
+    fn read_le(bytes: &[u8]) -> Self {
+        let bits = u32::from_le_bytes(bytes.try_into().expect("an item of four bytes"));
+        // The scalar path widens to f64, which quiets signalling NaNs.
+        // Keep the sign and payload identical in figure archives.
+        if bits & 0x7fff_ffff > f32::INFINITY.to_bits() {
+            Self::from_bits(bits | 0x0040_0000)
+        } else {
+            Self::from_bits(bits)
+        }
+    }
+
+    dtype_cell!();
+}
+
 impl Element for i64 {
     const DTYPE: &'static str = "<i8";
 
@@ -496,6 +525,7 @@ impl Layout {
     fn dtype(self) -> Option<&'static str> {
         match (self.kind, self.size, self.big_endian) {
             (Kind::Float, 8, false) => Some(f64::DTYPE),
+            (Kind::Float, 4, false) => Some(f32::DTYPE),
             (Kind::Signed, 8, false) => Some(i64::DTYPE),
             (Kind::Unsigned, 1, _) => Some(u8::DTYPE),
             (Kind::Bool, 1, _) => Some(bool::DTYPE),
@@ -836,10 +866,17 @@ mod tests {
     fn items_in_an_elements_own_layout_read_as_it() {
         assert_eq!(Layout::parse("<d", 8).unwrap().dtype(), Some("<f8"));
         assert_eq!(Layout::parse(">d", 8).unwrap().dtype(), None, "swapped");
-        assert_eq!(Layout::parse("f", 4).unwrap().dtype(), None, "single");
+        assert_eq!(Layout::parse("f", 4).unwrap().dtype(), Some("<f4"));
+        assert_eq!(Layout::parse(">f", 4).unwrap().dtype(), None, "swapped");
         assert_eq!(Layout::parse("q", 8).unwrap().dtype(), Some("<i8"));
         assert_eq!(Layout::parse("?", 1).unwrap().dtype(), Some("|b1"));
         assert_eq!(f64::read_le(&2.5_f64.to_le_bytes()), 2.5);
+        for bits in [0x7f80_0123_u32, 0xff80_0123] {
+            assert_eq!(
+                f32::read_le(&bits.to_le_bytes()).to_bits(),
+                bits | 0x0040_0000
+            );
+        }
         assert_eq!(i64::read_le(&(-3_i64).to_le_bytes()), -3);
         assert!(bool::read_le(&[1]));
         assert_eq!(u8::read_le(&[7]), 7);

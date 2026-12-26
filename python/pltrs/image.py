@@ -98,6 +98,8 @@ def _native_data(A):
         kind = 'boolean'
     elif np.issubdtype(values.dtype, np.integer):
         kind = 'integer'
+    elif values.dtype.itemsize == 2:
+        kind = 'half'
     elif values.dtype.itemsize <= 4:
         kind = 'single'
     elif values.dtype.itemsize <= 8:

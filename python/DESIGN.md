@@ -171,7 +171,7 @@ above it are safe Rust and never see a raw pointer.
   tuple takes an iterable of its length. `BTreeMap<String, V>` takes any
   object with `items()`. `PathBuf` takes `os.PathLike`, and `Bytes` takes
   `bytes`.
-* `NdArray<T>` (`T` is `f64`, `i64`, `u8` or `bool`) moves numbers in
+* `NdArray<T>` (`T` is `f64`, `f32`, `i64`, `u8` or `bool`) moves numbers in
   bulk. It reads nested sequences and any buffer exporter: numpy arrays
   of any numeric dtype, byte order and strides, `array.array` and
   `memoryview`. It returns a numpy array that owns a copy. `FloatArray` reads an

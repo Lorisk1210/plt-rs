@@ -192,6 +192,49 @@ def test_buffer_regions_expose_their_pixels():
     canvas.draw()
     region = canvas.copy_from_bbox(Bbox([[-10, 0], [20, 30]]))
     pixels = np.asarray(region)
-    assert pixels.shape == memoryview(region).shape == (30, 30, 4)
+    view = memoryview(region)
+    assert pixels.shape == view.shape == (30, 30, 4)
     assert (pixels[:, :10] == 0).all()
-    assert (pixels[:, 10:] == np.asarray(canvas.buffer_rgba())[20:, :20]).all()
+    expected = np.asarray(canvas.buffer_rgba())[20:, :20]
+    np.testing.assert_array_equal(pixels[:, 10:], expected)
+
+    # A write to one export leaves the other and the saved pixels intact.
+    pixels[:] = 0
+    np.testing.assert_array_equal(np.asarray(region)[:, 10:], expected)
+    del region
+    np.testing.assert_array_equal(np.asarray(view)[:, 10:], expected)
+
+
+def test_restore_clips_a_translated_part_and_keeps_the_saved_pixels():
+    from copy import copy
+
+    import numpy as np
+
+    from pltrs.backends.backend_agg import FigureCanvasAgg
+    from pltrs.figure import Figure
+    from pltrs.transforms import Bbox
+
+    fig = Figure(figsize=(1, 0.75), dpi=16)
+    source = FigureCanvasAgg(fig)
+    fig.figimage(np.arange(12 * 16).reshape(12, 16), origin="upper")
+    source.draw()
+    pixels = np.asarray(source.buffer_rgba()).copy()
+    region = source.copy_from_bbox(Bbox.from_extents(2, 1, 15, 9))
+    alias = copy(region)
+    assert region.get_extents() == (2, 3, 15, 11)
+
+    target = FigureCanvasAgg(Figure(figsize=(1, 0.75), dpi=16, facecolor="black"))
+    target.draw()
+    expected = np.asarray(target.buffer_rgba()).copy()
+    # xy places the whole region. Only four columns and three rows fit.
+    target.restore_region(region, bbox=(4, 4, 9, 7), xy=(10, -2))
+    expected[:3, 12:] = pixels[5:8, 4:8]
+    np.testing.assert_array_equal(target.buffer_rgba(), expected)
+
+    with pytest.raises(ValueError, match="invalid box"):
+        target.restore_region(alias, xy=(2**33, 1))
+    del region
+    target.restore_region(alias)
+    expected[3:11, 2:15] = pixels[3:11, 2:15]
+    np.testing.assert_array_equal(target.buffer_rgba(), expected)
+    np.testing.assert_array_equal(np.asarray(alias), pixels[3:11, 2:15])

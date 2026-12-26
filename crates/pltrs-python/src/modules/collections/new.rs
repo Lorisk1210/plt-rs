@@ -14,24 +14,49 @@ use super::super::path::PyPath;
 use super::super::plotting::fills::fill_between_options;
 use super::super::transforms::points;
 use crate::binding::prelude::*;
+use crate::binding::with_item_bytes;
 
-/// `(N, 2)` arrays as point lists.
-fn point_lists(arrays: &[NdArray]) -> PyResult<Vec<Vec<Point>>> {
-    arrays.iter().map(points).collect()
+/// The vertices of lines or polygons, as one `(M, N, 2)` array or a
+/// sequence of `(N, 2)` arrays of possibly different lengths.
+pub(super) struct Vertices(pub(super) Vec<Vec<Point>>);
+
+impl FromPy<'_> for Vertices {
+    fn from_py(object: &Bound<'_>) -> PyResult<Self> {
+        if let Some(paths) = with_item_bytes::<f64, _>(object, dense_vertices).flatten() {
+            return Ok(Self(paths));
+        }
+        let arrays: Vec<NdArray> = object.extract()?;
+        Ok(Self(arrays.iter().map(points).collect::<PyResult<_>>()?))
+    }
+}
+
+/// Read each path from a row of float64 pairs. Empty paths use the
+/// sequence conversion so that each row still gives one path.
+fn dense_vertices(bytes: &[u8], shape: &[usize]) -> Option<Vec<Vec<Point>>> {
+    let &[_, len, 2] = shape else {
+        return None;
+    };
+    if len == 0 {
+        return None;
+    }
+    let (items, _) = bytes.as_chunks::<8>();
+    let (pairs, _) = items.as_chunks::<2>();
+    let paths = pairs.chunks_exact(len).map(|row| {
+        row.iter()
+            .map(|&[x, y]| Point::new(f64::from_le_bytes(x), f64::from_le_bytes(y)))
+            .collect()
+    });
+    Some(paths.collect())
 }
 
 /// A loose line collection of polylines (matplotlib's `LineCollection`).
-fn line_collection(segments: Vec<NdArray>) -> PyResult<Collection> {
-    Ok(Collection::loose(CollectionSpec::lines(point_lists(
-        &segments,
-    )?)))
+fn line_collection(segments: Vertices) -> PyResult<Collection> {
+    Ok(Collection::loose(CollectionSpec::lines(segments.0)))
 }
 
 /// A loose collection of closed polygons (matplotlib's `PolyCollection`).
-fn poly_collection(verts: Vec<NdArray>) -> PyResult<Collection> {
-    Ok(Collection::loose(CollectionSpec::polygons(point_lists(
-        &verts,
-    )?)))
+fn poly_collection(verts: Vertices) -> PyResult<Collection> {
+    Ok(Collection::loose(CollectionSpec::polygons(verts.0)))
 }
 
 /// A loose collection of paths (matplotlib's `PathCollection`).

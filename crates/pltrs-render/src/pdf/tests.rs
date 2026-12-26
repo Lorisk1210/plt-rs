@@ -5,6 +5,7 @@ use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 use pltrs_text::{FontQuery, FontRequest, TextEngine};
 
 use super::*;
+use crate::ClipPath;
 use crate::testing::square;
 
 fn renderer() -> PdfRenderer {
@@ -103,6 +104,69 @@ fn markers_become_form_xobjects() {
         "{pdf}"
     );
     assert!(pdf.contains("/Subtype /Form /BBox [ -5 -5 15 15 ]"));
+}
+
+#[test]
+fn collection_forms_share_the_clip_and_change_paint_per_item() {
+    let mut r = renderer();
+    let gc = GraphicsContext {
+        clip_path: Some(ClipPath::new(square(), Affine2D::IDENTITY)),
+        clip_rect: Some(Bbox::from_bounds(1.0, 1.0, 14.0, 14.0)),
+        ..GraphicsContext::default()
+    };
+    let collection = PathCollection {
+        paths: &[square()],
+        offsets: &[
+            Point::new(-20.0, 0.0),
+            Point::ORIGIN,
+            Point::new(8.0, 4.0),
+            Point::new(200.0, 6.0),
+        ],
+        facecolors: &[Rgba::new(0.0, 0.0, 0.0, 0.5), Rgba::new(1.0, 1.0, 1.0, 0.5)],
+        edgecolors: &[Rgba::BLACK],
+        linewidths: &[1.0, 2.0],
+        ..PathCollection::default()
+    };
+    let initial = r.states.current.clone();
+    r.draw_path_collection(&gc, &collection);
+    assert_eq!(r.states.current, initial);
+    let pdf = text(&r.finish().expect("document"));
+    assert_eq!(pdf.matches(" W n").count(), 2);
+    assert!(pdf.contains("1 1 14 14 re W n 0 0 m"));
+    assert!(pdf.contains(
+        " W n /A1 gs 1 g 2 w 1 g\n1 0 0 1 0 0 cm /P0 Do\n0 g 1 w 0 g\n1 0 0 1 8 4 cm /P0 Do\nQ\n"
+    ));
+}
+
+#[test]
+fn collection_checks_the_clip_only_for_visible_forms() {
+    let render = |x, gc: &GraphicsContext| {
+        let mut r = renderer();
+        let collection = PathCollection {
+            paths: &[square()],
+            offsets: &[Point::new(x, 0.0); 4],
+            facecolors: &[Rgba::BLACK],
+            ..PathCollection::default()
+        };
+        r.draw_path_collection(gc, &collection);
+        r.finish()
+    };
+    let bad_rect = GraphicsContext {
+        clip_rect: Some(Bbox::from_bounds(f64::NAN, 1.0, 14.0, 14.0)),
+        ..GraphicsContext::default()
+    };
+    assert!(render(200.0, &bad_rect).is_ok());
+    assert!(matches!(
+        render(0.0, &bad_rect),
+        Err(VectorError::NonFinite(_))
+    ));
+
+    let bad_transform = GraphicsContext {
+        clip_path: Some(ClipPath::new(square(), Affine2D::scaling(f64::NAN, 1.0))),
+        ..GraphicsContext::default()
+    };
+    let pdf = text(&render(0.0, &bad_transform).expect("document"));
+    assert_eq!(pdf.matches(" W n").count(), 4);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 """
-Annotation coordinate systems matplotlib evaluates when it draws: an
-`.OffsetFrom` of a box or of a transform, and a callable of the renderer
-returning a box or a transform (``xycoords=callable``).
+Annotation coordinates can change between draws and measurements. A
+program can move a box or transform, use `.OffsetFrom`, or supply a
+callable that returns a box or transform.
 
 pltrs (Rust) cannot call the program while it lays a figure out or
 measures it, so an annotation hands it the transform such a coordinate
@@ -26,7 +26,12 @@ def is_evaluated(coords):
         return any(map(is_evaluated, coords))
     if isinstance(coords, _text_module.OffsetFrom):
         return not isinstance(coords._artist, Artist)
-    return callable(coords) and not isinstance(coords, (str, Artist, Transform))
+    # Native transforms already follow the axes and figure.
+    if isinstance(coords, BboxBase):
+        return getattr(coords, "_spanning", None) is None
+    if isinstance(coords, Transform):
+        return getattr(coords, "_live", None) is None
+    return callable(coords) and not isinstance(coords, (str, Artist))
 
 
 def native(coords, figure):

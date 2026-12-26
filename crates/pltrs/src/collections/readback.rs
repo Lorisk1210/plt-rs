@@ -1,4 +1,4 @@
-//! What a [`Collection`] reads back besides the style it was given: its
+//! Getters for individual style properties of a [`Collection`], its
 //! segments, data limits, line widths and dash patterns as drawn, the
 //! vertex grid of a mesh and the values under a point (matplotlib's
 //! `get_segments`, `get_datalim`, `get_linewidth`, `get_linestyle`,
@@ -6,14 +6,71 @@
 
 use pltrs_core::path::DataLimits;
 use pltrs_core::{Bbox, Point};
-use pltrs_render::Dashes;
+use pltrs_render::{CapStyle, Dashes, JoinStyle};
 
 use super::style::{broadcast_widths_and_dashes, unfilled};
-use super::{Collection, CollectionArtist};
+use super::{Collection, CollectionArtist, EdgeColors, HatchColors};
 use crate::artist::{ArtistHandle, LayoutContext};
+use crate::lines::LineStyle;
 use crate::numeric::Grid;
 
 impl Collection {
+    /// Whether the edges take their colors from the faces.
+    pub fn edges_follow_faces(&self) -> bool {
+        self.raw()
+            .with::<CollectionArtist, _>(|c| matches!(c.edgecolors, EdgeColors::Face))
+    }
+
+    /// Whether the default rule determines the edge colors.
+    pub fn uses_default_edges(&self) -> bool {
+        self.raw()
+            .with::<CollectionArtist, _>(|c| matches!(c.edgecolors, EdgeColors::Default))
+    }
+
+    /// Whether the hatches take their colors from the edges.
+    pub fn hatches_follow_edges(&self) -> bool {
+        self.raw()
+            .with::<CollectionArtist, _>(|c| matches!(c.hatchcolors, HatchColors::Edge))
+    }
+
+    /// The hatch pattern shared by all items.
+    pub fn hatch(&self) -> Option<String> {
+        self.raw().with::<CollectionArtist, _>(|c| c.hatch.clone())
+    }
+
+    /// The width of the hatch lines in points.
+    pub fn hatch_linewidth(&self) -> f64 {
+        self.raw()
+            .with::<CollectionArtist, _>(|c| c.hatch_linewidth)
+    }
+
+    /// The edge styles before cycling and scaling by line width.
+    pub fn linestyles(&self) -> Vec<LineStyle> {
+        self.raw()
+            .with::<CollectionArtist, _>(|c| c.linestyles.clone())
+    }
+
+    /// The per-item opacities, if set.
+    pub fn alphas(&self) -> Option<Vec<f64>> {
+        self.raw().with::<CollectionArtist, _>(|c| c.alphas.clone())
+    }
+
+    /// The per-item antialiasing flags, or `None` for the default.
+    pub fn antialiased(&self) -> Option<Vec<bool>> {
+        self.raw()
+            .with::<CollectionArtist, _>(|c| c.antialiased.clone())
+    }
+
+    /// The cap style of the edges, if set.
+    pub fn capstyle(&self) -> Option<CapStyle> {
+        self.raw().with::<CollectionArtist, _>(|c| c.capstyle)
+    }
+
+    /// The join style of the edges, if set.
+    pub fn joinstyle(&self) -> Option<JoinStyle> {
+        self.raw().with::<CollectionArtist, _>(|c| c.joinstyle)
+    }
+
     /// Whether the faces are coloured (matplotlib's `get_fill`): not when
     /// they are `'none'`, as the faces of line collections are unless set.
     ///

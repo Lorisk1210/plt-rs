@@ -66,6 +66,50 @@ def test_leaves_follow_the_figure():
     np.testing.assert_allclose(fig.dpi_scale_trans.get_matrix()[0, 0], 50)
 
 
+@pytest.mark.parametrize("method", ["get_affine", "inverted"])
+def test_composites_check_each_leaf_once(monkeypatch, method):
+    leaf = transforms.Affine2D()
+    tree = transforms.TransformWrapper(leaf)
+    for _ in range(8):
+        tree = tree + transforms.Affine2D()
+
+    parts = transforms._parts
+    visits = 0
+
+    def count_visits(node):
+        nonlocal visits
+        if node is leaf:
+            visits += 1
+        return parts(node)
+
+    monkeypatch.setattr(transforms, "_parts", count_visits)
+    getattr(tree, method)()
+    assert visits == 1
+
+
+def test_composites_check_a_replacement_for_program_methods():
+    class Offset(transforms.Affine2D):
+        dx = 0
+
+        def get_affine(self):
+            return transforms.Affine2D().translate(self.dx, 0)
+
+        def inverted(self):
+            return self.get_affine().inverted()
+
+    child = transforms.TransformWrapper(transforms.Affine2D())
+    tree = child + transforms.Affine2D().scale(2) + transforms.Affine2D().translate(1, 0)
+    assert tree.transform((1, 2)).tolist() == [3, 4]
+    assert tree.inverted().transform((3, 4)).tolist() == [1, 2]
+
+    offset = Offset()
+    child.set(offset)
+    for dx in (2, 5):
+        offset.dx = dx
+        assert tree.transform((1, 2)).tolist() == [3 + 2 * dx, 4]
+        assert tree.inverted().transform((3, 4)).tolist() == [1 - dx, 2]
+
+
 def test_subfigures_polar_and_geographic_trees():
     fig = plt.figure()
     right = fig.subfigures(1, 2)[1]

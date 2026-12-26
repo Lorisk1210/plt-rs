@@ -2553,6 +2553,11 @@ def _asks_program(transform):
     keeps no answer (matplotlib's composes anew at every call, asking the
     program's part each time). Asked only where a composite would keep
     one, so that transforms of pltrs' own cost nothing more."""
+    # A composite keeps either result only if this check already passed
+    # for the whole subtree. A change to either child clears both results.
+    if type(transform) is CompositeGenericTransform and (
+            transform._affine is not None or transform._inverse is not None):
+        return False
     if _class_asked(type(transform)):
         return True
     return any(_asks_program(part) for part in _parts(transform))

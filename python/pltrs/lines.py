@@ -568,6 +568,8 @@ class Line2D(Artist):
         for name, color in unheld_colors.items():
             self._set_marker_color(name, color)
         self._xorig, self._yorig = copy.copy(xdata), copy.copy(ydata)
+        if isinstance(linestyle, tuple) and "set_linestyle" not in self._program_setters:
+            self._keeps_dashes(linestyle[1])
         if self._program_setters:
             _program_classes.replay_setters(self, _constructor_setters(
                 linewidth, linestyle, color, markersize, antialiased, dash_capstyle,
@@ -954,6 +956,8 @@ class Line2D(Artist):
     _drawstyle = property(get_drawstyle)
     @property
     def _unscaled_dash_pattern(self):
+        if _unusable.kept(self, "dashes", None) is not None:
+            return self._given_dash_pattern
         offset, dashes = _get_dash_pattern(self._get("dash_pattern"))
         # A sequence as matplotlib's patterns of named styles are, a tuple.
         native = offset, None if dashes is None else tuple(dashes)
@@ -1129,7 +1133,9 @@ class Line2D(Artist):
             # matplotlib names any other style '--', then makes its dash
             # pattern: one it makes none of keeps the pattern it had.
             self._named_dashed = True
-            if self._keeps_dashes(_get_dash_pattern(ls)[1]):
+            pattern = _get_dash_pattern(ls)
+            if self._keeps_dashes(pattern[1]):
+                self._given_dash_pattern = pattern
                 return
         self.__dict__.pop("_named_dashed", None)
         _unusable.drop(self, "dashes")
@@ -1158,7 +1164,7 @@ class Line2D(Artist):
     def _draw_dashes(self, dashes):
         """Fail as matplotlib's graphics context takes the *dashes* the
         line is drawn with, where the line draws its line."""
-        if len(self.get_xydata()) and self.get_linestyle() not in ('None', ' ', ''):
+        if self.get_linewidth() > 0 and len(self.get_xydata()):
             if np.any(dashes < 0.0):
                 raise ValueError("All values in the dash list must be non-negative")
             if dashes.size and not np.any(dashes > 0.0):

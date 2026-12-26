@@ -7,10 +7,11 @@ import numpy as np
 
 from ... import _docstring
 from ... import _api, _values, cbook, collections as mcoll, colors as mcolors
-from ... import image as mimage, lines as mlines
+from ... import image as mimage, lines as mlines, ticker as mticker
 from ..._artist_kwargs import check_known
 from ..._native import plotting as _plotting
 from ..._preprocess import _preprocess_data
+from .. import _failed_calls
 from .._aspect import _checked_aspect
 from ._helpers import keep_data, wrap
 from .scatter import _mapping
@@ -66,10 +67,16 @@ def _spy_sparse(axes, Z, precision, marker, markersize, aspect, origin, kwargs):
     else:
         axes.set_ylim(-0.5, rows - 0.5)
     axes.set_aspect(aspect)
-    _plotting.style_matrix_axes(axes._native)
-    if origin == 'lower':
+    # The setters update ticks the caller holds and notify the formatters.
+    axes.title.set_y(1.05)
+    if origin == 'upper':
+        axes.xaxis.tick_top()
+    else:
         axes.xaxis.tick_bottom()
-        axes.xaxis.set_ticks_position('both')
+    axes.xaxis.set_ticks_position('both')
+    for axis in (axes.xaxis, axes.yaxis):
+        axis.set_major_locator(mticker.MaxNLocator(
+            nbins=9, steps=[1, 2, 5, 10], integer=True))
     return line
 
 
@@ -316,7 +323,12 @@ class ImagesMixin:
         """
         _api.check_in_list(["upper", "lower"], origin=origin)
         if hasattr(Z, 'tocoo'):
-            return _spy_sparse(self, Z, precision, marker, markersize, aspect, origin, kwargs)
+            try:
+                return _spy_sparse(self, Z, precision, marker, markersize, aspect, origin, kwargs)
+            except Exception:
+                # If a later setter fails, matplotlib keeps the line and any limits it set.
+                _failed_calls.keep_added(self)
+                raise
         image = marker is None and markersize is None
         if image:
             if 'interpolation' in kwargs:

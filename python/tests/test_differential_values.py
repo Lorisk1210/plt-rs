@@ -191,12 +191,8 @@ def test_spy_keeps_a_masked_array():
     assert image.get_clim() == (False, True)
 
 
-@pytest.mark.parametrize("kwargs, indices", [
-    ({}, [0, 2, 3]),
-    (dict(precision=2, marker="o", markersize=4, origin="lower"), [0, 3]),
-    (dict(precision="present"), [0, 1, 2, 3, 4]),
-])
-def test_spy_filters_sparse_entries_in_storage_order(kwargs, indices):
+@pytest.fixture
+def sparse_matrix():
     class Sparse:
         shape = (4, 7)
         row = np.array([2, 0, 1, 2, 3], dtype=np.int32)
@@ -209,8 +205,17 @@ def test_spy_filters_sparse_entries_in_storage_order(kwargs, indices):
         def toarray(self):
             pytest.fail("spy converted the sparse matrix to a dense array")
 
+    return Sparse()
+
+
+@pytest.mark.parametrize("kwargs, indices", [
+    ({}, [0, 2, 3]),
+    (dict(precision=2, marker="o", markersize=4, origin="lower"), [0, 3]),
+    (dict(precision="present"), [0, 1, 2, 3, 4]),
+])
+def test_spy_filters_sparse_entries_in_storage_order(sparse_matrix, kwargs, indices):
     ax = plt.figure().add_subplot()
-    line = ax.spy(Sparse(), **kwargs)
+    line = ax.spy(sparse_matrix, **kwargs)
     assert line.get_marker() == kwargs.get("marker", "s")
     assert line.get_markersize() == kwargs.get("markersize", 10)
     assert line.get_linestyle() == "None"
@@ -220,8 +225,34 @@ def test_spy_filters_sparse_entries_in_storage_order(kwargs, indices):
     assert ax.xaxis.get_major_ticks()[0].label1.get_visible() == lower
     x, y = line.get_data()
     assert x.dtype == y.dtype == np.int32
-    np.testing.assert_array_equal(x, Sparse.col[indices])
-    np.testing.assert_array_equal(y, Sparse.row[indices])
+    np.testing.assert_array_equal(x, sparse_matrix.col[indices])
+    np.testing.assert_array_equal(y, sparse_matrix.row[indices])
+
+
+@pytest.mark.parametrize("origin", ["upper", "lower"])
+def test_sparse_spy_updates_existing_ticks_and_formatters(sparse_matrix, origin):
+    class Formatter(ticker.ScalarFormatter):
+        def _set_locator(self, locator):
+            self.locator = locator
+
+    ax = plt.figure().add_subplot()
+    tick = ax.xaxis.get_major_ticks()[0]
+    formatter = Formatter()
+    ax.xaxis.set_major_formatter(formatter)
+    ax.spy(sparse_matrix, origin=origin)
+    assert tick.label1.get_visible() == (origin == "lower")
+    assert tick.label2.get_visible() == (origin == "upper")
+    assert tick.tick1line.get_visible() and tick.tick2line.get_visible()
+    assert formatter.locator is ax.xaxis.get_major_locator()
+
+
+def test_sparse_spy_keeps_shared_limits_if_the_aspect_fails(sparse_matrix):
+    fig, (ax, other) = plt.subplots(2, sharex=True)
+    with pytest.raises(ValueError, match="aspect must be finite and positive"):
+        ax.spy(sparse_matrix, aspect=-1)
+    assert len(ax.lines) == 1
+    assert ax.get_xlim() == other.get_xlim() == (-0.5, 6.5)
+    assert ax.get_ylim() == (3.5, -0.5)
 
 
 def test_titles_are_made_anew_by_clear():

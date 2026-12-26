@@ -710,9 +710,20 @@ class Path:
                 xys = self.vertices
             else:
                 xys = self.vertices[np.isin(self.codes, [Path.MOVETO, Path.LINETO])]
-            if len(xys):
-                return Bbox([xys.min(axis=0), xys.max(axis=0)])
-            return Bbox.null()
+            if not len(xys):
+                return Bbox.null()
+            # For long paths, NumPy reduces interleaved columns faster
+            # separately. The order can change which NaN or signed zero
+            # it returns. The bits of -0.0 form the smallest int64.
+            if (type(xys) is np.ndarray and len(xys) >= 128
+                    and xys.shape[1:] == (2,) and xys.dtype == float
+                    and xys.flags.c_contiguous):
+                x, y = xys.T
+                lo = x.min(), y.min()
+                if (not np.isnan(lo).any()
+                        and xys.view(np.int64).min() != np.iinfo(np.int64).min):
+                    return Bbox([lo, (x.max(), y.max())])
+            return Bbox([xys.min(axis=0), xys.max(axis=0)])
         if kwargs:
             # matplotlib iterates the curves with them (`iter_segments`
             # refuses those it does not take).

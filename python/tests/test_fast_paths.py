@@ -65,6 +65,36 @@ def test_line_extents_and_data(axes):
     assert line.get_xydata().tolist() == [[0.0, 1.0], [5.0, 3.0]]
 
 
+def test_path_extents_read_the_current_vertices():
+    from pltrs.path import Path
+
+    vertices = np.arange(1024.).reshape(-1, 2)
+    path = Path(vertices)
+    np.testing.assert_array_equal(path.get_extents().extents, [0, 1, 1022, 1023])
+    vertices[30] = [1200, -4]
+    np.testing.assert_array_equal(path.get_extents().extents, [0, -4, 1200, 1023])
+    path.vertices = np.ma.array(vertices, mask=False)
+    path.vertices[30] = np.ma.masked
+    np.testing.assert_array_equal(path.get_extents().extents, [0, 1, 1022, 1023])
+    path.vertices = np.ones((512, 3))
+    with pytest.raises(ValueError, match="Bbox points"):
+        path.get_extents()
+
+
+@pytest.mark.parametrize("values", [
+    [0., -0.],
+    np.array([0x7ff8000000000001, 0x7ff8000000000002], dtype=np.uint64).view(float),
+])
+def test_path_extents_keep_numpy_reduction_order(values):
+    from pltrs.path import Path
+
+    vertices = np.ones((512, 2))
+    vertices[[7, 12], 0] = values
+    vertices[:, 1] = -vertices[:, 0]
+    expected = np.array([vertices.min(axis=0), vertices.max(axis=0)])
+    assert Path(vertices).get_extents().get_points().tobytes() == expected.tobytes()
+
+
 def test_rcparams_reads_follow_changes():
     with pltrs.rc_context({"lines.linewidth": 3.5}):
         assert pltrs.rcParams["lines.linewidth"] == 3.5

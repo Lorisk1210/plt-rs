@@ -14,7 +14,12 @@ use super::super::lines::markevery_error;
 use crate::binding::prelude::*;
 use crate::binding::wrap_native;
 
-native_value!(BufferRegion);
+// Taking a region by value would copy every saved pixel even for get_extents.
+impl IntoPy for BufferRegion {
+    fn into_py(self, py: Python<'_>) -> PyResult<Bound<'_>> {
+        wrap_native(py, self)
+    }
+}
 
 impl IntoPy for RasterRenderer {
     fn into_py(self, py: Python<'_>) -> PyResult<Bound<'_>> {
@@ -110,27 +115,27 @@ fn copy_from_bbox(figure: Figure, extents: Extents) -> PyResult<BufferRegion> {
 /// (`restore_region(region, bbox, xy)`).
 fn restore_region(
     figure: Figure,
-    region: BufferRegion,
+    region: Native<BufferRegion>,
     extents: Option<Extents>,
     xy: Option<(f64, f64)>,
 ) -> PyResult<()> {
     let xy = xy.map(|(x, y)| Point::new(x, y));
     Ok(figure
         .canvas()
-        .restore_region_with(&region, extents.map(bbox), xy)?)
+        .restore_region_with(&region.borrow(), extents.map(bbox), xy)?)
 }
 
 /// The rectangle a region saved, in canvas pixels from the top-left
 /// corner (`BufferRegion.get_extents`).
-fn region_extents(region: BufferRegion) -> PyResult<(i64, i64, i64, i64)> {
-    Ok(pixel_extents(region.extents()))
+fn region_extents(region: Native<BufferRegion>) -> PyResult<(i64, i64, i64, i64)> {
+    Ok(pixel_extents(region.borrow().extents()))
 }
 
 /// The pixels a region saved, as `buffer_rgba` gives a canvas's: the
 /// buffer of matplotlib's `BufferRegion`, transparent where the rectangle
 /// leaves the canvas.
-fn region_rgba(region: BufferRegion) -> PyResult<NdArray<u8>> {
-    let image = region.to_image()?;
+fn region_rgba(region: Native<BufferRegion>) -> PyResult<NdArray<u8>> {
+    let image = region.borrow().to_image()?;
     let (width, height) = (image.width(), image.height());
     rgba_array(width, height, image.into_data())
 }
@@ -214,6 +219,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::binding::testing::{extension, with_python};
     use pltrs::artist::ArtistHandle;
 
     #[test]
@@ -227,11 +233,16 @@ mod tests {
         let pixels = buffer_rgba(figure.clone()).unwrap().unwrap();
         assert_eq!(pixels.shape, [50, 100, 4]);
         let region = copy_from_bbox(figure.clone(), (0.0, 0.0, 10.0, 10.0)).unwrap();
-        assert_eq!(region_extents(region.clone()).unwrap(), (0, 40, 10, 50));
-        assert_eq!(region_rgba(region.clone()).unwrap().shape, [10, 10, 4]);
-        restore_region(figure.clone(), region.clone(), None, None).unwrap();
-        let part = Some((0.0, 40.0, 5.0, 45.0));
-        restore_region(figure.clone(), region, part, Some((20.0, 20.0))).unwrap();
+        with_python(|py| {
+            extension(py);
+            let saved = region.into_py(py).unwrap();
+            let region = || saved.extract().unwrap();
+            assert_eq!(region_extents(region()).unwrap(), (0, 40, 10, 50));
+            assert_eq!(region_rgba(region()).unwrap().shape, [10, 10, 4]);
+            restore_region(figure.clone(), region(), None, None).unwrap();
+            let part = Some((0.0, 40.0, 5.0, 45.0));
+            restore_region(figure.clone(), region(), part, Some((20.0, 20.0))).unwrap();
+        });
         blit(figure.clone(), None).unwrap();
         assert_eq!(width_height(figure.clone()).unwrap(), (100, 50));
         assert!(set_device_pixel_ratio(figure.clone(), 2.0).unwrap());

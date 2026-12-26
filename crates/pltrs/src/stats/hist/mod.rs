@@ -34,7 +34,7 @@ pub enum Cumulative {
 pub enum HistBottom {
     /// The same baseline for every bin.
     Uniform(f64),
-    /// One baseline per bin.
+    /// One baseline per bin. A single value applies to all bins.
     PerBin(Vec<f64>),
 }
 
@@ -48,7 +48,8 @@ impl HistBottom {
     fn at(&self, bin: usize) -> f64 {
         match self {
             Self::Uniform(v) => *v,
-            Self::PerBin(values) => values.get(bin).copied().unwrap_or(f64::NAN),
+            Self::PerBin(values) if values.len() == 1 => values[0],
+            Self::PerBin(values) => values[bin],
         }
     }
 }
@@ -116,7 +117,8 @@ pub struct Hist {
 ///
 /// # Errors
 ///
-/// When the weights do not match the datasets, or the bins are invalid,
+/// When the weights do not match the datasets, the baselines do not fit
+/// the bins, or the bins are invalid,
 /// as for [`histogram`](super::histogram) (more than
 /// [`MAX_EQUAL_BINS`](super::MAX_EQUAL_BINS) equal-width bins included).
 pub fn hist<T: BinSample, D: Datasets<T> + ?Sized>(
@@ -124,6 +126,23 @@ pub fn hist<T: BinSample, D: Datasets<T> + ?Sized>(
     opts: HistOptions<'_>,
 ) -> Result<Hist, StatsError> {
     let (counts, edges) = bin_datasets(&datasets.datasets(), &opts)?;
+    let bins = edges.len().saturating_sub(1);
+    if let HistBottom::PerBin(bottom) = &opts.bottom
+        && bottom.len() != bins
+        && bottom.len() != 1
+        && !(bins == 1 && matches!(opts.histtype, HistType::Bar | HistType::BarStacked))
+    {
+        return Err(StatsError::BottomMismatch {
+            bins,
+            actual: bottom.len(),
+            histtype: if opts.stacked && opts.histtype == HistType::Bar {
+                HistType::BarStacked
+            } else {
+                opts.histtype
+            },
+            orientation: opts.orientation,
+        });
+    }
     let tops = reduce(counts, &edges, &opts);
     let patches = geometry::patches(&tops, &edges, &opts);
     Ok(Hist {
@@ -319,6 +338,62 @@ mod tests {
     }
 
     #[test]
+    fn baselines_must_fit_the_bins() {
+        for histtype in [
+            HistType::Bar,
+            HistType::BarStacked,
+            HistType::Step,
+            HistType::StepFilled,
+        ] {
+            let options = HistOptions {
+                histtype,
+                bottom: HistBottom::PerBin(vec![3.0, 4.0]),
+                ..opts(3)
+            };
+            assert!(matches!(
+                hist(&[0.0, 1.0], options),
+                Err(StatsError::BottomMismatch {
+                    bins: 3,
+                    actual: 2,
+                    ..
+                })
+            ));
+        }
+        let single = HistOptions {
+            bottom: HistBottom::PerBin(vec![3.0]),
+            ..opts(3)
+        };
+        let HistPatches::Bars(bars) = hist(&[0.0, 1.0], single).unwrap().patches else {
+            panic!("expected bars");
+        };
+        assert_eq!(bars[0].bases, [3.0; 3]);
+    }
+
+    #[test]
+    fn a_single_bin_broadcasts_over_bar_baselines_only() {
+        let options = HistOptions {
+            histtype: HistType::BarStacked,
+            bottom: HistBottom::PerBin(vec![3.0, 4.0]),
+            ..opts(1)
+        };
+        let HistPatches::Bars(bars) = hist(&[0.0, 1.0], options.clone()).unwrap().patches else {
+            panic!("expected bars");
+        };
+        assert_eq!(bars[0].positions, [0.5, 0.5]);
+        assert_eq!(bars[0].thickness, [1.0, 1.0]);
+        assert_eq!(bars[0].bases, [3.0, 4.0]);
+        assert_eq!(bars[0].lengths, [-1.0, -2.0]);
+        let step = HistOptions {
+            histtype: HistType::Step,
+            ..options
+        };
+        assert!(matches!(
+            hist(&[0.0, 1.0], step),
+            Err(StatsError::BottomMismatch { bins: 1, .. })
+        ));
+    }
+
+    #[test]
     fn empty_and_nan_inputs() {
         let h = hist::<f64, _>(&[Vec::new()], opts(4)).unwrap();
         assert_eq!(h.edges, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
@@ -326,6 +401,22 @@ mod tests {
         let h = hist(&[vec![1.0, f64::NAN, 3.0]], opts(2)).unwrap();
         assert_eq!(h.tops, vec![vec![1.0, 1.0]]);
         assert!(hist(&[vec![f64::NAN]], opts(2)).is_err());
+    }
+
+    #[test]
+    fn step_with_one_edge_has_no_bins() {
+        let options = HistOptions {
+            bins: Some(Bins::Edges(vec![3.0])),
+            histtype: HistType::Step,
+            ..HistOptions::default()
+        };
+        let h = hist(&[1.0, 2.0], options).unwrap();
+        assert_eq!(h.tops, [Vec::<f64>::new()]);
+        assert_eq!(h.edges, [3.0]);
+        let HistPatches::Steps(steps) = h.patches else {
+            panic!("expected a step outline");
+        };
+        assert_eq!(steps[0].vertices, [pltrs_core::Point::new(3.0, 0.0)]);
     }
 
     #[test]

@@ -298,7 +298,7 @@ impl DrawErrors {
 /// | [`add_axes`](Self::add_axes) | Adds axes at `[left, bottom, width, height]` in figure fractions. |
 /// | [`subfigures`](Self::subfigures) | Divides the figure into a grid of subfigures. Each subfigure has its own axes, titles and legends. |
 /// | [`add_subfigure`](Self::add_subfigure), [`subfigs`](Self::subfigs) | Add one subfigure, or give the subfigures. |
-/// | [`gca`](Self::gca), [`current_axes`](Self::current_axes), [`sca`](Self::sca) | Get or set the current axes. |
+/// | [`gca`](Self::gca), [`current_axes`](Self::current_axes), [`sca`](Self::sca), [`in_axes_stack`](Self::in_axes_stack) | Get or set the current axes or check membership in the axes stack. |
 /// | [`axes`](Self::axes), [`axes3d`](Self::axes3d) | Give all axes, or all 3-D axes. |
 /// | [`delaxes`](Self::delaxes) | Removes axes from the figure. |
 ///

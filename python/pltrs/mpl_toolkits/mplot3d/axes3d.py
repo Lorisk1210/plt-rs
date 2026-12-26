@@ -34,7 +34,6 @@ from pltrs._artist_kwargs import keep_python_kwargs
 from pltrs._preprocess import _preprocess_data
 from pltrs._program_classes import takes_from_program
 from pltrs.axes._plotting._helpers import wrap
-from pltrs.axes._plotting.lines import _plot_datasets
 from pltrs.axes._plotting.scatter import _mapping
 from pltrs.markers import MarkerStyle
 from pltrs._text_methods import _init_added
@@ -142,6 +141,15 @@ def _shading(shade, lightsource):
     return (None if shade is None else bool(shade), art3d._native_light(lightsource))
 
 
+def _line_colors(kwargs):
+    """Split a line collection's color into a single name or RGBA rows."""
+    color = kwargs.pop('color', None)
+    colors = kwargs.pop('colors', None)
+    if colors is None and color is not None and not isinstance(color, str):
+        colors, color = color, None
+    return color, None if colors is None else mcolors.to_rgba_array(colors)
+
+
 def _check_quiver(arrows, length, arrow_length_ratio, pivot):
     """Raise what matplotlib's ``quiver`` raises computing the shafts of
     the *arrows* (its arguments broadcast together, the masked ones left
@@ -190,23 +198,12 @@ def _sampling(rstride, cstride, rcount, ccount, default_stride):
     return None
 
 
-def _face_colors(fcolors, shape):
-    """
-    The colours *fcolors* of the faces of a surface over a grid of *shape*
-    as an RGBA array of that shape: a face takes the colour at its first
-    vertex, as matplotlib's ``plot_surface`` indexes them, so one colour
-    per face (a row and a column fewer than vertices) is enough.
-    """
-    rows, cols = np.shape(fcolors)[:2]
-    rgba = mcolors.to_rgba_array(
-        np.reshape(fcolors, (-1,) + np.shape(fcolors)[2:])).reshape(rows, cols, 4)
-    if rows < shape[0] - 1 or cols < shape[1] - 1:
-        raise ValueError(f"facecolors of shape {np.shape(fcolors)} do not "
-                         f"cover the faces of a surface of shape {shape}")
-    padded = np.zeros(shape + (4,))
-    rows, cols = min(rows, shape[0]), min(cols, shape[1])
-    padded[:rows, :cols] = rgba[:rows, :cols]
-    return padded
+def _face_colors(fcolors):
+    """Keep the color grid's dimensions. Rust checks the first vertex of
+    each sampled face against this grid."""
+    rows, cols, *channels = np.shape(fcolors)
+    return mcolors.to_rgba_array(
+        np.reshape(fcolors, (-1, *channels))).reshape(rows, cols, 4)
 
 #: The names of the view angles, in the order of a view.
 _VIEW_ANGLES = ("elev", "azim", "roll")
@@ -1403,7 +1400,6 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
             If ``True``, apply the settings to all Axes with shared views.
         """
         _api.check_in_list(self._axis_names, vertical_axis=vertical_axis)
-        self.__dict__['_vertical_axis_name'] = vertical_axis
         view = (self.initial_elev if elev is None else elev,
                 self.initial_azim if azim is None else azim,
                 self.initial_roll if roll is None else roll)
@@ -1423,6 +1419,7 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         keep = _values.remember if problem is None else _values.keep
         for axes in (self._shared_axes["view"].get_siblings(self) if share
                      else [self]):
+            axes._vertical_axis_name = vertical_axis
             for name, value in zip(_VIEW_ANGLES, view):
                 keep(axes, name, value)
             axes._view_problem = problem
@@ -2220,32 +2217,27 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         """
         zvals = np.atleast_1d(zs)
         zsortval = np.min(zvals) if zvals.size else 0
-        # matplotlib orders a 2-D collection of exactly these classes by
-        # the lowest position.
-        ordered = type(col) in (mcoll.PolyCollection, mcoll.LineCollection,
-                                mcoll.PatchCollection)
-        if not isinstance(col, art3d._Loose3D):
-            if not isinstance(col, mcoll.LineCollection):
+        # A subclass can supply its own projection. Only convert the
+        # three 2-D classes that matplotlib converts.
+        convert = {
+            mcoll.PolyCollection: art3d.poly_collection_2d_to_3d,
+            mcoll.LineCollection: art3d.line_collection_2d_to_3d,
+            mcoll.PatchCollection: art3d.patch_collection_2d_to_3d,
+        }.get(type(col))
+        if convert is not None:
+            if type(col) is not mcoll.LineCollection:
                 zs = np.ma.filled(np.ma.asarray(zs, dtype=float), np.nan)
-            if isinstance(col, mcoll.PolyCollection):
-                art3d.poly_collection_2d_to_3d(col, zs=zs, zdir=zdir)
-            elif isinstance(col, mcoll.LineCollection):
-                art3d.line_collection_2d_to_3d(col, zs=zs, zdir=zdir)
-            elif isinstance(col, mcoll.PatchCollection):
-                art3d.patch_collection_2d_to_3d(col, zs=zs, zdir=zdir)
-            else:
-                # Any other collection is added as it is, as matplotlib
-                # adds it.
-                return self.add_collection(col)
-        if ordered:
+            convert(col, zs=zs, zdir=zdir, axlim_clip=axlim_clip)
             col.set_sort_zpos(zsortval)
+        elif not isinstance(col, art3d._Loose3D):
+            return self.add_collection(col, autolim="_datalim_only")
         segments = col.__dict__.get('_segments3d')
         if autolim and isinstance(col, art3d.Line3DCollection) and segments is not None:
             # matplotlib gathers the coordinates of the points of the
             # segments to autoscale, which fails without any.
             points = np.concatenate(segments)
             points[:, 0], points[:, 1], points[:, 2]
-        return col._adopt_into(self, autolim, axlim_clip)
+        return col._adopt_into(self, autolim)
 
     def relim(self, visible_only=False):
         # docstring inherited; matplotlib's 3-D axes inherit the 2-D
@@ -2270,7 +2262,7 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         # takes its limits in).
         if (isinstance(collection, art3d._Loose3D)
                 and collection._pending_key() in collection.__dict__):
-            added = collection._adopt_into(self, False, False)
+            added = collection._adopt_into(self, False)
         else:
             # A 3-D collection removed from a 3-D axes takes back its
             # geometry as it is added (`_add_to_axes`).
@@ -2331,54 +2323,38 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
                 raise TypeError("plot() for multiple values for argument 'zs'")
         else:
             zs = kwargs.pop('zs', 0)
-        # 2D plot's autoscaling flags (pyplot's `plot` passes them), which
-        # matplotlib's 3D autoscaling of every axis after it overrides.
+        xs, ys, zs = cbook._broadcast_with_masks(xs, ys, zs)
+        if len(args) > 1 or args and not isinstance(args[0], str):
+            # All lines share zs. Only the first dataset sets the 3-D limits.
+            had_data = self.has_data()
+            with self._units_of_native_axes():
+                lines = Axes.plot(self, xs, ys, *args, **kwargs)
+            for line in lines:
+                art3d.line_2d_to_3d(line, zs, zdir, axlim_clip)
+            self.auto_scale_xyz(*art3d.juggle_axes(xs, ys, zs, zdir), had_data)
+            return lines
+
+        # The native plot scales all three axes.
         kwargs.pop('scalex', None)
         kwargs.pop('scaley', None)
         kwargs = cbook.normalize_kwargs(kwargs, mlines.Line2D)
-        xs, ys, zs = cbook._broadcast_with_masks(xs, ys, zs)
-        # matplotlib's 2-D `plot` takes the units of the data first.
         self.xaxis.update_units(xs)
         self.yaxis.update_units(ys)
-        if len(args) > 1 or args and not isinstance(args[0], str):
-            # Several datasets, as 2D `plot` splits them, each at *zs*
-            # (matplotlib's `line_2d_to_3d` of every line).
-            zs = np.ma.filled(np.ma.asarray(zs, dtype=float), np.nan).ravel()
-            datasets = [
-                (x, y, np.broadcast_to(zs, len(x)), fmt, label)
-                for x, y, fmt, label in _plot_datasets([xs, ys, *args], None,
-                                                       kwargs)]
-        else:
-            datasets = [(xs, ys, zs, args[0] if args else None,
-                         kwargs.get("label"))]
-        # matplotlib places the lines along *zdir* (``juggle_axes``), which
-        # fails on a direction of no string.
         art3d.juggle_axes(xs, ys, zs, zdir)
-        lines = []
-        for x, y, z, fmt, label in datasets:
-            props = {k: v for k, v in kwargs.items() if v is not None}
-            if label is not None:
-                props["label"] = label
-            native = _mplot3d.plot(self._native, _floats(x, y, z), zdir, fmt,
-                                   mlines._native_kwargs(props, _live_transforms.root_figure(self)
-                                                         if "transform" in props else None),
-                                   bool(axlim_clip))
-            line = mlines._set_after(keep_python_kwargs(wrap(self, native, art3d.Line3D), props),
-                                     props)
-            # The 2-D data as matplotlib's `plot` gives them to the line,
-            # until a draw projects it.
-            # (Copies, as `Line2D.set_data` keeps: what the program does to
-            # its own arrays afterwards is not the line's.)
-            line._xorig, line._yorig = (mlines._copied(np.atleast_1d(x)),
-                                        mlines._copied(np.atleast_1d(y)))
-            # The 3-D data as matplotlib's `set_3d_properties` keeps them:
-            # the 2-D data the line keeps, and the z values as floats.
-            z = np.broadcast_to(cbook._to_unmasked_float_array(z).ravel(), len(x))
-            verts = art3d.juggle_axes(line._xorig, line._yorig, z, zdir)
-            _values.remember(line, "data_3d", verts)
-            _draw_problems.record(line, _draw_problems.line_problem(line, verts))
-            lines.append(line)
-        return lines
+        props = {k: v for k, v in kwargs.items() if v is not None}
+        figure = _live_transforms.root_figure(self) if "transform" in props else None
+        native = _mplot3d.plot(self._native, _floats(xs, ys, zs), zdir,
+                               args[0] if args else None,
+                               mlines._native_kwargs(props, figure), bool(axlim_clip))
+        line = wrap(self, native, art3d.Line3D)
+        mlines._set_after(keep_python_kwargs(line, props), props)
+        # Keep the 2-D data until the first draw projects the line.
+        line._xorig, line._yorig = mlines._copied(xs), mlines._copied(ys)
+        zs = np.broadcast_to(cbook._to_unmasked_float_array(zs).ravel(), len(xs))
+        verts = art3d.juggle_axes(line._xorig, line._yorig, zs, zdir)
+        _values.remember(line, "data_3d", verts)
+        _draw_problems.record(line, _draw_problems.line_problem(line, verts))
+        return [line]
 
     plot3D = plot
 
@@ -2466,7 +2442,9 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         kwargs = cbook.normalize_kwargs(kwargs, mcoll.Collection)
         linewidths = kwargs.pop('linewidth', None)
         edgecolors = kwargs.pop('edgecolor', None)
-        marker = kwargs.pop('marker', None) or rcParams['scatter.marker']
+        marker = kwargs.pop('marker', None)
+        if marker is None:
+            marker = rcParams['scatter.marker']
         cmap, norm = kwargs.pop('cmap', None), kwargs.pop('norm', None)
         vmin, vmax = kwargs.pop('vmin', None), kwargs.pop('vmax', None)
         # 2-D `scatter`'s own parameters, which `pyplot.scatter` always
@@ -2632,7 +2610,7 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
             raise ValueError("shade cannot be None.")
         shade = kwargs.pop('shade', None)
         if fcolors is not None:
-            fcolors = _face_colors(fcolors, Z.shape)
+            fcolors = _face_colors(fcolors)
         made, mapping = _surface_mapping(cmap, norm, vmin, vmax)
         grids = tuple(np.ascontiguousarray(np.ma.filled(
             np.ma.asarray(a, dtype=float), np.nan)) for a in (X, Y, Z))
@@ -2702,7 +2680,9 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         if sampling is None and rcParams['_internal.classic_mode']:
             sampling = ("stride", 1, 1)
         kwargs = cbook.normalize_kwargs(kwargs, mcoll.Collection)
-        color = kwargs.pop('color', None)
+        color, colors = _line_colors(kwargs)
+        if colors is not None:
+            kwargs['colors'] = colors
         grids = tuple(np.ascontiguousarray(np.ma.filled(
             np.ma.asarray(a, dtype=float), np.nan)) for a in (X, Y, Z))
         _properties.check_known(art3d.Line3DCollection, kwargs)
@@ -2926,17 +2906,13 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
             keep &= ~mask.ravel()
         x, y, z, u, v, w = (a[keep] for a in arrays)
         kwargs = cbook.normalize_kwargs(kwargs, mcoll.Collection)
-        color = kwargs.pop('color', None)
-        colors = kwargs.pop('colors', None)
-        if colors is None and color is not None and np.ndim(color) == 2:
-            color, colors = None, color
+        colors = _line_colors(kwargs)
         _properties.check_known(art3d.Line3DCollection, kwargs)
         native = _mplot3d.quiver(
             self._native,
             (np.column_stack([x, y, z]), np.column_stack([u, v, w])),
             (float(length), float(arrow_length_ratio), pivot, bool(normalize)),
-            (color, None if colors is None else mcolors.to_rgba_array(colors)),
-            bool(axlim_clip))
+            colors, bool(axlim_clip))
         collection = wrap(self, native, art3d.Line3DCollection)
         collection._internal_update(kwargs)
         return collection

@@ -325,8 +325,8 @@ impl FigureImage {
             .with::<FigureImageArtist, _>(|image| image.core.data.clone())
     }
 
-    /// Replaces the image array; unset limits of the norm come from new
-    /// scalar data (matplotlib's `FigureImage.set_data`).
+    /// Replaces the image array; the next draw scales a norm without
+    /// limits to it (matplotlib's `FigureImage.set_data`).
     ///
     /// ```
     /// use pltrs::figure::Figure;

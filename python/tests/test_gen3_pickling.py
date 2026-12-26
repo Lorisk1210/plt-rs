@@ -12,7 +12,7 @@ import pytest
 
 import pltrs
 import pltrs.pyplot as plt
-from pltrs import transforms, widgets
+from pltrs import patches, spines, transforms, widgets
 from pltrs.figure import Figure
 
 
@@ -127,3 +127,27 @@ def test_unpickled_figures_restore_the_draw_of_the_original():
     fig.canvas.draw()
     ax2 = roundtrip(fig).axes[0]
     assert ax2.xaxis.label.get_position()[1] == pytest.approx(3.833333333333327)
+
+
+class _ProgramSpine(spines.Spine):
+    def get_transform(self):
+        return super().get_transform()
+
+
+@pytest.mark.parametrize("make", [
+    lambda: patches.Circle([0.5, 0.5], 0.1),
+    lambda: patches.RegularPolygon([0.5, 0.5], 5, radius=0.1),
+    lambda: patches.FancyArrowPatch([0.1, 0.1], [0.5, 0.5]),
+    lambda: patches.FancyBboxPatch((0.2, 0.2), 0.3, 0.3,
+                                   boxstyle=patches.BoxStyle.Round(pad=0.1)),
+])
+def test_patches_with_state_of_their_own_come_back_beside_a_programs_spine(make):
+    # The program's spine makes the figure restore the patch before the
+    # native figure can read it.
+    fig, ax = plt.subplots(figsize=(2, 2))
+    ax.spines["left"] = _ProgramSpine.linear_spine(ax, "left")
+    ax.add_patch(make())
+    again = pickle.loads(pickle.dumps(fig))
+    fig.canvas.draw()
+    again.canvas.draw()
+    np.testing.assert_array_equal(again.canvas.buffer_rgba(), fig.canvas.buffer_rgba())

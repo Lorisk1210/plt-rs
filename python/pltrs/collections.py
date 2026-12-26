@@ -170,6 +170,14 @@ def _drawn_linewidths(widths):
     np.asarray(widths, dtype=float)
 
 
+def _style_array(values, dtype):
+    """Take a snapshot of the widths or flags, even if a draw delays the native call."""
+    if type(values) is np.ndarray and values.ndim == 1 and values.dtype == dtype:
+        return values.copy()
+    # Keep scalar conversions for subclasses, masks and rows of a matrix.
+    return np.asarray([dtype(value) for value in values], dtype=dtype)
+
+
 def _refuse_rank(array):
     """Raise what matplotlib's collections raise for a value *array* of
     more than one dimension (but meshes) when they map it to colours."""
@@ -924,7 +932,11 @@ class Collection(mcolorizer.ColorizingArtist):
         The list contains *None* for elements without a URL. See
         :doc:`/gallery/misc/hyperlinks_sgskip` for an example.
         """
-        # The collection's own list, as matplotlib's ``_urls``.
+        # A shallow copy of a loose collection can share _given_values.
+        # Each collection tracks its own list for draws and pickles.
+        urls = _own_state.kept(self, "urls")
+        if urls is not None and _values.is_kept(self, "urls"):
+            return urls
         return _own_state.hand_out(self, _state.URLS)
 
     def set_urls(self, urls):
@@ -1090,7 +1102,7 @@ class Collection(mcolorizer.ColorizingArtist):
     def _take_linewidth(self, widths):
         """Hand pltrs (Rust) the line *widths* handed out, which the program
         changed in place."""
-        _collections.set_linewidths(self._native, [float(width) for width in widths])
+        _collections.set_linewidths(self._native, _style_array(widths, float))
 
     def set_linewidth(self, lw):
         """
@@ -1124,12 +1136,12 @@ class Collection(mcolorizer.ColorizingArtist):
             _unusable.keep(self, "linewidth", bcast, functools.partial(
                 _collection_draw_checks.linewidths, self), measured=False)
             with contextlib.suppress(ValueError):
-                _collections.set_linewidths(self._native, [float(w) for w in lw])
+                _collections.set_linewidths(self._native, _style_array(lw, float))
             return
         # Masked widths draw nothing, as NaN ones (and read back masked).
         widths = lw.astype(float).filled(np.nan) if np.ma.isMaskedArray(lw) else lw
         try:
-            widths = [float(w) for w in widths]
+            widths = _style_array(widths, float)
         except (TypeError, ValueError):
             # matplotlib keeps them, and its renderers fail to take them.
             _values.keep(self, "linewidth", lw)
@@ -1137,7 +1149,7 @@ class Collection(mcolorizer.ColorizingArtist):
             return
         _collections.set_linewidths(self._native, widths)
         _values.remember(self, "linewidth", lw)
-        if widths:
+        if len(widths):
             _unusable.drop(self, "linewidth")
         else:
             # matplotlib's PDF renderer fails on no widths (see
@@ -1291,8 +1303,7 @@ class Collection(mcolorizer.ColorizingArtist):
         """
         if aa is None:
             aa = _rcParams()['patch.antialiased']
-        _collections.set_antialiaseds(
-            self._native, [bool(a) for a in np.atleast_1d(aa)])
+        _collections.set_antialiaseds(self._native, _style_array(np.atleast_1d(aa), bool))
         if _OWN in self.__dict__:
             _own_state.drop(self, "antialiaseds")
 
@@ -1829,6 +1840,9 @@ class PolyCollection(_CollectionWithSizes):
         if not closed:
             _collections.set_segments(self._native, _polygon_vertices(verts, closed))
             return
+        if closed is True and _dense_vertices(verts):
+            _collections.set_verts(self._native, verts)
+            return
         polygons = []
         try:
             for vertices in _each_polygon_vertices(verts, closed):
@@ -1848,6 +1862,18 @@ class PolyCollection(_CollectionWithSizes):
         Collection.set_paths(self, [Path(xy, cds) if len(xy) else Path(xy)
                                     for xy, cds in zip(verts, codes)])
         self.stale = True
+
+
+def _dense_vertices(verts):
+    """Whether every row is already an (N, 2) float array in one buffer."""
+    return (type(verts) is np.ndarray and verts.ndim == 3 and verts.shape[2] == 2
+            and verts.dtype == float and verts.flags.c_contiguous)
+
+
+def _segment_vertices(segments):
+    if _dense_vertices(segments):
+        return segments
+    return [_path_vertices(seg) for seg in segments]
 
 
 def _path_vertices(vertices):
@@ -1876,8 +1902,9 @@ def _each_polygon_vertices(verts, closed):
 
 
 def _polygon_vertices(verts, closed):
-    """The (N, 2) float arrays of all the polygons *verts* (see
-    `_each_polygon_vertices`)."""
+    """The polygon vertices as one array or a list of (N, 2) arrays."""
+    if type(closed) is bool and _dense_vertices(verts):
+        return verts
     return list(_each_polygon_vertices(verts, closed))
 
 
@@ -2031,7 +2058,7 @@ class FillBetweenPolyCollection(PolyCollection):
     def _checked_data(cls, t_dir, t, f1, f2, where):
         """
         The curves along *t_dir* as float arrays broadcast together (masked
-        points as NaN, which are not filled) and *where* as a list of flags,
+        points are not filled) and *where* as a list of flags,
         checked as matplotlib's ``_validate_shapes`` and ``_get_data_mask``
         do.
         """
@@ -2046,6 +2073,12 @@ class FillBetweenPolyCollection(PolyCollection):
         # matplotlib's mask of the points masked in any curve, which fails
         # for curves that do not broadcast together.
         masked = functools.reduce(np.logical_or, map(np.ma.getmaskarray, [t, f1, f2]))
+        # A masked position is not filled, but its value still places an
+        # interpolated crossing at the edge of the gap.
+        if np.ma.is_masked(t):
+            shown = ~np.ma.getmaskarray(t)
+            where = shown if where is None else where & shown
+            t = t.data
         curves = np.broadcast_arrays(*(np.atleast_1d(np.ma.filled(v, np.nan))
                                        for v in (t, f1, f2)))
         if where is None:
@@ -2089,6 +2122,8 @@ class FillBetweenPolyCollection(PolyCollection):
             [(self.t_direction, t), (self._f_direction, f1), (self._f_direction, f2)], {}))
         curves, mask = self._checked_data(self.t_direction, t, f1, f2, where)
         _collections.set_fill_between_data(self._native, curves, mask)
+        if _OWN in self.__dict__:
+            _own_state.drop(self, "paths")
 
 
 class RegularPolyCollection(_CollectionWithSizes):
@@ -2233,7 +2268,7 @@ class LineCollection(Collection):
         """
         kwargs.setdefault('facecolors', 'none')
         self._native = _collections.new_line_collection(
-            [] if segments is None else [_path_vertices(seg) for seg in segments])
+            [] if segments is None else _segment_vertices(segments))
         super().__init__(zorder=zorder, **kwargs)
         if self._program_setters:
             _program_classes.replay_setters(self, [("set_segments", (segments,))])
@@ -2241,7 +2276,7 @@ class LineCollection(Collection):
     def set_segments(self, segments):
         if segments is None:
             return
-        _collections.set_segments(self._native, [_path_vertices(seg) for seg in segments])
+        _collections.set_segments(self._native, _segment_vertices(segments))
         # New paths, as matplotlib makes them.
         if _OWN in self.__dict__:
             _own_state.drop(self, "paths")
@@ -2260,16 +2295,19 @@ class LineCollection(Collection):
         segments = []
 
         for path in self.get_paths():
-            vertices = [
-                vertex
-                for vertex, _
-                # Never simplify here, we want to get the data-space values
-                # back and there in no way to know the "right" simplification
-                # threshold so never try.
-                in path.iter_segments(simplify=False)
-            ]
-            vertices = np.asarray(vertices)
-            segments.append(vertices)
+            if (type(path) is Path and path.codes is None and len(path)
+                    and "iter_segments" not in vars(path) and "cleaned" not in vars(path)
+                    and not _program_classes.from_program(Path.iter_segments)
+                    and not _program_classes.from_program(Path.cleaned)):
+                # Without codes, iter_segments yields each cleaned vertex
+                # except the final STOP. An empty result has shape (0,).
+                clean = path.cleaned(remove_nans=True, simplify=False, curves=True)
+                vertices = clean.vertices[:-1]
+                segments.append(vertices.copy() if len(vertices) else np.empty(0))
+            else:
+                segments.append(np.asarray([
+                    vertex for vertex, _ in path.iter_segments(simplify=False)
+                ]))
 
         return segments
 
@@ -2336,33 +2374,6 @@ class LineCollection(Collection):
         return self.get_edgecolor()
 
     get_colors = get_color  # for compatibility with old versions
-
-
-_GET_SEGMENTS = LineCollection.get_segments
-_GET_PATHS = Collection.get_paths
-
-
-def _native_event_segments(events):
-    """Return native copies if get_segments would give the same points."""
-    if (type(events) is not EventCollection
-            or EventCollection.get_segments is not _GET_SEGMENTS
-            or EventCollection.get_paths is not _GET_PATHS):
-        return None
-    state = vars(events)
-    if ("get_segments" in state or "get_paths" in state
-            or "paths" in state.get(_OWN, ())
-            or "paths" in state.get("_given_values", ())):
-        return None
-    if (_program_classes.from_program(Path.iter_segments)
-            or _program_classes.from_program(Path.cleaned)):
-        return None
-
-    # Path cleanup leaves two finite points without codes unchanged.
-    paths = _collections.get_paths(events._native)
-    if any(codes is not None or len(vertices) != 2 for vertices, codes in paths):
-        return None
-    segments = [vertices for vertices, _ in paths]
-    return segments if np.isfinite(segments).all() else None
 
 
 class EventCollection(LineCollection):
@@ -2439,6 +2450,8 @@ class EventCollection(LineCollection):
         Collection.__init__(self, linewidths=linewidth, linestyles=linestyle,
                             antialiaseds=antialiased, facecolors='none',
                             zorder=2, **kwargs)
+        if np.ma.is_masked(given):
+            self._put_masked_events_last(positions)
         if self._program_setters:
             # matplotlib's line collection is made empty, then oriented and
             # placed.
@@ -2459,8 +2472,23 @@ class EventCollection(LineCollection):
 
     def set_positions(self, positions):
         """Set the positions of the events."""
-        _collections.set_event_positions(self._native, _event_positions(
-            positions, self.get_lineoffset(), self.get_linelength()))
+        placed = _event_positions(
+            positions, self.get_lineoffset(), self.get_linelength())
+        _collections.set_event_positions(self._native, placed)
+        if np.ma.is_masked(positions):
+            self._put_masked_events_last(placed)
+        _own_state.drop(self, "paths")
+
+    def _put_masked_events_last(self, positions):
+        """Draw the events in the order of *positions*, which matplotlib
+        sorts with the masked ones last. pltrs (Rust) sorts them all."""
+        lineoffset, linelength = _collections.event_lines(self._native)
+        along = 0 if self.is_horizontal() else 1
+        segments = np.empty((len(positions), 2, 2))
+        segments[:, :, along] = positions[:, None]
+        segments[:, 0, 1 - along] = lineoffset + linelength / 2
+        segments[:, 1, 1 - along] = lineoffset - linelength / 2
+        _collections.set_segments(self._native, segments)
 
     def add_positions(self, position):
         """Add one or more events at the specified positions."""
@@ -2488,12 +2516,13 @@ class EventCollection(LineCollection):
         Switch the orientation of the event line, either from vertical to
         horizontal or vice versus.
         """
-        # matplotlib flips each segment, failing on one of no two vertices
-        # (a position of NaN).
-        for segment in self.get_segments():
+        # matplotlib flips each segment, failing on one of no vertices (a
+        # position of NaN).
+        for segment in self._segments_to_check(1):
             np.fliplr(segment)
         _collections.set_event_orientation(
             self._native, 'vertical' if self.is_horizontal() else 'horizontal')
+        _own_state.drop(self, "paths")
         self.stale = True
 
     def set_orientation(self, orientation):
@@ -2509,13 +2538,26 @@ class EventCollection(LineCollection):
         if is_horizontal != self.is_horizontal():
             self.switch_orientation()
 
+    def _segments_to_check(self, points):
+        """
+        The segments that stand for all of them in a change of the first
+        *points* vertices of every segment: matplotlib's change raises the
+        same on these, which pltrs (Rust) finds. A class of the program's
+        may compute its segments.
+        """
+        if any(takes_from_program(type(self), name)
+               for name in ("get_segments", "get_paths")):
+            return self.get_segments()
+        return [np.asarray([vertex for vertex, _ in
+                            Path(*line).iter_segments(simplify=False)])
+                for line in _collections.event_lines_to_check(self._native, points)]
+
     def _place_lines(self, lineoffset, linelength):
-        """Check the arithmetic and indexing before Rust moves the lines."""
+        """Compute the ends of the event lines at *lineoffset* and of
+        *linelength*, as matplotlib does on each segment: failing as it does
+        on what is no number, or a segment of no two vertices."""
         pos = 1 if self.is_horizontal() else 0
-        segments = _native_event_segments(self)
-        if segments is None:
-            segments = self.get_segments()
-        for segment in segments:
+        for segment in self._segments_to_check(2):
             segment[0, pos] = lineoffset + linelength / 2.
             segment[1, pos] = lineoffset - linelength / 2.
 
@@ -2530,6 +2572,7 @@ class EventCollection(LineCollection):
             return
         self._place_lines(self.get_lineoffset(), linelength)
         _collections.set_event_lines(self._native, None, float(linelength))
+        _own_state.drop(self, "paths")
         _values.remember(self, "linelength", linelength)
 
     def get_lineoffset(self):
@@ -2543,6 +2586,7 @@ class EventCollection(LineCollection):
             return
         self._place_lines(lineoffset, self.get_linelength())
         _collections.set_event_lines(self._native, float(lineoffset), None)
+        _own_state.drop(self, "paths")
         _values.remember(self, "lineoffset", lineoffset)
 
     def get_linewidth(self):

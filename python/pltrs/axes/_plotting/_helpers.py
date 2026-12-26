@@ -41,6 +41,11 @@ def _is_dates(values):
     return isinstance(first, (datetime.date, np.datetime64))
 
 
+def _is_unicode_array(values):
+    """Whether NumPy guarantees that every value is a string."""
+    return type(values) is np.ndarray and values.dtype.kind == "U"
+
+
 def axis_values(values):
     """
     *values* as the native side takes plotting values: a float array, a
@@ -50,6 +55,8 @@ def axis_values(values):
     values = cbook._unpack_to_numpy(values)
     if isinstance(values, str):
         return [values]
+    if _is_unicode_array(values):
+        return values.ravel().tolist()
     if np.ma.isMaskedArray(values) and values.dtype.kind in "biuf":
         return np.ma.filled(values.astype(float), np.nan).ravel()
     if np.iterable(values) and len(values) and isinstance(

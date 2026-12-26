@@ -3,7 +3,7 @@
 //!
 //! Colours cross as the Python side normalises them, as matplotlib keeps
 //! them: `(N, 4)` RGBA arrays, `None` for the default, and the edge
-//! colour `"face"`. Widths and line styles cross as lists.
+//! colour `"face"`. Widths and antialiasing flags arrive as vectors.
 
 use pltrs::artist::{ArtistHandle, RawHandle, TypedHandle};
 use pltrs::collections::{
@@ -13,7 +13,7 @@ use pltrs::colors::{Color, Colormap, Norm};
 use pltrs::image::ScalarKind;
 use pltrs::orientation::Orientation;
 use pltrs::transforms::Transform;
-use pltrs_core::{Affine2D, Point};
+use pltrs_core::Affine2D;
 use pltrs_render::{CapStyle, JoinStyle};
 
 use super::cm::NativeColormap;
@@ -134,8 +134,8 @@ fn set_hatchcolors(collection: Collection, colors: Owned) -> PyResult<()> {
 }
 
 /// Sets the edge widths in points.
-fn set_linewidths(collection: Collection, widths: Vec<f64>) -> PyResult<()> {
-    collection.set_linewidths(widths);
+fn set_linewidths(collection: Collection, widths: NdArray) -> PyResult<()> {
+    collection.set_linewidths(widths.into_vec()?);
     Ok(())
 }
 
@@ -148,8 +148,8 @@ fn set_linestyles(collection: Collection, styles: Vec<PyLineStyle>) -> PyResult<
 }
 
 /// Sets per-item antialiasing.
-fn set_antialiaseds(collection: Collection, antialiased: Vec<bool>) -> PyResult<()> {
-    collection.set_antialiased(antialiased);
+fn set_antialiaseds(collection: Collection, antialiased: NdArray<bool>) -> PyResult<()> {
+    collection.set_antialiased(antialiased.into_vec()?);
     Ok(())
 }
 
@@ -250,7 +250,6 @@ fn get_urls(collection: Collection) -> PyResult<Vec<Option<String>>> {
 /// the faces' colours (`"face"`) and the hatches the edges' (`"edge"`).
 fn get(collection: Collection, name: String) -> PyResult<Owned> {
     Python::with_gil(|py| {
-        let style = collection.style();
         let colors = || {
             collection
                 .reported_colors()
@@ -258,30 +257,27 @@ fn get(collection: Collection, name: String) -> PyResult<Owned> {
         };
         let value = match name.as_str() {
             "facecolor" => rgba_array(&colors()?.faces)?.into_py(py)?,
-            "edgecolor" => rgba_array(&colors()?.edges)?.into_py(py)?,
+            "edgecolor_setting" if collection.edges_follow_faces() => "face".into_py(py)?,
+            "edgecolor_setting" if collection.uses_default_edges() => Bound::none(py),
+            "edgecolor" | "edgecolor_setting" => rgba_array(&colors()?.edges)?.into_py(py)?,
             "hatchcolor" => rgba_array(&colors()?.hatches)?.into_py(py)?,
-            "hatchcolor_setting" => match style.hatchcolors {
-                HatchColors::Edge => "edge".into_py(py)?,
-                HatchColors::Colors(_) => Bound::none(py),
-            },
-            "edgecolor_setting" => match style.edgecolors {
-                EdgeColors::Face => "face".into_py(py)?,
-                EdgeColors::Default => Bound::none(py),
-                EdgeColors::Colors(_) => rgba_array(&colors()?.edges)?.into_py(py)?,
-            },
+            "hatchcolor_setting" => collection
+                .hatches_follow_edges()
+                .then_some("edge")
+                .into_py(py)?,
             "linewidth" => collection.linewidths().into_py(py)?,
-            "linestyle" => style
-                .linestyles
+            "linestyle" => collection
+                .linestyles()
                 .into_iter()
                 .map(PyLineStyle)
                 .collect::<Vec<_>>()
                 .into_py(py)?,
-            "hatch" => style.hatch.into_py(py)?,
-            "hatch_linewidth" => style.hatch_linewidth.into_py(py)?,
-            "antialiased" => style.antialiased.into_py(py)?,
-            "alpha_array" => style.alphas.into_py(py)?,
-            "capstyle" => style.capstyle.map(CapStyle::name).into_py(py)?,
-            "joinstyle" => style.joinstyle.map(JoinStyle::name).into_py(py)?,
+            "hatch" => collection.hatch().into_py(py)?,
+            "hatch_linewidth" => collection.hatch_linewidth().into_py(py)?,
+            "antialiased" => collection.antialiased().into_py(py)?,
+            "alpha_array" => collection.alphas().into_py(py)?,
+            "capstyle" => collection.capstyle().map(CapStyle::name).into_py(py)?,
+            "joinstyle" => collection.joinstyle().map(JoinStyle::name).into_py(py)?,
             _ => {
                 return Err(PyErr::new(
                     ExceptionKind::AttributeError,
@@ -466,22 +462,14 @@ fn has_single_path(collection: Collection) -> PyResult<bool> {
 }
 
 /// Replaces the items with polylines through each segment's points.
-fn set_segments(collection: Collection, segments: Vec<NdArray>) -> PyResult<()> {
-    let segments = segments
-        .iter()
-        .map(points)
-        .collect::<PyResult<Vec<Vec<Point>>>>()?;
-    collection.set_segments(segments);
+fn set_segments(collection: Collection, segments: new::Vertices) -> PyResult<()> {
+    collection.set_segments(segments.0);
     Ok(())
 }
 
 /// Replaces the items with closed polygons through each polygon's points.
-fn set_verts(collection: Collection, polygons: Vec<NdArray>) -> PyResult<()> {
-    let polygons = polygons
-        .iter()
-        .map(points)
-        .collect::<PyResult<Vec<Vec<Point>>>>()?;
-    collection.set_verts(polygons);
+fn set_verts(collection: Collection, polygons: new::Vertices) -> PyResult<()> {
+    collection.set_verts(polygons.0);
     Ok(())
 }
 
@@ -638,6 +626,17 @@ fn set_event_lines(
     Ok(())
 }
 
+/// The lines that stand for every event line in a change of its first
+/// `points` points, as `(vertices, codes)` pairs (see
+/// [`EventCollection::lines_to_check`]).
+fn event_lines_to_check(events: EventCollection, points: usize) -> PyResult<Vec<PathArrays>> {
+    events
+        .lines_to_check(points)
+        .iter()
+        .map(|line| path_arrays(line, false))
+        .collect()
+}
+
 /// The full widths, the full heights and the angles (degrees) of the
 /// ellipses of an ellipse collection (matplotlib's `get_widths`,
 /// `get_heights` and `get_angles`).
@@ -727,6 +726,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_event_orientation", set_event_orientation)?;
     module.add("event_lines", event_lines)?;
     module.add("set_event_lines", set_event_lines)?;
+    module.add("event_lines_to_check", event_lines_to_check)?;
     copy::register(module)?;
     held::register(module)?;
     mapped::register(module)?;

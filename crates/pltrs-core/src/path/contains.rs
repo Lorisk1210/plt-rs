@@ -146,10 +146,23 @@ impl Path {
         if self.len() < 3 {
             return false;
         }
-        let points: Vec<Point> = other
+        let mut points = other
             .containment_stream(transform.unwrap_or(&Affine2D::IDENTITY))
-            .map(|v| v.point)
-            .collect();
+            .map(|v| v.point);
+        // One outside vertex rules out the whole path. For shorter paths,
+        // a second pass over the boundary can cost more than it saves.
+        if other.len() >= 128 && other.len() >= 4 * self.len() {
+            let Some(first) = points.next() else {
+                return true;
+            };
+            if !self.contains_point(first, None, 0.0) {
+                return false;
+            }
+        }
+        let points: Vec<_> = points.collect();
+        if points.is_empty() {
+            return true;
+        }
         self.contains_points(&points, None, 0.0)
             .into_iter()
             .all(|inside| inside)
@@ -244,6 +257,54 @@ mod tests {
         let shifted = Affine2D::translation(2.0, 0.0);
         assert!(!Path::unit_rectangle().contains_path(&small, Some(&shifted)));
         assert!(Path::unit_rectangle().contains_path(&Path::default(), None));
+    }
+
+    #[test]
+    fn contains_path_checks_the_first_transformed_point_after_nans() {
+        let square = Path::unit_rectangle();
+        let shift = Affine2D::translation(2.0, 0.0);
+        for (first, inside) in [
+            (p(-1.5, 0.5), true),
+            (p(0.5, 0.5), false),
+            (p(-1.5, 0.0), false),
+            (p(-1.5, 1.0), true),
+        ] {
+            let mut points = vec![p(-1.5, 0.5); 256];
+            points[0] = p(f64::NAN, 0.0);
+            points[1] = first;
+            let path = Path::polyline(points);
+            assert_eq!(square.contains_path(&path, Some(&shift)), inside);
+        }
+    }
+
+    #[test]
+    fn contains_path_checks_flattened_curves_and_stored_closures() {
+        let square = Path::unit_rectangle();
+        let start = p(0.2, 0.5);
+        let line = Path::polyline(vec![start; 256]);
+        let curve = |height, close| {
+            Path::builder()
+                .extend(&line)
+                .quad_to(p(0.5, height), p(0.8, 0.5))
+                .close_at(close)
+                .build()
+        };
+        assert!(square.contains_path(&curve(1.3, start), None));
+        assert!(!square.contains_path(&curve(2.0, start), None));
+        assert!(!square.contains_path(&curve(1.3, p(2.0, 0.5)), None));
+    }
+
+    #[test]
+    fn contains_path_stops_at_the_end_of_an_empty_stream() {
+        let nan = p(f64::NAN, 0.0);
+        let line = Path::polyline(vec![nan; 256]);
+        // After the first None, the NaN remover can still emit the curve's end.
+        let dropped = Path::builder()
+            .extend(&line)
+            .quad_to(nan, p(2.0, 0.5))
+            .build();
+        assert!(Path::unit_rectangle().contains_path(&dropped, None));
+        assert!(!Path::default().contains_path(&dropped, None));
     }
 
     #[test]

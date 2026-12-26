@@ -181,9 +181,9 @@ impl fmt::Display for ContourError {
                     "upper level ({upper}) must be larger than lower level ({lower})"
                 )
             }
-            Self::LevelsNotIncreasing => f.write_str("contour levels must be increasing"),
-            Self::TooFewFilledLevels(n) => {
-                write!(f, "filled contours require at least 2 levels, got {n}")
+            Self::LevelsNotIncreasing => f.write_str("Contour levels must be increasing"),
+            Self::TooFewFilledLevels(_) => {
+                f.write_str("Filled contours require at least 2 levels.")
             }
             Self::LogOfNonPositive => f.write_str("cannot contour log of negative values"),
             Self::ColorsAndCmap => f.write_str("either colors or cmap must be None"),

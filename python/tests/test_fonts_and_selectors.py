@@ -23,7 +23,7 @@ from pltrs.backends._backend_pdf_ps import font_as_file, get_glyphs_subset
 from pltrs.font_manager import FontEntry, FontPath, FontProperties, fontManager
 from pltrs.ft2font import FT2Font
 
-from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
+from test_smoke import _link_or_skip, close_figures  # noqa: F401 (autouse: rcdefaults)
 
 
 def _afm_dir(name):
@@ -363,6 +363,55 @@ def test_findfont_afm_link_outside_the_bundle(tmp_path, monkeypatch, link_direct
         pytest.skip("This system cannot make symbolic links.")
     found = manager.findfont(prop, fontext="afm", directory=outside.parent)
     assert found == str(outside.resolve())
+
+
+@pytest.mark.parametrize("when", ["iteration", "before scan", "after scan"])
+def test_afm_link_changes_during_lookup(tmp_path, monkeypatch, caplog, when):
+    caplog.set_level(logging.WARNING, logger=font_manager.__name__)
+    monkeypatch.setattr(cbook, "_get_data_path", tmp_path.joinpath)
+    folder = tmp_path / "fonts" / "afm"
+    folder.mkdir(parents=True)
+    outside = tmp_path / "other"
+    path = folder / "test.afm"
+    path.touch()
+    custom = FontEntry(fname=str(path), name="Custom AFM", size="scalable")
+    link = folder.parent if when == "before scan" else folder
+
+    def redirect():
+        link.rename(outside)
+        _link_or_skip(link, outside)
+
+    manager = font_manager.FontManager()
+    if when == "iteration":
+        def entries():
+            redirect()
+            yield custom
+        manager.afmlist = entries()
+    else:
+        def score_family(families, name):
+            if name == "First":
+                redirect()
+            return float(name not in families)
+        manager.score_family = score_family
+        first = tmp_path / "first.afm"
+        first.touch()
+        manager.afmlist = [FontEntry(fname=str(first), name="First",
+                                     size="scalable"), custom]
+        if when == "after scan":
+            manager.afmlist.insert(0, FontEntry(fname=str(path), name="Bundled"))
+
+    prop = FontProperties(family="Custom AFM")
+    found = manager.findfont(prop, fontext="afm", directory=tmp_path,
+                             fallback_to_default=False)
+    assert found == str((outside / path.relative_to(link)).resolve())
+
+
+def test_afm_scan_is_bounded_by_the_font_list(tmp_path):
+    folder = tmp_path / "afm"
+    folder.mkdir()
+    for i in range(10):
+        (folder / f"{i}.afm").touch()
+    assert len(font_manager._bundled_afm_paths(tmp_path, 2)) == 2
 
 
 def test_afm_metrics():

@@ -23,6 +23,7 @@ from io import BytesIO
 import dataclasses
 from functools import cache, lru_cache
 import functools
+import itertools
 import json
 import logging
 from numbers import Integral
@@ -1010,16 +1011,21 @@ def _afm_directory(directory):
     return False
 
 
-def _bundled_afm_paths(fonts):
+def _bundled_afm_paths(fonts, limit, bundled=None):
     """Regular files directly inside the two AFM directories. Skip links."""
     paths = set()
+    # Scoring an earlier font may have redirected the whole directory.
+    if bundled is not None and fonts.resolve() != bundled:
+        return paths
     for name in ('pdfcorefonts', 'afm'):
         folder = fonts / name
         try:
             if folder.is_symlink() or folder.is_junction():
                 continue
             with os.scandir(folder) as entries:
-                paths.update(entry.path for entry in entries
+                # Bound the scan even if the directory holds unrelated files.
+                files = itertools.islice(entries, limit)
+                paths.update(entry.path for entry in files
                              if entry.is_file(follow_symlinks=False))
         except OSError:
             # Resolve unlisted paths individually, as we do for links.
@@ -1519,12 +1525,23 @@ class FontManager:
         order, the bundled ones first, keeping the first best one.
         """
         fonts = cbook._get_data_path('fonts')
-        paths = _bundled_afm_paths(fonts)
-        bundled = None
+        afmlist = self.afmlist
+        if type(afmlist) is list:
+            paths = bundled = None
+        else:
+            # A custom iterator can change files as it yields entries.
+            paths = set()
+            bundled = fonts.resolve()
         best_score = 1e64 if best is None else best[1]
-        for font in self.afmlist:
-            if type(font.fname) is str and font.fname in paths:
-                continue
+        for font in afmlist:
+            if type(font) is FontEntry and type(font.fname) is str:
+                if paths is None and font.fname.startswith(str(fonts)):
+                    paths = _bundled_afm_paths(fonts, len(afmlist), bundled)
+                if paths and font.fname in paths:
+                    continue
+            if paths:
+                # Scoring a custom font can change links later in the list.
+                paths.clear()
             if bundled is None:
                 bundled = fonts.resolve()
             parents = Path(font.fname).resolve().parents

@@ -446,9 +446,9 @@ def _to_rgba_no_colorcycle(c, alpha=None):
         raise ValueError("'alpha' must be between 0 and 1, inclusive")
     if c is np.ma.masked:
         return (0., 0., 0., 0.)
-    if isinstance(c, np.ndarray):
+    if not isinstance(c, str):
         orig_c = c
-        if c.ndim == 2 and c.shape[0] == 1:
+        if isinstance(c, np.ndarray) and c.ndim == 2 and c.shape[0] == 1:
             c = c.reshape(-1)
         # matplotlib's checks, in its order, before it converts any
         # component (a masked one would warn): numbers alone, no numpy
@@ -488,12 +488,6 @@ def _rgba_error(c):
             if not 0 <= grey <= 1:
                 return (f"Invalid string grayscale value {c!r}. "
                         f"Value must be within 0-1 range")
-        return f"Invalid RGBA argument: {c!r}"
-    if not np.iterable(c):
-        return f"Invalid RGBA argument: {c!r}"
-    if len(c) not in [3, 4]:
-        return "RGBA sequence should have length 3 or 4"
-    if not all(isinstance(x, Real) for x in c):
         return f"Invalid RGBA argument: {c!r}"
     return "RGBA values should be within 0-1 range"
 
@@ -624,18 +618,11 @@ def to_rgba_array(c, alpha=None):
 
 
 def _to_rgba_rows(c):
-    """The RGBA rows of the colours of *c* (the colour cycle resolved), by
-    pltrs (Rust)."""
-    if any(isinstance(cc, tuple) and len(cc) == 2 or cc is np.ma.masked
-           for cc in c):
-        # (color, alpha) pairs and masked entries, which to_rgba resolves
-        # one at a time.
+    """Resolve color names in bulk and validate mixed rows as single colors."""
+    if any(not isinstance(cc, str) for cc in c):
         return np.array([to_rgba(cc) for cc in c], float)
-    # A one-row 2D array stands for its row, as to_rgba takes it.
-    colors = [tuple(cc.reshape(-1) if cc.ndim == 2 and len(cc) == 1 else cc)
-              if isinstance(cc, np.ndarray) else cc for cc in c]
     try:
-        return _colors.to_rgba_array(colors, None)
+        return _colors.to_rgba_array(c, None)
     except (ValueError, TypeError) as err:
         bad = next((cc for cc in c if not is_color_like(cc)), c)
         raise ValueError(f"Invalid RGBA argument: {bad!r}") from err

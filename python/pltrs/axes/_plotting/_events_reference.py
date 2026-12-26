@@ -10,6 +10,7 @@ import numpy as np
 
 from ... import _val_or_rc, axis as maxis, cbook, collections as mcoll, colors as mcolors
 from ...container import StemContainer
+from .events import _position_rows
 from .lines import _format_parts, _given_format_color
 
 
@@ -21,16 +22,8 @@ def eventplot(axes, positions, orientation='horizontal', lineoffsets=1,
     lineoffsets, linelengths = axes._process_unit_info(
         [("y", lineoffsets), ("y", linelengths)], kwargs)
 
-    # fix positions, noting that it can be a list of lists:
-    if not np.iterable(positions):
-        positions = [positions]
-    elif any(np.iterable(position) for position in positions):
-        positions = [np.asanyarray(position) for position in positions]
-    else:
-        positions = [np.asanyarray(positions)]
-
     poss = []
-    for position in positions:
+    for position in _position_rows(positions):
         poss += axes._process_unit_info([("x", position)], kwargs)
     positions = poss
 

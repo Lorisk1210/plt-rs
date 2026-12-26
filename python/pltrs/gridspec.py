@@ -523,18 +523,11 @@ class GridSpec(GridSpecBase):
         for key, value in given.items():
             if value is not _UNSET:
                 setattr(self, key, value)
-        overrides = _gridspec.overrides(self._native)
         for manager in _pylab_helpers.Gcf.figs.values():
-            figure = manager.canvas.figure
-            placed = [ax for ax in figure.axes
-                      if ax.get_subplotspec() is not None
-                      and ax.get_subplotspec().get_topmost_subplotspec()
-                      .get_gridspec() is self]
-            if placed:
-                # Placed again as matplotlib places them, which fails on
-                # the values pltrs (Rust) cannot hold.
-                _gridspec_kept.check_positions(placed)
-                _gridspec.update(self._native, figure._native, overrides)
+            for ax in manager.canvas.figure.axes:
+                spec = ax.get_subplotspec()
+                if spec is not None and spec.get_topmost_subplotspec().get_gridspec() == self:
+                    ax.set_subplotspec(spec)
 
     def get_subplot_params(self, figure=None):
         """

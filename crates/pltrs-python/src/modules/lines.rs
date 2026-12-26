@@ -169,6 +169,9 @@ impl FromPy<'_> for PyMarkEvery {
                 step: object.extract()?,
             }));
         }
+        if let Some(every) = array_markevery(object) {
+            return Ok(Self(every));
+        }
         let pair = object.type_name() == "tuple";
         let items: Vec<Bound<'_>> = object.extract().map_err(|_| invalid())?;
         // A pair is a start and a stride only as a tuple; a list of two
@@ -191,6 +194,34 @@ impl FromPy<'_> for PyMarkEvery {
             )));
         }
         Err(invalid())
+    }
+}
+
+/// Read a mask or indices in bulk. Subclasses can change iteration, and
+/// an empty mask counts as an empty list of indices. If an index does not
+/// fit in `i64`, let the item conversion raise Python's overflow error.
+fn array_markevery(object: &Bound<'_>) -> Option<MarkEvery> {
+    if !object.is_plain_ndarray() || object.getattr("ndim").ok()?.extract::<usize>().ok()? != 1 {
+        return None;
+    }
+    // A StringDType array can start with a boolean missing value.
+    // NdArray would then convert each string to its truth value.
+    let dtype = object.getattr("dtype").ok()?;
+    let kind: String = dtype.getattr("kind").ok()?.extract().ok()?;
+    if !matches!(kind.as_str(), "b" | "i" | "u") {
+        return None;
+    }
+    let first = object.try_iter().ok()?.next()?.ok()?;
+    if kind == "b" {
+        Some(MarkEvery::Mask(
+            object.extract::<NdArray<bool>>().ok()?.data,
+        ))
+    } else if is_integer(&first) {
+        Some(MarkEvery::Indices(
+            object.extract::<NdArray<i64>>().ok()?.data,
+        ))
+    } else {
+        None
     }
 }
 

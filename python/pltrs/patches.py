@@ -1712,6 +1712,12 @@ class Polygon(Patch):
         self._take_outline(xy, closed)
         if "_own_state" in self.__dict__:
             # A new path, as matplotlib's ``set_xy`` makes.
+            path = _own_state.kept(self, "path")
+            if path is not None and path._steps_of is not None:
+                path._steps = path._interpolation_steps
+                path._steps_of = None
+                if path._steps != 1:
+                    _patches.set_interpolation_steps(self._native, 1)
             self._forget_path()
 
     def _take_outline(self, xy, closed):
@@ -1737,7 +1743,8 @@ class Polygon(Patch):
             return
         ends_meet = len(xy) > 1 and not (xy[0] != xy[-1]).any()
         if (closed and ends_meet) or (not closed and not (len(xy) > 2 and ends_meet)):
-            _own_state.keep(self, _state.PATH, Path(xy, closed=closed))
+            path = _state.with_steps(self, Path(xy, closed=closed))
+            _own_state.keep(self, _state.PATH, path)
 
     def get_closed(self):
         """Return whether the polygon is closed."""

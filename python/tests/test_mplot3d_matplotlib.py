@@ -247,12 +247,16 @@ def test_inverse_projection_skips_masked_and_zero_w():
 
 
 def test_masked_inverse_projection_warns_for_each_overflow():
-    values = np.ma.array([1e250, 1e250])
-    invM = np.diag([1., 1., 1., 1e-250])
+    # Only the middle block overflows. Divide the other points exactly once.
+    values = np.ma.ones(2051)
+    values[1024:1026] = np.finfo(float).max
+    invM = np.diag([1., 1., 1., 0.5])
     with pytest.warns(RuntimeWarning, match="overflow encountered in divide") as caught:
         rows = proj3d.inv_transform(values, values, values, invM)
     assert len(caught) == 2
-    assert all(row.mask.all() for row in rows)
+    for row in rows:
+        np.testing.assert_array_equal(row.mask, values.data > 1)
+        np.testing.assert_array_equal(row.compressed(), 2.)
 
 
 def test_lifted_collections_have_3d_classes():

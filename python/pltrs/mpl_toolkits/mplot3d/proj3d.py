@@ -138,6 +138,25 @@ def _projected_rows(vec, M):
     return vecw[0:3] / vecw[3]
 
 
+def _divide_masked_points(vecr):
+    # Limit both the temporary arrays and the work to repeat on overflow.
+    block_size = 1024
+    for start in range(0, vecr.shape[1], block_size):
+        w = vecr[3, start:start + block_size]
+        # Skip the whole point if w is masked or zero.
+        indices = start + np.flatnonzero((w != 0).filled(False))
+        if not indices.size:
+            continue
+        points = vecr[:, indices]
+        try:
+            with np.errstate(over="raise", under="raise"):
+                vecr[:, indices] = points / points[3]
+        except FloatingPointError:
+            # Repeat only this block to keep NumPy's warning count.
+            for i in indices:
+                vecr[:, i] = vecr[:, i] / vecr[3, i]
+
+
 def inv_transform(xs, ys, zs, invM):
     """
     Transform the points by the inverse of the projection matrix, *invM*.
@@ -152,21 +171,11 @@ def inv_transform(xs, ys, zs, invM):
         vecr = vecr.reshape((4, 1))
     if (type(vecr) is np.ma.MaskedArray and vecr.ndim == 2
             and vecr.shape[0] == 4 and vecr.shape[1] > 1 and vecr.dtype.kind == "f"):
-        # Skip the whole point if w is masked or zero.
-        divide = (vecr[3] != 0).filled(False)
-        try:
-            if divide.any():
-                points = vecr[:, divide]
-                with np.errstate(over="raise", under="raise"):
-                    vecr[:, divide] = points / points[3]
-        except FloatingPointError:
-            # Repeat per point to keep NumPy's warning count.
-            pass
-        else:
-            return vecr[0], vecr[1], vecr[2]
-    for i in range(vecr.shape[1]):
-        if vecr[3][i] != 0:
-            vecr[:, i] = vecr[:, i] / vecr[3][i]
+        _divide_masked_points(vecr)
+    else:
+        for i in range(vecr.shape[1]):
+            if vecr[3][i] != 0:
+                vecr[:, i] = vecr[:, i] / vecr[3][i]
     return vecr[0], vecr[1], vecr[2]
 
 

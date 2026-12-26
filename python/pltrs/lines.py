@@ -1408,7 +1408,7 @@ class Line2D(Artist):
         """
         if "_markevery" in self.__dict__:
             return self._markevery
-        return self._get("markevery")
+        return _lines.get_markevery(self._native)
 
     def set_markevery(self, every):
         """

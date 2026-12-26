@@ -162,7 +162,13 @@ pub(crate) const PASSING_BY: &[(&str, &str, &str)] = &[
         "writes the offsets, and a display offset transform where there is none (`set_offsets` \
          and an assigned `_offsets` forget the offsets kept)",
     ),
+    (
+        "lines",
+        "get",
+        "reads line and marker styles (the mutable marker selection has its own getter)",
+    ),
     ("lines", "get_drawstyle", "reads the draw style"),
+    ("lines", "is_dashed", "reads the line style"),
     (
         "lines",
         "update",

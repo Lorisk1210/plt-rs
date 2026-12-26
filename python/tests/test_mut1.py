@@ -157,6 +157,26 @@ def test_a_line_shares_one_buffer_between_its_data_and_its_path():
     assert line.get_xydata() is not xy
 
 
+def test_reading_line_styles_leaves_marker_changes_for_the_next_draw():
+    fig, ax = small_axes()
+    every = [0, 2]
+    line, = ax.plot([0, 1, 2], [0, 1, 0], "o--", markevery=every, linewidth=2)
+    before = pixels(fig)
+    xy = line.get_xydata()
+    every[0] = 1
+    assert line.get_linewidth() == 2 and line.is_dashed()
+    assert line.get_markevery() is every
+    assert (pixels(fig) != before).any()
+    assert line.get_xydata() is xy
+
+    every[0] = "bad"
+    assert line.get_marker() == "o"
+    with pytest.raises(ValueError, match="not a valid numpy fancy index"):
+        pixels(fig)
+    every[0] = 0
+    assert (pixels(fig) == before).all()
+
+
 def test_patches_follow_their_paths_and_shared_paths_refuse_changes():
     fig, ax = small_axes()
     triangle = np.array([[0.0, 0.0], [3.0, 0.0], [1.5, 3.0], [0.0, 0.0]])

@@ -157,7 +157,8 @@ impl GaussianKde {
                     values.clear();
                     values.extend(columns.iter().map(|&i| kernel(i, j)));
                     // A count times a kernel can round differently from repeated additions.
-                    sum_kernels(order.iter().map(|&i| values[i]), m, &mut kernels)
+                    let ordered = order.iter().map(|&i| values[usize::from(i)]);
+                    sum_kernels(ordered, m, &mut kernels)
                 } else {
                     sum_kernels((0..n).map(|i| kernel(i, j)), m, &mut kernels)
                 };
@@ -199,29 +200,34 @@ impl GaussianKde {
     }
 }
 
+// Bound the number of keys on continuous data and keep the kernel values within 32 KiB.
+const MAX_INDEXED_KERNELS: usize = 4096;
+
 /// The first column for each distinct sample and its slot for every input column.
-fn repeated_samples(dataset: &Grid<f64>, points: usize) -> Option<(Vec<usize>, Vec<usize>)> {
+fn repeated_samples(dataset: &Grid<f64>, points: usize) -> Option<(Vec<usize>, Vec<u16>)> {
     let n = dataset.cols();
     // On small grids the index costs more than the kernels it saves.
     if points.min(n) < 16 {
         return None;
     }
+    // Each kernel must have at least four uses on average.
+    let limit = (n / 4).min(MAX_INDEXED_KERNELS);
     let mut seen = HashMap::new();
     let mut key = Vec::with_capacity(dataset.rows());
     let mut columns = Vec::new();
-    let mut order = Vec::with_capacity(n);
+    let mut order = Vec::with_capacity(limit);
     for i in 0..n {
         key.clear();
         key.extend(dataset.iter_rows().map(|row| row[i].to_bits()));
         if let Some(&slot) = seen.get(&key) {
             order.push(slot);
         } else {
-            // Stop early if each kernel has fewer than four uses on average.
-            if columns.len() == n / 4 {
+            if columns.len() == limit {
                 return None;
             }
-            seen.insert(key.clone(), columns.len());
-            order.push(columns.len());
+            let slot = u16::try_from(columns.len()).ok()?;
+            seen.insert(key.clone(), slot);
+            order.push(slot);
             columns.push(i);
         }
     }
@@ -396,5 +402,15 @@ mod tests {
             if r == 0 { x } else { x * x }
         });
         assert!(repeated_samples(&data, 64).is_none());
+    }
+
+    #[test]
+    fn a_late_distinct_sample_can_exceed_the_index_limit() {
+        let n = 8 * MAX_INDEXED_KERNELS;
+        let mut data = Grid::from_fn(2, n, |r, i| (i % MAX_INDEXED_KERNELS / (r + 1)) as f64);
+        let (columns, order) = repeated_samples(&data, 16).unwrap();
+        assert_eq!(columns[usize::from(order[n - 1])], MAX_INDEXED_KERNELS - 1);
+        data[(1, n - 1)] = -1.0;
+        assert!(repeated_samples(&data, 16).is_none());
     }
 }

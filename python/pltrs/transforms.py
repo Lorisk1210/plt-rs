@@ -543,12 +543,14 @@ class BboxBase(TransformNode):
         --------
         .Axes.set_anchor
         """
-        # matplotlib reads the container's bounds, then its own, then the
-        # coefficients.
-        container.bounds  # noqa: B018
+        x, y, w, h = container.bounds
+        left, bottom, width, height = self.bounds
         cx, cy = self.coefs[c] if isinstance(c, str) else c
-        return Bbox(_transforms.anchored(
-            self.get_points(), (cx, cy), np.asarray(container.get_points(), float)))
+        if type(self) is Bbox and type(container) is Bbox:
+            return Bbox(_transforms.anchored(self._points, (cx, cy), container._points))
+        # A subclass can report bounds that differ from its stored points.
+        return Bbox(self._points + [x + cx * (w - width) - left,
+                                    y + cy * (h - height) - bottom])
 
     def shrunk(self, mx, my):
         """
@@ -575,10 +577,9 @@ class BboxBase(TransformNode):
             raise ValueError("'box_aspect' and 'fig_aspect' must be positive")
         if container is None:
             container = self
-        # The container's size, which matplotlib reads.
-        container.size  # noqa: B018
+        size = container.size
         return Bbox(_transforms.shrunk_to_aspect(
-            self.get_points(), box_aspect, container.get_points(), fig_aspect))
+            self.get_points(), box_aspect, np.array([[0, 0], size], float), fig_aspect))
 
     def splitx(self, *args):
         """

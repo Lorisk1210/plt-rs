@@ -1390,6 +1390,15 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
         # A `tight_layout` that waits (see `_ends_layout_of_look`) was for
         # the subplots that go.
         self.__dict__.pop("_kept_tight_layout", None)
+        # A caller can still use the old lists after clear().
+        for artists in self.__dict__.pop(_own_state.LISTS, {}).values():
+            artists._detach()
+        for name in ("_lines", "_patches"):
+            if name in self.__dict__:
+                self.__dict__.pop(name)._detach()
+        self.__dict__.pop("_images", None)
+        _values.take(self, "images")
+        self.suppressComposite = None
         _figure.clear(self._native)
         self.subfigs = []
         if not keep_observers:

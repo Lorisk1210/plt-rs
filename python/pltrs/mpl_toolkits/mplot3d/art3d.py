@@ -759,8 +759,7 @@ class _Loose3D:
         if getattr(axes, 'name', None) != '3d':
             return super()._add_to_axes(axes, kind, autolim)
         if self._pending_key() in self.__dict__:
-            return self._adopt_into(axes, kind == 'collection' and bool(autolim),
-                                    False)
+            return self._adopt_into(axes, kind == 'collection' and bool(autolim))
         super()._add_to_axes(axes, kind, autolim)
         _restore_removed(self)
         return self
@@ -783,12 +782,12 @@ class _Loose3D:
         return ("polygons", (verts, self._zsort, lifted or bool(self._closed),
                              lifted or faded))
 
-    def _adopt_into(self, axes, autolim, axlim_clip):
+    def _adopt_into(self, axes, autolim):
         """Join *axes* (a 3-D axes) with the 3-D geometry; return self."""
         from pltrs import _handles
         native = _mplot3d.adopt_collection3d(
             axes._native, self._native, self._native_geometry(), bool(autolim),
-            bool(self._axlim_clip or axlim_clip))
+            bool(self._axlim_clip))
         _handles.adopt(self, native, axes.figure)
         pending = self.__dict__
         if pending.get('_codes3d') is not None:
@@ -919,9 +918,9 @@ class Line3DCollection(_ProjectedPaths, _Loose3D, mcoll.LineCollection):
         points = _segment_points(self.__dict__.pop('_verts3d_pending'))
         return ("lines", ([] if points is None else points,))
 
-    def _adopt_into(self, axes, autolim, axlim_clip):
+    def _adopt_into(self, axes, autolim):
         # docstring inherited
-        super()._adopt_into(axes, autolim, axlim_clip)
+        super()._adopt_into(axes, autolim)
         _draw_problems.record(self, _draw_problems.segments_problem(
             self, type(self)._segments3d.peek(self)))
         return self
@@ -1096,13 +1095,13 @@ class _Lifted3DOffsets(_Loose3D):
         xs, ys = offsets.T if len(offsets) else ([], [])
         return juggle_axes(xs, ys, np.atleast_1d(zs), zdir)
 
-    def _adopt_into(self, axes, autolim, axlim_clip):
+    def _adopt_into(self, axes, autolim):
         # docstring inherited; positions matplotlib's draws fail to project
         # (more z values than offsets, say) are recorded once the axes
         # holds the collection.
         zs, zdir = self.__dict__['_offsets3d_pending']
         offsets = self._lifted_offsets(zs, zdir)
-        super()._adopt_into(axes, autolim, axlim_clip)
+        super()._adopt_into(axes, autolim)
         problem = _draw_problems.offsets_problem(self, offsets)
         if problem is not None:
             self._keep_unprojectable(offsets)

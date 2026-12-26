@@ -105,7 +105,7 @@ pub fn percentile(values: &[f64], p: f64) -> Result<f64, StatsError> {
     Ok(percentiles(values, &[p])?[0])
 }
 
-/// Several percentiles of the same data (sorting once).
+/// Several percentiles of the same data, in the order requested.
 pub fn percentiles(values: &[f64], ps: &[f64]) -> Result<Vec<f64>, StatsError> {
     let qs = ps
         .iter()
@@ -193,9 +193,8 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     }
 }
 
-/// A copy of the values in which each of `ranks` holds what it would
-/// hold sorted ascending (numpy's `partition` on them, linear in the
-/// length rather than a sort), or `None` if any value is NaN.
+/// A copy with the requested ranks in their sorted positions, or `None`
+/// if any value is NaN.
 fn ranked_without_nan(values: &[f64], ranks: &[usize]) -> Option<Vec<f64>> {
     if values.iter().any(|v| v.is_nan()) {
         return None;
@@ -204,14 +203,23 @@ fn ranked_without_nan(values: &[f64], ranks: &[usize]) -> Option<Vec<f64>> {
     ranks.sort_unstable();
     ranks.dedup();
     let mut ranked = values.to_vec();
-    // Each selection leaves the larger values after the rank, among which
-    // the next, larger rank is selected.
-    let mut start = 0;
-    for rank in ranks {
-        ranked[start..].select_nth_unstable_by(rank - start, f64::total_cmp);
-        start = rank + 1;
-    }
+    select_ranks(&mut ranked, &ranks, 0);
     Some(ranked)
+}
+
+/// Select the sorted, distinct ranks in a slice that starts at rank `start`.
+fn select_ranks(values: &mut [f64], ranks: &[usize], start: usize) {
+    if ranks.is_empty() {
+        return;
+    }
+    // Take the last rank in the lower half, or the first in the upper
+    // half if there is none below. Each slice halves within two splits.
+    let middle = start + values.len() / 2;
+    let i = ranks.partition_point(|&r| r < middle).saturating_sub(1);
+    let rank = ranks[i];
+    let (left, _, right) = values.select_nth_unstable_by(rank - start, f64::total_cmp);
+    select_ranks(left, &ranks[..i], start);
+    select_ranks(right, &ranks[i + 1..], rank + 1);
 }
 
 #[cfg(test)]
@@ -268,6 +276,38 @@ mod tests {
                     "rank {rank} of {len}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn many_percentiles_keep_request_order_and_zero_signs() {
+        let values = [3.0, -0.0, 0.0, -2.0, 1.0].repeat(41);
+        let mut ps: Vec<_> = (0..=1000).rev().map(|i| f64::from(i) / 10.0).collect();
+        ps.extend([50.0, 30.0, 50.0]);
+        assert_eq!(percentiles(&[1.0; 128], &ps), Ok(vec![1.0; ps.len()]));
+        let actual = percentiles(&values, &ps).unwrap();
+        assert_eq!(actual.len(), ps.len());
+        for (value, p) in actual.into_iter().zip(ps) {
+            let expected = percentile(&values, p).unwrap();
+            assert_eq!(value.to_bits(), expected.to_bits(), "percentile {p}");
+        }
+    }
+
+    #[test]
+    fn empty_and_invalid_percentile_requests() {
+        assert_eq!(percentiles(&[1.0, 2.0], &[]), Ok(vec![]));
+        assert!(matches!(
+            percentiles(&[1.0], &[50.0, f64::NAN]),
+            Err(StatsError::PercentileOutOfRange(p)) if p.is_nan()
+        ));
+        for values in [&[][..], &[1.0, f64::NAN]] {
+            let result = percentiles(values, &[0.0, 50.0, 100.0]).unwrap();
+            assert_eq!(result.len(), 3);
+            assert!(result.iter().all(|v| v.is_nan()));
+            assert_eq!(
+                percentiles(values, &[50.0, -1.0, 101.0]),
+                Err(StatsError::PercentileOutOfRange(-1.0))
+            );
         }
     }
 

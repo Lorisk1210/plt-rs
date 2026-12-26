@@ -1553,10 +1553,6 @@ class Collection(mcolorizer.ColorizingArtist):
                                  self._handing_norm())
 
 
-# A program can replace the getter on Collection itself.
-_OWN_GET_PATHS = Collection.get_paths
-
-
 class _CollectionWithSizes(Collection):
     """Base class for collections that have an array of sizes."""
 
@@ -1629,6 +1625,10 @@ class _CollectionWithSizes(Collection):
             raise AttributeError("'NoneType' object has no attribute 'dpi'")
         self.stale = True
         super().draw(renderer)
+
+
+# A program can replace the getter on Collection itself.
+_OWN_GET_PATHS = Collection.get_paths
 
 
 class PathCollection(_CollectionWithSizes):

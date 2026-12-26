@@ -44,13 +44,13 @@ class _FigureState:
         self._native = _archive.new_figure() if native is None else native
         self._restored = native is not None
         self._pending = []
-        self._figures = weakref.WeakSet()
+        self._figures = weakref.WeakValueDictionary()
 
     def __reduce__(self):
         # Any artist's handle can reach this archive first. A shallow
         # copy of a figure shares the archive with the original.
         from . import _own_state
-        for figure in list(self._figures):
+        for figure in list(self._figures.values()):
             _own_state.tell_figure(figure)
         return (_FigureState, (), _archive.archive_figure(self._native))
 
@@ -91,7 +91,8 @@ def follow(figure):
     # A previous pickle can still hold this state through an artist.
     # Keep the root handle so the state cannot retain a removed artist.
     state._native = figure._native
-    state._figures.add(figure)
+    # A shallow copy can compare equal to the original and own other artists.
+    state._figures[id(figure)] = figure
     # The registry keeps the state alive but omits it from its pickle.
     figure._artists._pickle_state = state
 

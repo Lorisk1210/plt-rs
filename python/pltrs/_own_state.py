@@ -309,7 +309,8 @@ def _watch(figure, name):
     """Track objects to check before a layout or a pickle."""
     from . import _pickling
     from .axes import _program_locators
-    objects = figure.__dict__[name] = weakref.WeakSet()
+    # Distinct artists that compare equal can have different arrays.
+    objects = figure.__dict__[name] = weakref.WeakValueDictionary()
     _program_locators.follow_own_state(figure)
     _pickling.follow(figure)
     return objects
@@ -325,7 +326,7 @@ def tell(artist):
         owners = figure.__dict__.get(OWNERS)
         if owners is None:
             owners = _watch(figure, OWNERS)
-        owners.add(artist)
+        owners[id(artist)] = artist
 
 
 #: Where the package's modules are, and those of them that only wrap
@@ -464,7 +465,7 @@ def follow(obj, figure):
     followed = figure.__dict__.get(FOLLOWED)
     if followed is None:
         followed = _watch(figure, FOLLOWED)
-    followed.add(obj)
+    followed[id(obj)] = obj
 
 
 def take_leaves(artist):
@@ -524,13 +525,19 @@ def sync(artist):
         _mirrors.push(artist._mirror, artist)
 
 
+def _watched(figure, name):
+    """Take a snapshot before a callback can change the collection."""
+    objects = figure.__dict__.get(name)
+    return list(objects.values()) if objects else ()
+
+
 def sync_figure(figure):
     """`sync` every artist with records of the root *figure* that is in
     it, while pltrs (Rust) lays the figure out to draw it."""
-    for artist in list(figure.__dict__.get(OWNERS, ())):
+    for artist in _watched(figure, OWNERS):
         if artist._figure is figure and not artist.__dict__.get("_decoupled"):
             sync(artist)
-    for followed in list(figure.__dict__.get(FOLLOWED, ())):
+    for followed in _watched(figure, FOLLOWED):
         followed._take_changed_in_place()
 
 
@@ -540,11 +547,9 @@ def tell_figure(figure):
     figure's artists (to measure them, to recompute data limits, to
     pickle them)."""
     figure = getattr(figure, "_figure", figure)
-    owners = figure.__dict__.get(OWNERS)
-    if owners:
-        for artist in list(owners):
-            _artist.touch(artist._native)
-    for followed in list(figure.__dict__.get(FOLLOWED, ())):
+    for artist in _watched(figure, OWNERS):
+        _artist.touch(artist._native)
+    for followed in _watched(figure, FOLLOWED):
         followed._take_changed_in_place()
 
 

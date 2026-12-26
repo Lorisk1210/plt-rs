@@ -151,9 +151,20 @@ impl SvgRenderer {
             ids.push(id);
         }
         self.writer.end(true);
-        for item in collection.items(gc) {
+        // All items share the clip. Register it when we draw the first item.
+        // A non-finite transform or rectangle can put NaN in the key, in
+        // which case each use registers a separate definition.
+        let reuse_clip = gc.clip_rect.is_none_or(|rect| rect.is_finite())
+            && gc
+                .clip_path
+                .as_ref()
+                .is_none_or(|clip| clip.transform.values().into_iter().all(f64::is_finite));
+        let mut clip = None;
+        for (i, item) in collection.items(gc).enumerate() {
             let link = self.open_link(&item.gc);
-            let clip = self.clip_attribute(&item.gc);
+            if i == 0 || !reuse_clip {
+                clip = self.clip_attribute(gc);
+            }
             if let Some(clip) = &clip {
                 self.writer.start("g", std::slice::from_ref(clip));
             }

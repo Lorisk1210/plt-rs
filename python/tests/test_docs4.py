@@ -124,6 +124,36 @@ def test_axisartist_ticks_set_and_inspector():
     assert axis_artist.Ticks.set_markeredgewidth.__qualname__ == "Line2D.set_markeredgewidth"
 
 
+def test_setp_updates_nested_artists_without_scanning_for_aliases(monkeypatch):
+    class MyLine(plt.Line2D):
+        def set_note(self, note):
+            self.note = note
+            return self.get_label()
+
+    def unexpected_scan(self):
+        pytest.fail("setp scanned the artist's methods during an update")
+
+    a, b = MyLine([], []), MyLine([], [])
+    a.set(label="a")
+    b.set(label="b")
+    monkeypatch.setattr(ArtistInspector, "get_aliases", unexpected_scan)
+    assert plt.setp([a, [b]], "note", "peak", lw=3) == ["a", "b", None, None]
+    for line in (a, b):
+        assert (line.note, line.get_linewidth()) == ("peak", 3)
+    with pytest.raises(ValueError, match="string, value pairs"):
+        plt.setp(a, "lw", visible=False)
+    with pytest.raises(TypeError, match="aliases"):
+        plt.setp(a, lw=2, linewidth=4)
+
+
+def test_setp_queries_the_first_artist(capsys):
+    artists = [plt.Line2D([], []), plt.Text()]
+    assert plt.setp(artists, "linewidth") is None
+    assert capsys.readouterr().out == "  linewidth: float\n"
+    assert plt.setp(artists) is None
+    assert "  linewidth or lw: float" in capsys.readouterr().out.splitlines()
+
+
 def test_property_accessors_are_matplotlib_functions():
     assert Artist.figure.fget.__qualname__ == "Artist.get_figure"
     assert Artist.figure.fset.__qualname__ == "Artist.set_figure"

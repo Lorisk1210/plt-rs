@@ -135,6 +135,59 @@ fn pattern_fill_repeats_the_tile() {
 }
 
 #[test]
+fn coverage_mask_clips_varying_covers_at_both_ends() {
+    // The span starts two pixels left of the mask. Its coverage increases by 32 per pixel.
+    let path = Path::polygon([p(-2.0, -1.0), p(6.0, -1.0), p(6.0, 1.0), p(-2.0, 0.0)]);
+    let mut painter = Painter::new();
+    let clip = Some(ClipBox::new(1, -2, 3, 2));
+    for (rect, aa, expected) in [
+        (None, Antialias::On, [80, 112, 144, 176]),
+        (clip, Antialias::On, [0, 112, 144, 0]),
+        (clip, Antialias::Off, [0, 255, 255, 0]),
+        (Some(ClipBox::new(4, 0, 6, 1)), Antialias::On, [0; 4]),
+    ] {
+        let mask = painter
+            .coverage_mask(&path, 4, 1, FillRule::NonZero, aa, rect)
+            .unwrap();
+        assert_eq!(mask.data(), expected, "{rect:?}, {aa:?}");
+    }
+}
+
+#[test]
+fn coverage_mask_clips_wide_solid_spans() {
+    let path = Path::polygon([p(-1e9, 0.25), p(1e9, 0.25), p(1e9, 1.5), p(-1e9, 1.5)]);
+    let mut painter = Painter::new();
+    for (aa, expected) in [
+        (Antialias::On, [192, 192, 128, 128]),
+        (Antialias::Off, [255; 4]),
+    ] {
+        let mask = painter
+            .coverage_mask(&path, 2, 2, FillRule::NonZero, aa, None)
+            .unwrap();
+        assert_eq!(mask.data(), expected);
+    }
+}
+
+#[test]
+fn coverage_mask_with_one_pixel() {
+    let dot = Path::polygon([p(0.25, 0.25), p(0.75, 0.25), p(0.75, 0.75), p(0.25, 0.75)]);
+    let edge = Path::polygon([p(-0.5, 0.0), p(0.25, 0.0), p(0.25, 1.0), p(-0.5, 1.0)]);
+    let line = Path::polyline(vec![p(0.0, 0.5), p(1.0, 0.5)]);
+    let mut painter = Painter::new();
+    for (path, aa, expected) in [
+        (&dot, Antialias::On, 64),
+        (&edge, Antialias::On, 64),
+        (&edge, Antialias::Off, 255),
+        (&line, Antialias::On, 0),
+    ] {
+        let mask = painter
+            .coverage_mask(path, 1, 1, FillRule::NonZero, aa, None)
+            .unwrap();
+        assert_eq!(mask.data(), [expected], "{path:?}, {aa:?}");
+    }
+}
+
+#[test]
 fn coverage_mask_and_markers() {
     let mut painter = Painter::new();
     let square = Path::polygon([p(1.0, 1.0), p(3.0, 1.0), p(3.0, 3.0), p(1.0, 3.0)]);
@@ -232,6 +285,39 @@ fn gouraud_and_transformed_coverage_draw_something() {
         .draw_coverage_transformed(&mut target, &glyph, &t, Rgba::BLACK, &Clip::NONE)
         .unwrap();
     assert!(alpha_sum(&target) > 8 * 254);
+}
+
+#[test]
+fn transparent_triangles_leave_the_rasterizer_as_visible_ones_do() {
+    let first = [p(6.0, 8.0), p(10.0, 6.0), p(12.0, 8.0)];
+    // The first edge overflows when the painter grows this triangle. The
+    // rasterizer skips the point and starts where the last outline ended.
+    let extreme = [p(-f64::MAX, 8.0), p(f64::MAX, 8.0), p(1.0, 13.0)];
+    let drawn_after = |color| {
+        let mut painter = Painter::new();
+        let mut target = Pixmap::new(16, 16).unwrap();
+        painter
+            .gouraud_triangle(&mut target, first, [color; 3], &Clip::NONE)
+            .unwrap();
+        assert_eq!(alpha_sum(&target) > 0, color.a > 0.0);
+        let mut target = Pixmap::new(16, 16).unwrap();
+        painter
+            .gouraud_triangle(&mut target, extreme, [Rgba::BLACK; 3], &Clip::NONE)
+            .unwrap();
+        target
+    };
+    let expected = drawn_after(Rgba::BLACK);
+    assert!(alpha_sum(&expected) > 0);
+    assert_eq!(drawn_after(Rgba::TRANSPARENT), expected);
+
+    let mask = Mask::new(8, 8).unwrap();
+    let clip = Clip {
+        rect: None,
+        mask: Some(&mask),
+    };
+    let mut target = Pixmap::new(16, 16).unwrap();
+    let result = Painter::new().gouraud_triangle(&mut target, first, [Rgba::TRANSPARENT; 3], &clip);
+    assert!(matches!(result, Err(RasterError::MaskSize { .. })));
 }
 
 #[test]

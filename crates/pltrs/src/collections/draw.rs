@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use pltrs_core::path::CollectionGeometry;
 use pltrs_core::{Affine2D, Path, PathCode, Point, Rgba};
 use pltrs_render::{Dashes, GraphicsContext, Hatch, PathCollection};
 
@@ -98,30 +99,14 @@ impl<'a> Geometry<'a> {
     /// outline stroked `2 * radius` wide, or inside them when `filled`
     /// (matplotlib's `point_in_path_collection`).
     pub(super) fn hits(&self, at: Point, radius: f64, filled: bool) -> Vec<usize> {
-        if self.paths.is_empty() {
-            return Vec::new();
+        CollectionGeometry {
+            paths: &self.paths,
+            transforms: &self.transforms,
+            master_transform: self.master,
+            offsets: &self.offsets,
+            offset_transform: self.offset_affine,
         }
-        let count = self.paths.len().max(self.offsets.len());
-        (0..count)
-            .filter(|&i| {
-                let path = &self.paths[i % self.paths.len()];
-                // No offsets (matplotlib's `Noffsets == 0`) leave the
-                // paths where they are.
-                let offset = cycled(&self.offsets, i)
-                    .map(|&p| self.offset_affine.transform_point(p))
-                    .unwrap_or_default();
-                let transform = cycled(&self.transforms, i)
-                    .copied()
-                    .unwrap_or_default()
-                    .then(self.master)
-                    .then(Affine2D::translation(offset.x, offset.y));
-                if filled {
-                    path.contains_point(at, Some(&transform), radius)
-                } else {
-                    path.stroke_contains_point(at, &transform, radius)
-                }
-            })
-            .collect()
+        .pick_as_artist(at, radius, filled)
     }
 }
 

@@ -924,10 +924,11 @@ class Collection(mcolorizer.ColorizingArtist):
         The list contains *None* for elements without a URL. See
         :doc:`/gallery/misc/hyperlinks_sgskip` for an example.
         """
-        # A draw or pickle checks the list for changes. A read only needs
-        # the list itself. After unpickling, hand_out starts tracking it again.
-        if _values.is_kept(self, "urls") and "urls" in self.__dict__.get(_OWN, ()):
-            return _values.given(self, "urls", None)
+        # A shallow copy of a loose collection can share _given_values.
+        # Each collection tracks its own list for draws and pickles.
+        urls = _own_state.kept(self, "urls")
+        if urls is not None and _values.is_kept(self, "urls"):
+            return urls
         return _own_state.hand_out(self, _state.URLS)
 
     def set_urls(self, urls):

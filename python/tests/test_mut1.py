@@ -136,6 +136,20 @@ def test_a_scatter_follows_its_offsets_sizes_and_colours():
     assert (pixels(fig) == replaced).all()
 
 
+def test_replacing_urls_on_a_shallow_copy_keeps_the_original_list():
+    import copy
+
+    lines = collections.LineCollection([[(0, 0), (1, 1)]])
+    urls = ["https://example.org/a"]
+    lines.set_urls(urls)
+    other = copy.copy(lines)
+    assert other.get_urls() is urls
+    replacement = []
+    other.set_urls(replacement)
+    assert lines.get_urls() is urls
+    assert other.get_urls() is replacement
+
+
 def test_scatter_urls_follow_the_list_through_a_draw_and_a_pickle():
     from io import BytesIO
 

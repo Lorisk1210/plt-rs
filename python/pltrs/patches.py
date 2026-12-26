@@ -1093,10 +1093,12 @@ class Rectangle(Patch):
         return _drawn_path_of(self, vertices, codes, (
             steps, _patches.set_shared_rectangle_steps))
 
-    def _fields(self):
-        """``(x, y, width, height, angle, rotation_point)``, as given
-        (matplotlib keeps them as given)."""
-        return _values.given_fields(self, self._FIELDS,
+    def _field(self, index):
+        return _values.given(self, self._FIELDS[index], _patches.rectangle(self._native)[index])
+
+    def _fields(self, count=None):
+        """Return the first *count* fields of the rectangle as given."""
+        return _values.given_fields(self, self._FIELDS[:count],
                                     _patches.rectangle(self._native))
 
     def _set_fields(self, x=_values.NONE_GIVEN, y=_values.NONE_GIVEN,
@@ -1121,7 +1123,7 @@ class Rectangle(Patch):
         pltrs (Rust) converted, where the rectangle has an Axes."""
         return _unit_values.kept_in_units(
             self, {name: given[name] for name in self._UNIT_FIELDS if name in given},
-            lambda: dict(zip(self._UNIT_FIELDS, self._fields())))
+            lambda: dict(zip(self._UNIT_FIELDS, self._fields(4))))
 
     def _hold_fields(self, **given):
         """Hand pltrs (Rust) the fields *given* it can hold (see
@@ -1148,7 +1150,7 @@ class Rectangle(Patch):
     @property
     def rotation_point(self):
         """The rotation point of the patch."""
-        return self._fields()[5]
+        return self._field(5)
 
     @rotation_point.setter
     def rotation_point(self, value):
@@ -1157,7 +1159,7 @@ class Rectangle(Patch):
     @property
     def angle(self):
         """Rotation angle in degrees (anti-clockwise)."""
-        return self._fields()[4]
+        return self._field(4)
 
     @angle.setter
     def angle(self, value):
@@ -1165,15 +1167,15 @@ class Rectangle(Patch):
 
     def get_x(self):
         """Return the left coordinate of the rectangle."""
-        return self._fields()[0]
+        return self._field(0)
 
     def get_y(self):
         """Return the bottom coordinate of the rectangle."""
-        return self._fields()[1]
+        return self._field(1)
 
     def get_xy(self):
         """Return the left and bottom coords of the rectangle as a tuple."""
-        return self._fields()[:2]
+        return self._fields(2)
 
     def get_corners(self):
         """
@@ -1189,11 +1191,11 @@ class Rectangle(Patch):
 
     def get_width(self):
         """Return the width of the rectangle."""
-        return self._fields()[2]
+        return self._field(2)
 
     def get_height(self):
         """Return the height of the rectangle."""
-        return self._fields()[3]
+        return self._field(3)
 
     def get_angle(self):
         """Get the rotation angle in degrees."""
@@ -1259,7 +1261,7 @@ class Rectangle(Patch):
     def _converted_bounds(self):
         """Convert bounds of the rectangle (matplotlib's
         ``Rectangle._convert_units``)."""
-        x, y, width, height = self._fields()[:4]
+        x, y, width, height = self._fields(4)
         x0 = self.convert_xunits(x)
         y0 = self.convert_yunits(y)
         x1 = self.convert_xunits(x + width)

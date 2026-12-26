@@ -135,6 +135,31 @@ def test_patch_values_read_back_as_given():
     assert line.get_sketch_params() == (1, 100, 2)
 
 
+@pytest.mark.parametrize("height", [
+    2**53 + 1, np.int64(2**53 + 1), np.float32(np.nan), float("nan"), np.array(-0.0),
+])
+def test_rectangle_keeps_the_given_height(height):
+    rect = mpatches.Rectangle((0, 1), 2, 3)
+    rect.set_height(height)
+    assert rect.get_height() is height
+
+
+def test_rectangle_reads_other_fields_without_converting_the_width():
+    calls = []
+
+    class Width(float):
+        def __float__(self):
+            calls.append(self)
+            return super().__float__()
+
+    rect = mpatches.Rectangle((1, 2), Width(3), 4, angle=30)
+    calls.clear()
+    assert rect.get_height() == 4
+    assert rect.get_xy() == (1, 2)
+    assert rect.get_angle() == 30
+    assert not calls
+
+
 def test_children_are_labelled_as_matplotlib_labels_them():
     fig, ax = plt.subplots()
     scatter = ax.scatter([1, 2], [3, 4])

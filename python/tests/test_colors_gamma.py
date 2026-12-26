@@ -3,9 +3,10 @@
 import pickle
 
 import numpy as np
+import pytest
 
 from pltrs.backends.backend_agg import FigureCanvasAgg
-from pltrs.colors import LinearSegmentedColormap
+from pltrs.colors import LinearSegmentedColormap, LogNorm
 from pltrs.figure import Figure
 
 
@@ -57,3 +58,13 @@ def test_set_gamma_after_a_pickle():
     image.get_cmap().set_gamma(2)
     rgba = image.make_image(canvas.get_renderer())[0]
     np.testing.assert_array_equal(rgba[0, 0], [63, 63, 63, 255])
+
+
+def test_contours_fail_to_draw_with_limits_the_norm_refuses():
+    fig = Figure()
+    canvas = FigureCanvasAgg(fig)
+    contours = fig.subplots().contourf(np.arange(9.).reshape(3, 3) - 4)
+    contours.set_norm(LogNorm())
+    for call in (lambda: contours.set_clim(0, 1), canvas.draw):
+        with pytest.raises(ValueError, match="Invalid vmin or vmax"):
+            call()

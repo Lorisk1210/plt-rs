@@ -49,3 +49,9 @@ def test_bar_label_preserves_large_integer_values():
     bars = ax.bar([1, 2], values)
     labels = ax.bar_label(bars, fmt="{:d}")
     assert [label.get_text() for label in labels] == [str(v) for v in values]
+
+
+@pytest.mark.parametrize("container", [None, ()])
+def test_no_container_fails_on_its_patches(container):
+    with pytest.raises(AttributeError, match="has no attribute 'patches'"):
+        Figure().subplots().bar_label(container)

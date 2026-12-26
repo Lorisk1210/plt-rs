@@ -1414,6 +1414,9 @@ class ContourSet(ContourLabeler, mcoll.Collection):
             # maps the contour values again, which fails for limits the
             # norm cannot take.
             self.norm.autoscale_None(self.levels)
+            # Draws fail for these limits too, so hand them on before the
+            # values are mapped.
+            self._mapping_changed()
             self._mapped = self._native_array()
             self.to_rgba(self._mapped)
             self._mapped_at_draw = _artist.draw_count(self._native)

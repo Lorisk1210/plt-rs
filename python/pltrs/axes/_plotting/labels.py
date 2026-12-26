@@ -93,8 +93,8 @@ class LabelsMixin:
         list of `.Annotation`
             A list of `.Annotation` instances for the labels.
         """
-        values = container.datavalues
         bars = len(container.patches)
+        values = container.datavalues
         if labels is not None:
             labels = list(labels)
         # A None label calls the formatter for just that bar. Keep integer

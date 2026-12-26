@@ -120,7 +120,9 @@ EndFontMetrics
 """
 
 
-def test_afm_fonts_can_be_added(tmp_path):
+def test_afm_fonts_can_be_added(tmp_path, monkeypatch):
+    # The list of all tests of the process stays as it is.
+    monkeypatch.setattr(fm.fontManager, "afmlist", list(fm.fontManager.afmlist))
     path = tmp_path / "custom.afm"
     path.write_text(_AFM, encoding="latin-1")
     fm.fontManager.addfont(path)

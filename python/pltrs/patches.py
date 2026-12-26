@@ -438,12 +438,16 @@ class Patch(Artist):
         # matplotlib copies the dash pattern *other* draws but not its
         # ``_linestyle``: the linestyle reads back as the patch's own.
         linestyle = self.get_linestyle()
+        # The native style includes stroke settings that update_from leaves alone.
+        keep = {key: self._get(key) for key in
+                ("antialiased", "capstyle", "joinstyle", "hatch_linewidth")}
         super().update_from(other)
         _patches.update_style_from(self._native, other._native)
+        self._set_native(**keep)
         self._linestyle = linestyle
         # matplotlib copies the colours as *other* keeps them (as given).
         given_color = getattr(other, "_given_color", None)
-        for name in ("facecolor", "edgecolor") if given_color is not None else ():
+        for name in ("facecolor", "edgecolor", "hatchcolor") if given_color is not None else ():
             color = given_color(name)
             if color is not _values.NONE_GIVEN:
                 _values.remember(self, name, color)

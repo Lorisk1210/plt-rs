@@ -414,21 +414,22 @@ class FigureCanvasAgg(FigureCanvasBase):
 
     def draw(self):
         # docstring inherited
-        self.renderer = self.get_renderer()
-        self.renderer.clear()
-        with self._wait_cursor():
-            with self.renderer._drawing():
-                # Through the figure's class' own draw, if it has one, and
-                # the renderer's drawing methods the program replaced.
-                from .. import _figure_draws
-                replaced = self.renderer._replaced_drawing()
+        from .. import _figure_draws
+        renderer = self.renderer = self.get_renderer()
+        renderer.clear()
+
+        def draw_figure():
+            with renderer._drawing():
+                replaced = renderer._replaced_drawing()
                 native = self.figure._native
-                _figure_draws.draw(
-                    self.figure,
-                    (lambda: _backends.draw_replacing(native, self.renderer, replaced))
-                    if replaced else (lambda: _backends.draw(native, self._is_saving)),
-                    lambda: self.renderer)
-            DrawEvent("draw_event", self, self.renderer)._process()
+                if replaced:
+                    _backends.draw_replacing(native, renderer, replaced)
+                else:
+                    _backends.draw(native, self._is_saving)
+            DrawEvent("draw_event", self, renderer)._process()
+
+        with self._wait_cursor():
+            _figure_draws.draw(self.figure, draw_figure, lambda: renderer)
             # A GUI class may be need to update a window using this draw, so
             # don't forget to call the superclass.
             super().draw()
@@ -508,10 +509,17 @@ class FigureCanvasAgg(FigureCanvasBase):
         pixels using `.image.imsave` (to which *pil_kwargs* and *metadata*
         are forwarded), as matplotlib's ``_print_pil`` does.
         """
+        from .. import _figure_draws
         with self._printing(self._print_area(None)):
-            rgba = _backends.print_rgba(self.figure._native,
-                                        self._print_settings(),
-                                        self._draw_event_sender())
+            self._predraw_for_print(self.get_renderer)
+            printed = []
+            _figure_draws.draw(
+                self.figure,
+                lambda: printed.append(_backends.print_rgba(
+                    self.figure._native, self._print_settings(),
+                    self._draw_event_sender())),
+                self.get_renderer)
+            rgba, = printed
         # savefig() has already applied savefig.facecolor; imsave() blends
         # semi-transparent JPEG figures against an assumed white background.
         with (rc_context({"savefig.facecolor": "white"}) if fmt == "jpeg"

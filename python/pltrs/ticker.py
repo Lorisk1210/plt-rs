@@ -1205,20 +1205,31 @@ class LogFormatter(Formatter):
     @_qualnames.named_as("Formatter.format_ticks")
     @_docstring.copy(Formatter.format_ticks)
     def format_ticks(self, values):
-        # A custom formatter or axis can change the labels between ticks.
-        # Only finite float vectors can skip the checks in _log_label.
-        if (type(self) in (LogFormatter, LogFormatterExponent,
-                           LogFormatterMathtext, LogFormatterSciNotation)
-                and type(values) is np.ndarray and values.ndim == 1 and values.size > 1
+        cls = type(self)
+        if (type(cls) is not type or cls not in _LOG_CALLS
+                or cls.__call__ is not _LOG_CALLS[cls]
+                or cls.set_locs is not _LOG_SET_LOCS or "set_locs" in vars(self)):
+            return super().format_ticks(values)
+
+        # A locator can change the values or settings when we read the axis.
+        self.set_locs(values)
+        if (type(values) is np.ndarray and values.ndim == 1 and values.size > 1
                 and values.dtype.kind == "f" and values.itemsize <= 8
-                and not _program_classes.from_program(type(self).__call__)
-                and not _program_classes.from_program(self.set_locs)
-                and self.axis is not None and not _asks_program_view(self.axis)
-                and np.isfinite(values).all()):
-            self.set_locs(values)
+                and self._can_share_log_settings() and np.isfinite(values).all()):
             labels, _ = _ticker.format_ticks(self._spec(), values, self._axis_info())
             return labels
-        return super().format_ticks(values)
+        return [self(value, i) for i, value in enumerate(values)]
+
+    def _can_share_log_settings(self):
+        """Can the native formatter select the same labels without Python callbacks?"""
+        return (type(self.labelOnlyBase) is bool
+                and type(self.minor_thresholds) in (tuple, list)
+                and all(type(t) in (float, int) for t in self.minor_thresholds)
+                and (self._linthresh is None or type(self._linthresh) in (float, int))
+                and getattr(self.axis, "_held", True) is False
+                and not _asks_program_view(self.axis)
+                and (self._drawn_axis is not None
+                     or "_native_spec" in vars(self.axis.major.locator)))
 
     #: matplotlib's first steps with the value (see `_first_steps`): it
     #: tests for zero (``x == 0.0``), then takes its absolute value.
@@ -1291,6 +1302,11 @@ class LogFormatterSciNotation(LogFormatterMathtext):
     """
 
     _kind = "log_scinotation"
+
+
+_LOG_SET_LOCS = LogFormatter.set_locs
+_LOG_CALLS = {cls: cls.__call__ for cls in (
+    LogFormatter, LogFormatterExponent, LogFormatterMathtext, LogFormatterSciNotation)}
 
 
 class LogitFormatter(_NativeFormatter):

@@ -140,8 +140,9 @@ def test_log_tick_labels_follow_the_view_and_settings(cls):
 
 
 def test_log_tick_labels_keep_value_checks():
+    _, ax = plt.subplots()
     formatter = ticker.LogFormatterMathtext()
-    formatter.create_dummy_axis()
+    formatter.set_axis(ax.xaxis)
     with pytest.raises(OverflowError, match="infinity"):
         formatter.format_ticks(np.array([1., np.inf]))
     with pytest.raises(ValueError, match="NaN"):
@@ -152,13 +153,45 @@ def test_log_tick_labels_keep_value_checks():
         formatter.format_ticks(np.array(["1", "2"]))
 
 
+def test_log_tick_labels_check_values_after_set_locs():
+    values = np.array([1., 2.])
+
+    class Thresholds(tuple):
+        def __getitem__(self, index):
+            values[1] = np.inf
+            return super().__getitem__(index)
+
+    _, ax = plt.subplots()
+    formatter = ticker.LogFormatter(minor_thresholds=Thresholds((1, 0.4)))
+    formatter.set_axis(ax.xaxis)
+    with pytest.raises(OverflowError, match="infinity"):
+        formatter.format_ticks(values)
+
+
+def test_log_tick_labels_keep_the_subset_when_a_locator_changes_the_thresholds():
+    formatter = ticker.LogFormatter()
+
+    class Locator(ticker.Locator):
+        def __call__(self):
+            formatter.minor_thresholds = (0, 0)
+            return [1., 2.]
+
+    _, ax = plt.subplots()
+    ax.set_xscale("log")
+    ax.set_xlim(1, 2)
+    ax.xaxis.set_major_locator(Locator())
+    formatter.set_axis(ax.xaxis)
+    assert formatter.format_ticks(np.array([1., 2.])) == ["1", "2"]
+
+
 def test_log_tick_labels_use_overrides():
     class Custom(ticker.LogFormatterMathtext):
         def __call__(self, x, pos=None):
             return f"{pos}: {x:g}"
 
+    _, ax = plt.subplots()
     formatter = Custom()
-    formatter.create_dummy_axis()
+    formatter.set_axis(ax.xaxis)
     values = np.array([1., 2., 3.])
     assert formatter.format_ticks(values) == ["0: 1", "1: 2", "2: 3"]
 
@@ -166,9 +199,35 @@ def test_log_tick_labels_use_overrides():
         formatter._sublabels = {2}
 
     formatter = ticker.LogFormatter()
-    formatter.create_dummy_axis()
+    formatter.set_axis(ax.xaxis)
     formatter.set_locs = label_twos
     assert formatter.format_ticks(values) == ["", "2", ""]
+
+
+def test_log_tick_labels_use_methods_borrowed_from_other_formatters(monkeypatch):
+    _, ax = plt.subplots()
+    ax.set_xscale("log")
+    values = np.array([2., 3.])
+    ax.set_xlim(1, 100)
+    formatter = ticker.LogFormatter()
+    formatter.set_axis(ax.xaxis)
+    formatter.set_locs = ticker.Formatter.set_locs.__get__(formatter)
+    assert formatter.format_ticks(values) == ["2", "3"]
+
+    ax.set_xlim(1, 2)
+    formatter = ticker.LogFormatterMathtext()
+    formatter.set_axis(ax.xaxis)
+    monkeypatch.setattr(ticker.LogFormatterMathtext, "__call__", ticker.LogFormatter.__call__)
+    assert formatter.format_ticks(values) == ["2", "3"]
+
+
+def test_log_tick_labels_keep_the_subset_from_the_first_view():
+    formatter = ticker.LogFormatter()
+    formatter.create_dummy_axis()
+    views = iter([(1, 2), (1, 100), (1, 100)])
+    formatter.axis.get_view_interval = views.__next__
+    assert formatter.format_ticks(np.array([2., 3.])) == ["2", "3"]
+    assert list(views) == []
 
 
 def test_logit_and_engineering_formatters():

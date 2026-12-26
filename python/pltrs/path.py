@@ -390,8 +390,12 @@ class Path:
         codes = np.full(nverts, cls.LINETO, dtype=cls.code_type)
         codes[0::stride] = cls.MOVETO
         codes[numsides::stride] = cls.CLOSEPOLY
-        for i in range(numsides):
-            verts[i::stride] = XY[:, i]
+        if type(XY) is np.ndarray and XY.dtype == verts.dtype:
+            verts.reshape(numpolys, stride, 2)[:, :numsides] = XY
+        else:
+            # Keep the order of custom indexing and warnings from casts.
+            for i in range(numsides):
+                verts[i::stride] = XY[:, i]
         return cls(verts, codes)
 
     @classmethod

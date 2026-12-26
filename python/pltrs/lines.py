@@ -628,8 +628,8 @@ class Line2D(Artist):
     def _kept_order(self):
         """The order in which matplotlib's draw computes with the values
         the line keeps (see `._unusable`)."""
-        return ["data", "dashes", "markevery", "markeredgecolor",
-                "markerfacecolor", "markerfacecoloralt"]
+        return ["data", "dashes", "markeredgecolor", "markerfacecolor",
+                "markerfacecoloralt", "markevery"]
 
     def _given_color(self, name, default=_values.NONE_GIVEN):
         """The colour property *name* as the program gave it (`._values`)."""
@@ -1518,7 +1518,9 @@ class Line2D(Artist):
         """Fail as matplotlib's draw samples the markers with *every*: where
         the line draws markers."""
         if _draws_marker(self.get_marker()) and self.get_markersize() > 0:
-            _mark_every_path(every, self.get_path(), self.get_transform(), self.axes)
+            points = self.get_xydata()
+            if len(points):
+                _mark_every_path(every, Path(points), self.get_transform(), self.axes)
 
     def get_pickradius(self):
         """

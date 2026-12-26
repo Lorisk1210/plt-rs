@@ -166,6 +166,26 @@ def test_pdf_file_writes_its_parts_on_demand():
     assert out.getvalue().endswith(b"%%EOF\n")
 
 
+def test_pdf_file_xref_indices():
+    class Last:
+        def __index__(self):
+            return -1
+
+    _, pdf = _document()
+    last = pdf.reserveObject().id
+    indices = list(range(last + 1))
+    for key in (0, last, -1, -len(indices), True, np.int64(-2), Last(), slice(None, 1, -2)):
+        index = pdf._xref_index(key)
+        assert index == indices[key]
+        assert type(index) is type(indices[key])
+    for key in (last + 1, -len(indices) - 1, 2**100):
+        with pytest.raises(IndexError) as expected:
+            indices[key]
+        with pytest.raises(IndexError) as actual:
+            pdf.recordXref(key)
+        assert actual.value.args == expected.value.args
+
+
 def test_pdf_file_fonts():
     _, pdf = _document()
     props = fm.FontProperties(family="DejaVu Sans")

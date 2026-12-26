@@ -720,7 +720,11 @@ class PdfFile:
     def _xref_index(self, id):
         """The object *id* names in the cross-reference table, as
         matplotlib's ``recordXref`` indexes its list of offsets."""
-        return [*range(_backends.pdf_file_object_count(self._native))][id]
+        count = _backends.pdf_file_object_count(self._native)
+        if type(id) is int and -count <= id < count:
+            return id if id >= 0 else count + id
+        # Keep list indexing for slices, custom indices and error messages.
+        return [*range(count)][id]
 
     def outputStream(self, ref, data, *, extra=None):
         self.beginStream(ref.id, None, extra)

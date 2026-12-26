@@ -23,7 +23,6 @@ offset) are `._tick_state.ticked` attributes, which a helper pltrs (Rust)
 ticks with natively computes again from the last ticks of its axis.
 """
 
-from collections.abc import Mapping
 import locale
 import logging
 import math
@@ -2123,10 +2122,18 @@ class LinearLocator(_NativeLocator):
             ``(vmin, vmax)``.
         """
         self.numticks = numticks
-        if presets is None:
-            self.presets = {}
-        else:
-            self.presets = presets
+        self._presets = presets
+
+    @property
+    def presets(self):
+        """The mapping from view limits to tick locations."""
+        if self._presets is None:
+            self._presets = {}
+        return self._presets
+
+    @presets.setter
+    def presets(self, presets):
+        self._presets = presets
 
     @property
     def numticks(self):
@@ -2137,13 +2144,13 @@ class LinearLocator(_NativeLocator):
     def numticks(self, numticks):
         self._numticks = numticks
 
+    def _held_spec(self):
+        # Once the program has the mapping it can edit any list of ticks.
+        # Ask tick_values for each view instead of storing a copy.
+        return self._spec() if self._presets is None else None
+
     def _spec(self):
-        # Presets that are no mapping, which matplotlib keeps, preset no
-        # ticks of the axis (`tick_values` looks them up as matplotlib does).
-        presets = self.presets.items() if isinstance(self.presets, Mapping) else ()
-        return {"kind": "linear", "numticks": self.numticks,
-                "presets": [((float(a), float(b)), [float(v) for v in locs])
-                            for (a, b), locs in presets]}
+        return {"kind": "linear", "numticks": self.numticks, "presets": []}
 
     def set_params(self, numticks=None, presets=None):
         """Set parameters within this locator."""
@@ -2161,8 +2168,8 @@ class LinearLocator(_NativeLocator):
         # docstring inherited
         from .transforms import _nonsingular
         bounds = _nonsingular(vmin, vmax, expander=0.05)
-        if bounds in self.presets:
-            return self.presets[bounds]
+        if self._presets is not None and bounds in self._presets:
+            return self._presets[bounds]
         return super().tick_values(vmin, vmax)
 
     def view_limits(self, vmin, vmax):

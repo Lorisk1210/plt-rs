@@ -123,6 +123,18 @@ impl CollectionArtist {
         }
     }
 
+    /// The mesh when picking uses its original cells with one transform.
+    pub(super) fn pick_mesh(&self) -> Option<&MeshGeometry> {
+        let mesh = self.mesh.as_ref()?;
+        (self.paths.is_empty()
+            && self.draw_time.is_none()
+            && self.offset_transform.is_none()
+            && self.transforms.is_empty()
+            && self.drawn_sizes().is_none()
+            && self.ellipses.is_none())
+        .then_some(mesh)
+    }
+
     /// How many values a quad mesh maps to colours: one per cell, or one
     /// per vertex when Gouraud-shaded (`None` for other collections).
     pub(super) fn mesh_value_count(&self) -> Option<usize> {
@@ -139,6 +151,50 @@ impl CollectionArtist {
             MeshShading::Flat => (rows.saturating_sub(1), cols.saturating_sub(1)),
             MeshShading::Gouraud => (rows, cols),
         })
+    }
+}
+
+impl MeshGeometry {
+    /// Picks cells at zero radius in the order of the cell paths.
+    pub(super) fn pick_cells(&self, at: Point, transform: Affine2D) -> Option<Vec<usize>> {
+        let grid = &self.coordinates;
+        let (rows, cols) = grid.shape();
+        if rows < 2 || cols < 2 || !at.is_finite() {
+            return None;
+        }
+
+        // Path::contains_point counts crossings of a horizontal ray.
+        // Use its exact transform and comparison once per shared vertex.
+        // Keep only the two rows that bound the current cells.
+        let mut hits = Vec::new();
+        let classify = |r, flags: &mut [bool]| {
+            for (&p, flag) in grid.row(r).iter().zip(flags) {
+                *flag = transform.agg_transform_point(p).y >= at.y;
+            }
+        };
+        let mut flags = vec![false; 2 * cols];
+        let (mut top, mut bottom) = flags.split_at_mut(cols);
+        classify(0, top);
+        for r in 0..rows - 1 {
+            classify(r + 1, bottom);
+            for c in 0..cols - 1 {
+                if top[c] == top[c + 1] && top[c] == bottom[c] && top[c] == bottom[c + 1] {
+                    continue;
+                }
+                let path = Path::polyline(vec![
+                    grid[(r, c)],
+                    grid[(r, c + 1)],
+                    grid[(r + 1, c + 1)],
+                    grid[(r + 1, c)],
+                    grid[(r, c)],
+                ]);
+                if path.contains_point(at, Some(&transform), 0.0) {
+                    hits.push(r * (cols - 1) + c);
+                }
+            }
+            std::mem::swap(&mut top, &mut bottom);
+        }
+        (!hits.is_empty()).then_some(hits)
     }
 }
 
@@ -276,6 +332,9 @@ fn triangles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::artist::ArtistHandle;
+    use crate::collections::CollectionSpec;
+    use crate::figure::Figure;
 
     fn unit_grid() -> Grid<Point> {
         Grid::from_fn(2, 3, |r, c| Point::new(c as f64, r as f64))
@@ -296,6 +355,79 @@ mod tests {
             ]
         );
         assert_eq!(cell_paths(&Grid::filled(1, 4, Point::ORIGIN)).len(), 0);
+    }
+
+    #[test]
+    fn mesh_picks_match_the_cell_paths() {
+        let ax = Figure::new().subplot();
+        let mut folded = Grid::from_fn(4, 4, |r, c| Point::new(c as f64, r as f64));
+        folded[(1, 1)] = Point::new(2.5, 2.5);
+        folded[(2, 1)] = folded[(2, 2)];
+        folded[(3, 2)].x = f64::NAN;
+        folded[(0, 3)].y = f64::INFINITY;
+        for grid in [unit_grid(), folded, Grid::filled(1, 3, Point::ORIGIN)] {
+            let mesh = ax.add_collection(
+                CollectionSpec::quad_mesh(grid, MeshShading::Flat).without_autolim(),
+            );
+            let paths = ax.add_collection(CollectionSpec::paths(mesh.paths()).without_autolim());
+            paths.set_pickradius(0.0);
+            for transform in [
+                Affine2D::IDENTITY,
+                Affine2D::from_values(-2.0, 0.5, 1.0, 3.0, 5.0, 1.0),
+                Affine2D::scaling(1.0, 0.0),
+            ] {
+                mesh.set_transform(Transform::Affine(transform));
+                paths.set_transform(Transform::Affine(transform));
+                for y in -1..=7 {
+                    for x in -1..=7 {
+                        let at = transform.agg_transform_point(Point::new(
+                            f64::from(x) / 2.0,
+                            f64::from(y) / 2.0,
+                        ));
+                        assert_eq!(
+                            mesh.contains(at),
+                            paths.contains(at),
+                            "{transform:?} {at:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_picks_keep_row_order_across_folds_and_coordinate_changes() {
+        let ax = Figure::new().subplot();
+        let heights = [0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0];
+        let grid = Grid::from_fn(heights.len(), 3, |r, c| Point::new(c as f64, heights[r]));
+        let mesh = ax.add_collection(
+            CollectionSpec::quad_mesh(grid.clone(), MeshShading::Flat)
+                .with_transform(Transform::Display),
+        );
+        let at = Point::new(0.5, 0.5);
+        assert_eq!(mesh.contains(at), Some(vec![0, 4, 8, 10]));
+        assert_eq!(mesh.contains(Point::new(0.5, 0.0)), None);
+        assert!(mesh.set_mesh_coordinates(grid.map(|p| Point::new(p.x - 1.0, p.y))));
+        assert_eq!(mesh.contains(at), Some(vec![1, 5, 9, 11]));
+    }
+
+    #[test]
+    fn mesh_picks_follow_radius_offsets_and_replaced_paths() {
+        let ax = Figure::new().subplot();
+        let mesh = ax.add_collection(
+            CollectionSpec::quad_mesh(unit_grid(), MeshShading::Flat)
+                .with_transform(Transform::Display),
+        );
+        let edge = Point::new(1.0, 0.5);
+        assert_eq!(mesh.contains(edge), Some(vec![0, 1]));
+        assert_eq!(mesh.contains_within(edge, Some(-0.2)), None);
+        let near = Point::new(2.05, 0.5);
+        assert_eq!(mesh.contains_within(near, Some(0.1)), Some(vec![1]));
+        mesh.set_offsets(vec![Point::new(1.0, 0.0)]);
+        assert_eq!(mesh.contains(near), Some(vec![1]));
+        mesh.set_offset_transform(None);
+        mesh.set_paths(vec![Path::unit_rectangle()]);
+        assert_eq!(mesh.contains(edge), Some(vec![0]));
     }
 
     #[test]

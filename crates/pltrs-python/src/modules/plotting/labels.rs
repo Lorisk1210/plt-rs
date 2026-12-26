@@ -38,17 +38,19 @@ impl FromPy<'_> for PyLabelFormat {
 /// per bar).
 pub(super) fn bar_label(
     axes: Axes,
-    container: Container,
+    (container, values): (Container, NdArray),
     labels: Vec<String>,
     fmt: PyLabelFormat,
     label_type: String,
     padding: Vec<f64>,
 ) -> PyResult<Vec<Text>> {
-    let Container::Bar(bars) = container else {
+    let Container::Bar(mut bars) = container else {
         return Err(PyErr::type_error(
             "bar_label() takes the container of a bar plot",
         ));
     };
+    // The program may have edited the values since it made the bars.
+    bars.datavalues = values.into_vec()?;
     let options = BarLabelOptions {
         labels,
         fmt: fmt.0,

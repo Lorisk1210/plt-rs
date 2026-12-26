@@ -136,7 +136,8 @@ LINEWIDTHS = State("linewidths", lambda collection: collection._read_linewidth()
 
 
 def _take_antialiaseds(collection, flags):
-    _collections.set_antialiaseds(collection._native, [bool(flag) for flag in flags])
+    from .collections import _style_array
+    _collections.set_antialiaseds(collection._native, _style_array(flags, bool))
 
 
 #: Whether each item is antialiased (matplotlib's ``_antialiaseds``).

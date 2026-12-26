@@ -23,7 +23,7 @@ use pltrs_core::Path;
 use pltrs_core::path::convert::SimplifySettings;
 use pltrs_raster::{Mask, Painter, Pixmap, RasterError, Rgba8};
 
-use crate::gc::ClipPath;
+use crate::gc::{ClipPath, Hatch};
 use crate::image::RgbaImage;
 use crate::vector::PngMetadata;
 
@@ -106,6 +106,8 @@ pub struct RasterRenderer {
     /// vertices (matplotlib's `agg.path.chunksize`; 0 never splits).
     chunksize: usize,
     clip_cache: Option<CachedClip>,
+    /// The DPI is fixed for this renderer. Only the hatch style can change the tile.
+    hatch_tiles: Vec<(Hatch, Pixmap)>,
     /// The last conditioned path, kept for its allocations.
     conditioned: Path,
     /// The last conditioned path with its curves flattened, likewise.
@@ -132,6 +134,7 @@ impl RasterRenderer {
             simplify: SimplifySettings::default(),
             chunksize: 0,
             clip_cache: None,
+            hatch_tiles: Vec::new(),
             conditioned: Path::default(),
             flattened: Path::default(),
             set_aside: Vec::new(),

@@ -66,6 +66,27 @@ def test_values_are_kept_as_matplotlibs_validators_give_them(key, value, expecte
     assert plt.rcParams[key] == expected
 
 
+def test_rc_params_count_each_key_once(monkeypatch):
+    for params in (pltrs.rcParams, pltrs.rcParamsDefault, pltrs.rcParams.copy()):
+        keys = list(params)
+        assert keys.count("figure.hooks") == 1
+        assert len(params) == len(keys)
+
+    params = pltrs.RcParams()
+    assert len(params) == 0
+    monkeypatch.setitem(params.validate, "scalebar.pad", float)
+    params.update({"scalebar.pad": 1, "figure.hooks": [], "lines.linewidth": 2})
+    params["scalebar.pad"] = 2
+    assert len(params) == 3
+
+
+def test_rc_params_length_preserves_in_place_edits():
+    params = pltrs.RcParams({"figure.figsize": [3, 4]})
+    assert len(params) == 1
+    params["figure.figsize"][0] = 5
+    assert params["figure.figsize"] == [5, 4]
+
+
 def test_rc_params_cannot_be_deleted():
     params = pltrs.RcParams({'lines.linewidth': 2})
     for remove in (lambda: params.__delitem__('lines.linewidth'),
@@ -73,6 +94,7 @@ def test_rc_params_cannot_be_deleted():
         with pytest.raises(KeyError) as caught:
             remove()
         assert str(caught.value) == ""
+        assert len(params) == 1
     assert dict(params) == {'lines.linewidth': 2.0}
 
 

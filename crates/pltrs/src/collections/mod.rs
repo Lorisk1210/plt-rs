@@ -889,7 +889,20 @@ impl Artist for CollectionArtist {
             return None;
         }
         let radius = radius.unwrap_or(self.pickradius);
-        let (shapes, transform) = self.current_shapes(*ctx).ok()?;
+        let (shapes, transform) = if radius == 0.0
+            && let Some(mesh) = self.pick_mesh()
+        {
+            let resolved = ctx.resolve(&self.transform())?;
+            if resolved.is_affine() {
+                return mesh.pick_cells(at, resolved.affine_part());
+            }
+            // A projection can add vertices. Map the full paths as in
+            // Geometry::new without resolving the transform a second time.
+            let (paths, affine) = resolved.split_members(&self.shapes());
+            (Cow::Owned(paths), Transform::Affine(affine))
+        } else {
+            self.current_shapes(*ctx).ok()?
+        };
         let geometry =
             draw::Geometry::new(self, *ctx, (&shapes, &transform), &self.offsets).ok()?;
         let hits = geometry.hits(at, radius, radius <= 0.0);

@@ -43,7 +43,9 @@ __all__ = ('datestr2num', 'date2num', 'num2date', 'num2timedelta', 'drange',
            'HOURLY', 'MINUTELY', 'SECONDLY', 'MICROSECONDLY',
            'DateConverter', 'ConciseDateConverter', 'rrulewrapper', 'UTC')
 
-EPOCH_OFFSET = float(datetime.datetime(1970, 1, 1).toordinal())
+_UNIX_EPOCH = datetime.datetime(1970, 1, 1)
+_UNIX_ORDINAL = _UNIX_EPOCH.toordinal()
+EPOCH_OFFSET = float(_UNIX_ORDINAL)
 # EPOCH_OFFSET is not used by matplotlib
 
 MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = (
@@ -51,6 +53,7 @@ MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = (
 WEEKDAYS = (MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY)
 
 UTC = datetime.timezone.utc
+_UNIX_EPOCH_UTC = _UNIX_EPOCH.replace(tzinfo=UTC)
 
 
 def _rc(key):
@@ -144,6 +147,32 @@ def _dt64_to_ordinalf(d):
                                   np.ascontiguousarray(np.isnat(d)))
 
 
+def _unpack_dates(d):
+    """Get UTC dates from pandas without making a Timestamp for each date."""
+    import sys
+    import types
+
+    pd = sys.modules.get('pandas')
+    # Read only classes that pandas has already loaded.
+    if (type(pd) is types.ModuleType
+            and (type(d) is vars(pd).get('DatetimeIndex')
+                 or type(d) is vars(pd).get('Series'))
+            and type(d.dtype) is vars(pd).get('DatetimeTZDtype')
+            and d.size and 'to_numpy' not in vars(d)
+            and type(d).to_numpy is pd.Index.to_numpy):
+        from zoneinfo import ZoneInfo
+        # Other zones can run user code when pandas creates each Timestamp.
+        zone = type(d.dtype.tz)
+        if zone is datetime.timezone or zone is ZoneInfo:
+            utc = d.to_numpy(dtype=f'datetime64[{d.dtype.unit}]')
+            # Use full years inside the nanosecond range. Local time can
+            # overflow at either end. NaT also fails these comparisons.
+            if utc.min() >= np.datetime64('1678') and utc.max() < np.datetime64('2262'):
+                # The object path drops fractions of a microsecond.
+                return utc.astype('datetime64[us]', copy=False)
+    return cbook._unpack_to_numpy(d)
+
+
 def date2num(d):
     """
     Convert datetime objects to Matplotlib dates.
@@ -165,14 +194,30 @@ def date2num(d):
     The Gregorian calendar is assumed; this is not universal practice.
     For details see the module docstring.
     """
+    # Pass whole Unix seconds and nanoseconds separately, as in
+    # _dt64_to_ordinalf. Rust subtracts the configured epoch.
+    if type(d) is datetime.date:
+        days = d.toordinal() - _UNIX_ORDINAL
+        return np.float64(_dates.instant_to_num(days * 86_400, 0))
+    if type(d) is datetime.datetime:
+        if d.tzinfo is None:
+            delta = d - _UNIX_EPOCH
+        else:
+            delta = d.astimezone(UTC) - _UNIX_EPOCH_UTC
+        seconds = delta.days * 86_400 + delta.seconds
+        return np.float64(_dates.instant_to_num(seconds, delta.microseconds * 1000))
+
     # Unpack in case of e.g. Pandas or xarray object
-    d = cbook._unpack_to_numpy(d)
+    d = _unpack_dates(d)
 
     # make an iterable, but save state to unpack later:
     iterable = np.iterable(d)
     if not iterable:
-        # A 0-d array keeps its element (not wrapped in an object array).
-        d = np.atleast_1d(d) if isinstance(d, np.ndarray) else [d]
+        # matplotlib wraps a scalar before it reads the mask.
+        if isinstance(d, np.ndarray) and not np.ma.isMaskedArray(d):
+            d = np.atleast_1d(d)
+        else:
+            d = [d]
 
     masked = np.ma.is_masked(d)
     mask = np.ma.getmask(d)
@@ -240,6 +285,17 @@ def _counted_values(x):
         for v in items]).reshape(values.shape)
 
 
+def _date_result(x, shape, converted):
+    """Return a scalar or nested lists with None at each masked position."""
+    if np.ma.isMaskedArray(x):
+        result = np.ma.array(converted, dtype=object, mask=x.mask)
+    elif np.iterable(x):
+        result = np.array(converted, dtype=object)
+    else:
+        return converted[0]
+    return result.reshape(shape).tolist()
+
+
 def num2date(x, tz=None):
     """
     Convert Matplotlib dates to `~datetime.datetime` objects.
@@ -275,9 +331,7 @@ def num2date(x, tz=None):
     # (Its error writes a number as it was given: an int without ``.0``.)
     dates = [datetime.datetime(*date, *time, tzinfo=UTC).astimezone(tz)
              for date, time in _dates.num_to_utc(values.ravel(), kind in 'iu')]
-    if np.iterable(x):
-        return np.array(dates, dtype=object).reshape(values.shape).tolist()
-    return dates[0]
+    return _date_result(x, values.shape, dates)
 
 
 def num2timedelta(x):
@@ -303,60 +357,24 @@ def num2timedelta(x):
     values = np.asarray(x, dtype=float)
     deltas = [datetime.timedelta(microseconds=int(us))
               for us in _dates.num_to_timedelta(values.ravel())]
-    if np.iterable(x):
-        return np.array(deltas, dtype=object).reshape(values.shape).tolist()
-    return deltas[0]
+    return _date_result(x, values.shape, deltas)
 
 
 def _plain_days(x):
-    """Whether pltrs (Rust) converts the numbers of days *x* as matplotlib's
-    value-by-value conversion does: finite numbers in a list or an array
-    (which numpy hands over as Python numbers), or a Python number or a
-    float64 (no other numpy number, which ``timedelta`` refuses)."""
+    """Whether the native conversion agrees with `datetime.timedelta`."""
+    # numpy passes the original objects in a sequence to timedelta.
+    # For numeric arrays it passes Python numbers instead.
+    if isinstance(x, (list, tuple)):
+        return False
     values = np.asarray(x)
     if values.dtype.kind not in 'biuf':
         return False
     if isinstance(x, np.generic) and not isinstance(x, np.float64):
         return False
-    return bool(np.isfinite(values).all())
-
-
-# NumPy accepts year zero and treats digits past attoseconds as a time zone.
-_ISO_DATE = re.compile(
-    r"(?!0000)\d{4}-\d{2}-\d{2}"
-    r"(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,18})?)?)?", re.ASCII)
-
-
-def _parse_iso_dates(d):
-    """Parse complete ISO dates without a time zone if NumPy agrees with dateutil."""
-    import decimal
-    from dateutil import parser
-
-    # A program can replace the parser or its validation methods.
-    module = getattr(parser, "_parser", None)
-    default = getattr(module, "DEFAULTPARSER", None)
-    if (type(default) is not parser.parser or parser.parse is not module.parse
-            or type(default.info) is not parser.parserinfo
-            or any(map(callable, vars(default).values()))
-            or any(map(callable, vars(default.info).values()))):
-        return None
-    # With dayfirst, dateutil can read YYYY-MM-DD as YYYY-DD-MM.
-    # Its Decimal remainder for minutes can fail at one digit of precision.
-    if default.info.dayfirst or decimal.getcontext().prec < 2:
-        return None
-
-    strings = d.flat
-    first = next(strings)
-    if not _ISO_DATE.fullmatch(first):
-        return None
-    try:
-        # Like np.vectorize, reject a bad first date before scanning the rest.
-        np.datetime64(first, "us")
-        if all(map(_ISO_DATE.fullmatch, strings)):
-            return d.astype('datetime64[us]')
-    except ValueError:
-        pass  # Let dateutil report invalid dates.
-    return None
+    # A Python timedelta can hold more days than a signed 64-bit count
+    # of microseconds. Let Python handle longer or nonfinite durations.
+    max_days = np.iinfo(np.int64).max // MUSECONDS_PER_DAY
+    return bool((np.abs(values, dtype=float) <= max_days).all())
 
 
 def datestr2num(d, default=None):
@@ -373,21 +391,34 @@ def datestr2num(d, default=None):
     """
     import dateutil.parser
     if isinstance(d, str):
-        dt = dateutil.parser.parse(d, default=default)
+        dt = _parse_date(d, default)
         return date2num(dt)
     else:
         if default is not None:
-            d = [date2num(dateutil.parser.parse(s, default=default))
+            d = [date2num(_parse_date(s, default))
                  for s in d]
             return np.asarray(d)
         d = np.asarray(d)
         if not d.size:
             return d
-        if d.dtype.kind == 'U':
-            parsed = _parse_iso_dates(d)
-            if parsed is not None:
-                return date2num(parsed)
-        return date2num(np.vectorize(dateutil.parser.parse)(d))
+        return date2num(np.vectorize(_parse_date)(d))
+
+
+#: A complete ISO date, alone or with a time and no time zone.
+_ISO_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[ T](?:[01][0-9]|2[0-3]):[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?)?")
+
+
+def _parse_date(s, default=None):
+    """The date `dateutil.parser.parse` reads from *s*. Python reads the
+    same from a complete ISO date, in a tenth of the time."""
+    if default is None and isinstance(s, str) and _ISO_DATE.fullmatch(s):
+        try:
+            return datetime.datetime.fromisoformat(s)
+        except ValueError:
+            pass  # No such date, which dateutil says in its own words.
+    return dateutil.parser.parse(s, default=default)
 
 
 def drange(dstart, dend, delta):
@@ -541,6 +572,10 @@ class ConciseDateFormatter(ticker.Formatter):
         "3.11", alternative="get_offset()"
     )
     _offset_string = _tick_state.ticked('')
+    formats = _tick_state.editable(mutable=True)
+    zero_formats = _tick_state.editable(mutable=True)
+    offset_formats = _tick_state.editable(mutable=True)
+    show_offset = _tick_state.editable()
 
     def __init__(self, locator, tz=None, formats=None, offset_formats=None,
                  zero_formats=None, show_offset=True, *, usetex=None):
@@ -742,6 +777,8 @@ class AutoDateFormatter(ticker.Formatter):
     """
 
     _formatter = _tick_state.ticked()
+    scaled = _tick_state.editable(mutable=True)
+    defaultfmt = _tick_state.editable()
 
     def __init__(self, locator, tz=None, defaultfmt='%Y-%m-%d', *,
                  usetex=None):

@@ -149,9 +149,10 @@ impl FromPy<'_> for ArrayImage {
     }
 }
 
-/// Replaces the image's data.
+/// Replaces the image's data. Python marks it stale after it releases
+/// the old array, whose weak reference callbacks can read the image.
 fn set_data(image: ArrayImage, data: ImageArray) -> PyResult<()> {
-    match image {
+    pltrs::figure::unseen(|| match image {
         ArrayImage::Axes(image) => {
             image.set_data(data.0);
         }
@@ -161,7 +162,7 @@ fn set_data(image: ArrayImage, data: ImageArray) -> PyResult<()> {
         ArrayImage::Bbox(image) => {
             image.set_data(data.0);
         }
-    }
+    });
     Ok(())
 }
 

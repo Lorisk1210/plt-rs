@@ -2996,6 +2996,11 @@ defaults start with matplotlib's spellings (`_default_spellings`), and
 `rc_context` restores the remembered values. Assignment does not run
 the validators. pltrs takes `cycler` from the `cycler` package.
 
+An `RcParams` also remembers a `Cycler` that it makes from rc text, for
+example the text of a style sheet. Thus `rcParams["axes.prop_cycle"]` is
+one object, as in matplotlib. `rcParams` validates it again only after a
+parameter changes.
+
 The validator of the marker rcParams (`lines.marker`, `scatter.marker`,
 `boxplot.*.marker`) takes any string, but the pltrs (Rust) type cannot
 hold every string. Python keeps such a value and reads it back as given,

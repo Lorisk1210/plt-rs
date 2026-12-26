@@ -188,7 +188,8 @@ def same_color(a, b):
         first, second = colors.to_rgba(a), colors.to_rgba(b)
     except (TypeError, ValueError):
         return False
-    return first == second or np.array_equal(first, second, equal_nan=True)
+    return first == second or all(
+        x == y or (x != x and y != y) for x, y in zip(first, second))
 
 
 def prop_cycle(axes):

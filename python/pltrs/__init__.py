@@ -269,8 +269,9 @@ _STYLE_BLACKLIST = {
 
 
 #: The types of parameter values the current `RcParams` reuses until the
-#: parameters change (a program may change a list or dict it was given).
-_IMMUTABLE_VALUES = frozenset([bool, int, float, str, type(None)])
+#: parameters change (a program may change a list or dict it was given). A
+#: `Cycler` it changes is the parameter itself, as in matplotlib's dict.
+_REUSED_VALUES = frozenset([bool, int, float, str, type(None), rcsetup.Cycler])
 
 #: matplotlib's defaults, which a new `RcParams` starts from a copy of
 #: (quicker to copy than to make again).
@@ -318,8 +319,8 @@ class RcParams(MutableMapping, dict):
         params._keys = None
         params._python = dict(_PYTHON_PARAMS)
         params._given = {}
-        # Immutable values read, by key, with the generation of the
-        # parameters they were read from (`_rcsetup.generation`).
+        # Values of `_REUSED_VALUES` read, by key, with the generation of
+        # the parameters they were read from (`_rcsetup.generation`).
         params._read = {}
         # The lists handed out (see `_kept_list`): pltrs (Rust) looks at
         # those of the current parameters before every native call, which
@@ -410,7 +411,7 @@ class RcParams(MutableMapping, dict):
         if read is not None and read[0] == generation:
             return read[1]
         value = self._get_uncached(key)
-        if type(value) in _IMMUTABLE_VALUES:
+        if type(value) in _REUSED_VALUES:
             self._read[key] = (generation, value)
         return value
 
@@ -428,7 +429,11 @@ class RcParams(MutableMapping, dict):
         if key in _WARNING_VALIDATORS:
             return text
         given, held = self._given.get(key, (text, text))
-        return validator(given if held == text else text)
+        value = validator(given if held == text else text)
+        if type(value) is rcsetup.Cycler:
+            # The one made from rc text (a style sheet's) stays the parameter.
+            self._given[key] = (value, text)
+        return value
 
     # matplotlib's parameters are the objects of a dict, so a list read
     # from it is the parameter itself: ``rcParams["font.sans-serif"].insert(0,

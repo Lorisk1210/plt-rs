@@ -129,14 +129,16 @@ mod tests {
 
     #[test]
     fn flat_triangles_need_a_path_to_the_border() {
-        // Two flat triangles form a narrow rectangle. A good triangle
-        // shields each side until the mask opens the bottom edge.
+        // Four triangles meet at the center of a narrow rectangle.
+        // A triangle above the threshold covers each outer edge.
         let mut tri = Triangulation::new(
-            &[0.0, 1.0, 1.0, 0.0, 0.5, 1.001, 0.5, -0.001],
-            &[0.0, 0.0, 0.001, 0.001, -1.0, 0.0, 1.0, 0.0],
+            &[0.0, 1.0, 1.0, 0.0, 0.5, 1.001, 0.5, -0.001, 0.5],
+            &[0.0, 0.0, 0.001, 0.001, -1.0, 0.0, 1.0, 0.0, 0.0005],
             vec![
-                [0, 1, 2],
-                [0, 2, 3],
+                [0, 1, 8],
+                [1, 2, 8],
+                [2, 3, 8],
+                [3, 0, 8],
                 [1, 0, 4],
                 [2, 1, 5],
                 [3, 2, 6],
@@ -144,13 +146,20 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(TriAnalyzer::new(&tri).flat_tri_mask(0.01, true), [false; 6]);
-        tri.set_mask(Some(vec![false, false, true, false, false, false]))
-            .unwrap();
+        assert_eq!(TriAnalyzer::new(&tri).flat_tri_mask(0.01, true), [false; 8]);
+        let mut mask = vec![false; 8];
+        mask[4] = true;
+        tri.set_mask(Some(mask)).unwrap();
         let analyzer = TriAnalyzer::new(&tri);
+        // The bottom and top triangles share only a vertex. The mask
+        // reaches the top only when it can cross the side triangles.
+        assert_eq!(
+            analyzer.flat_tri_mask(0.0001, true),
+            [true, false, false, false, true, false, false, false]
+        );
         assert_eq!(
             analyzer.flat_tri_mask(0.01, true),
-            [true, true, true, false, false, false]
+            [true, true, true, true, true, false, false, false]
         );
         assert_eq!(analyzer.flat_tri_mask(0.0, true), tri.mask().unwrap());
     }

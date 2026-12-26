@@ -79,7 +79,7 @@ impl Table {
     /// Scales column widths by `xscale` and row heights by `yscale`.
     pub fn scale(&self, xscale: f64, yscale: f64) -> &Self {
         self.update(|t| {
-            for (_, cell) in &mut t.cells {
+            for cell in t.cells.values_mut() {
                 cell.width.set(cell.width.get() * xscale);
                 cell.height.set(cell.height.get() * yscale);
             }
@@ -235,7 +235,7 @@ impl Table {
     /// ```
     pub fn cell(&self, row: i32, column: i32) -> Option<TableCell> {
         self.raw
-            .with::<TableArtist, _>(|t| t.cell_index((row, column)).is_some())
+            .with::<TableArtist, _>(|t| t.cells.position((row, column)).is_some())
             .then(|| TableCell {
                 table: self.clone(),
                 key: (row, column),
@@ -244,7 +244,9 @@ impl Table {
 }
 
 /// A handle to one cell of a table (matplotlib's `Cell`): a rectangle,
-/// some of whose edges are drawn, with a text inside.
+/// some of whose edges are drawn, with a text inside. A cell taken out of
+/// the table ([`Table::remove_cell`]) keeps its properties, until another
+/// cell is put in its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableCell {
     table: Table,
@@ -259,17 +261,17 @@ impl TableCell {
 
     pub(super) fn read<R>(&self, f: impl FnOnce(&Cell) -> R) -> R {
         self.table.raw.with::<TableArtist, _>(|t| {
-            let i = t
-                .cell_index(self.key)
-                .expect("table cells are never removed");
-            f(&t.cells[i].1)
+            let cell = (t.cells.at(self.key))
+                .or_else(|| t.removed.at(self.key))
+                .expect("a table keeps the cells taken out of it");
+            f(cell)
         })
     }
 
     pub(super) fn update(&self, f: impl FnOnce(&mut Cell)) -> &Self {
         self.table.update(|t| {
-            if let Some(i) = t.cell_index(self.key) {
-                f(&mut t.cells[i].1);
+            if let Some(cell) = (t.cells.at_mut(self.key)).or_else(|| t.removed.at_mut(self.key)) {
+                f(cell);
             }
         });
         self
@@ -411,7 +413,7 @@ impl TableCell {
 mod tests {
     use super::*;
     use crate::figure::Figure;
-    use crate::table::{TableLoc, TableOptions};
+    use crate::table::TableOptions;
 
     #[test]
     fn cells_are_keyed_like_matplotlib_and_styled_one_by_one() {
@@ -494,49 +496,30 @@ mod tests {
     }
 
     #[test]
-    fn cell_handles_follow_keys_after_removals_and_replacements() {
-        let table = Table::loose(None, TableLoc::Bottom, None);
-        for row in 0..80 {
-            table.add_cell(row, -row, f64::from(row), 0.1);
-        }
-        let last = table.add_cell(i32::MIN, i32::MAX, 0.25, 0.1);
-        let middle = table.cell(40, -40).expect("a cell");
-        assert!(table.remove_cell(40, -40));
-        assert!(!table.remove_cell(40, -40));
-        assert!(table.cell(40, -40).is_none());
-        middle.set_width(0.5);
-        assert_eq!(table.cell(41, -41).expect("next cell").width(), 41.0);
-        last.set_width(0.75);
-        table.put_cell(40, -40, &last);
-        assert_eq!(middle.width(), 0.75);
-        table.add_cell(i32::MIN, i32::MAX, 1.0, 0.1);
-        assert_eq!(last.width(), 1.0);
-        assert_eq!(table.len(), 81);
-        assert_eq!(&table.cell_keys()[79..], &[last.key(), middle.key()]);
-    }
+    fn a_removed_cell_keeps_its_properties() {
+        let ax = Figure::new().subplot();
+        let table = ax
+            .table(TableOptions::with_text(vec![vec!["a".into(), "b".into()]]))
+            .expect("a valid table");
+        let cell = table.cell(0, 1).expect("a cell");
+        cell.set_text("kept").set_width(0.25);
+        assert!(table.remove_cell(0, 1));
+        assert!(!table.remove_cell(0, 1));
+        assert!(table.cell(0, 1).is_none());
 
-    #[test]
-    fn restored_cells_keep_the_first_match_for_duplicate_keys() {
-        use pltrs_core::archive::NoProgram;
+        assert_eq!((cell.text(), cell.width()), ("kept".to_owned(), 0.25));
+        cell.set_text("changed").set_fontsize(7.0);
+        assert_eq!((cell.text(), cell.fontsize()), ("changed".to_owned(), 7.0));
+        // A cell outside its table has no place to be measured in.
+        assert_eq!(cell.text_bounds().unwrap(), None);
+        assert_eq!(cell.required_width().unwrap(), None);
+        assert_eq!(cell.auto_set_font_size().unwrap(), 7.0);
+        ax.figure().to_png().expect("drawn without the cell");
 
-        let fig = Figure::new();
-        let table = fig
-            .subplot()
-            .table(TableOptions::with_text(vec![vec!["a".into(); 8]; 10]))
-            .expect("a table");
-        // Only a malformed archive can supply two cells at the same key.
-        table.update(|t| {
-            let mut duplicate = t.cells[0].clone();
-            "b".clone_into(&mut duplicate.1.text);
-            t.cells.push(duplicate);
-        });
-        let (bytes, externals) = fig.to_archive(&NoProgram).expect("archived");
-        let back = Figure::from_archive(&bytes, &externals, &NoProgram).expect("restored");
-        let table = &back.axes()[0].tables()[0];
-        assert_eq!(table.cell(0, 0).expect("first cell").text(), "a");
-        assert!(table.remove_cell(0, 0));
-        assert!(table.cell(0, 0).is_none());
-        assert_eq!(table.len(), 79);
-        assert_eq!(table.cell(9, 7).expect("last cell").text(), "a");
+        let put = table.put_cell(2, 0, &cell);
+        assert_eq!((put.key(), put.text()), ((2, 0), "changed".to_owned()));
+        // The handle names a position, so a new cell there takes over.
+        table.add_cell(0, 1, 1.0, 1.0);
+        assert_eq!((cell.text(), cell.width()), (String::new(), 1.0));
     }
 }

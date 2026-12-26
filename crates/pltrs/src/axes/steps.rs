@@ -55,6 +55,8 @@ impl Axes {
         let low = match &options.baseline {
             StepBaseline::None => None,
             StepBaseline::Value(base) => Some(*base),
+            // numpy's min propagates NaN, so a gap leaves the margin open.
+            StepBaseline::PerStep(base) if base.iter().any(|v| v.is_nan()) => Some(f64::NAN),
             StepBaseline::PerStep(base) => Some(base.iter().copied().fold(f64::INFINITY, f64::min)),
         };
         let shape = StepPatch::new(values, edges)?
@@ -90,5 +92,24 @@ impl Axes {
         Ok(Patch::from_raw(
             self.adopt_in_autoscale(patch, &DataUpdate::data(points)),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::figure::Figure;
+
+    #[test]
+    fn a_gap_in_the_baseline_does_not_pin_the_axes_to_the_first_step() {
+        let ax = Figure::new().subplot();
+        let options = StairsOptions {
+            baseline: StepBaseline::PerStep(vec![f64::NAN, 0.0, 0.0]),
+            ..StairsOptions::default()
+        };
+        let patch = ax.stairs([1.0, 2.0, 3.0], options).unwrap();
+        assert!(patch.sticky_edges().1[0].is_nan());
+        assert_eq!(ax.data_lim().bbox.p0, Point::new(1.0, 0.0));
+        assert!(ax.ylim().0 < 0.0);
     }
 }

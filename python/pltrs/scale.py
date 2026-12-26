@@ -61,7 +61,6 @@ _NATIVE_PARAMETERS = {
     "symlog": lambda base, linthresh, linscale: (
         _real(base) and _real(linthresh) and _real(linscale)
         and base > 1 and linthresh > 0 and linscale > 0),
-    "asinh": lambda linear_width: _real(linear_width) and linear_width > 0,
     "logit": lambda nonpositive: (isinstance(nonpositive, str)
                                   and nonpositive in ("clip", "mask")),
 }
@@ -74,30 +73,17 @@ def _real(value):
 
 def _maps_natively(kind, params, values):
     """
-    Whether pltrs (Rust)'s scale map *kind* of *params* maps *values*: an
-    array of doubles (masked or not), with parameters it takes.
-    matplotlib's map computes with anything else as it is given (a list, a
-    data frame, integers, booleans, single precision, a parameter it was
-    set to), failing or giving what numpy's arithmetic gives, so the
-    transforms run it then.
+    Use the native scale for plain arrays of doubles and supported parameters.
+    Array subclasses can change the arithmetic. For example, masked arrays
+    have their own rules for masks and fill values.
     """
-    return (isinstance(values, np.ndarray) and values.dtype == np.float64
+    return (type(values) is np.ndarray and values.dtype == np.float64
             and _NATIVE_PARAMETERS[kind](*params))
 
 
 def _native_transform(kind, params, values, inverse=False):
-    """
-    *values*, an array of doubles (see `_maps_natively`), masked or not,
-    mapped by pltrs (Rust)'s scale map *kind* of *params*, or by its
-    inverse. Masked values come back masked where they were, and where the
-    map gives no finite value, as numpy's masked arithmetic in
-    matplotlib's maps masks them.
-    """
+    """Apply the native scale or its inverse to a plain array of doubles."""
     params = tuple(params if kind == "logit" else map(float, params))
-    if isinstance(values, np.ma.MaskedArray):
-        out = _scale.transform(kind, params, np.ma.getdata(values), inverse)
-        return np.ma.MaskedArray(
-            out, mask=np.ma.getmaskarray(values) | ~np.isfinite(out))
     return _scale.transform(kind, params, values, inverse)
 
 
@@ -699,6 +685,18 @@ class SymmetricalLogScale(ScaleBase):
         return bool(result) if arr.ndim == 0 else result
 
 
+def _asinh_transform(values, width, inverse=False):
+    # Reuse the array that division returns. Let subclasses control their
+    # arithmetic and masked arrays keep their masks.
+    function = np.sinh if inverse else np.arcsinh
+    if (type(values) is np.ndarray and values.ndim and values.dtype == np.float64
+            and type(width) in (float, int, np.float64) and width > 0):
+        out = values / width
+        function(out, out=out)
+        return out if width == 1 else np.multiply(width, out, out=out)
+    return width * function(values / width)
+
+
 class AsinhTransform(Transform):
     """Inverse hyperbolic-sine transformation used by `.AsinhScale`"""
     input_dims = output_dims = 1
@@ -711,9 +709,7 @@ class AsinhTransform(Transform):
         self.linear_width = linear_width
 
     def transform_non_affine(self, values):
-        if _maps_natively("asinh", (self.linear_width,), values):
-            return _native_transform("asinh", (self.linear_width,), values)
-        return self.linear_width * np.arcsinh(values / self.linear_width)
+        return _asinh_transform(values, self.linear_width)
 
     def inverted(self):
         return InvertedAsinhTransform(self.linear_width)
@@ -728,10 +724,7 @@ class InvertedAsinhTransform(Transform):
         self.linear_width = linear_width
 
     def transform_non_affine(self, values):
-        if _maps_natively("asinh", (self.linear_width,), values):
-            return _native_transform("asinh", (self.linear_width,), values,
-                                     inverse=True)
-        return self.linear_width * np.sinh(values / self.linear_width)
+        return _asinh_transform(values, self.linear_width, inverse=True)
 
     def inverted(self):
         return AsinhTransform(self.linear_width)

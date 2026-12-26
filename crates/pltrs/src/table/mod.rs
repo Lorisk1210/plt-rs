@@ -19,14 +19,13 @@
 //! ```
 
 mod cell;
+mod cells;
 mod draw;
 mod handle;
 mod layout;
 mod look;
 mod measure;
 
-use std::cell::OnceCell;
-use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::str::FromStr;
@@ -43,6 +42,7 @@ use crate::rc::RcParams;
 use crate::transforms::Transform;
 use cell::Cell;
 pub(crate) use cell::CellShape;
+use cells::Cells;
 use layout::AxesMaps;
 
 /// Where a table goes relative to its axes (matplotlib's `Table.codes`).
@@ -224,9 +224,11 @@ pub(crate) struct TableArtist {
     loc: TableLoc,
     bbox: Option<Bbox>,
     /// The cells keyed by `(row, column)`, in insertion order.
-    cells: Vec<((i32, i32), Cell)>,
-    /// Positions in `cells`. Small tables use a linear search.
-    positions: OnceCell<HashMap<(i32, i32), usize>>,
+    cells: Cells,
+    /// The cells taken out of the table, as they were then, for the
+    /// handles that still refer to them (matplotlib's `Cell` stays usable
+    /// outside its table).
+    removed: Cells,
     auto_columns: Vec<i32>,
     auto_fontsize: bool,
     /// Whether the table placed its cells yet: it does when it is drawn
@@ -247,7 +249,7 @@ pltrs_core::archive_struct!(TableArtist {
     auto_fontsize,
     positioned,
     rc
-} skip { positions });
+} skip { removed });
 
 /// Matplotlib's `Table.FONTSIZE`, used to size the rows.
 const FONTSIZE: f64 = 10.0;
@@ -288,8 +290,8 @@ impl TableArtist {
             axes,
             loc,
             bbox,
-            cells: Vec::new(),
-            positions: OnceCell::new(),
+            cells: Cells::default(),
+            removed: Cells::default(),
             auto_columns: Vec::new(),
             auto_fontsize: true,
             positioned: std::cell::Cell::new(false),
@@ -297,64 +299,27 @@ impl TableArtist {
         }
     }
 
-    fn cell_index(&self, key: (i32, i32)) -> Option<usize> {
-        if self.cells.len() < 64 {
-            return self.cells.iter().position(|(at, _)| *at == key);
-        }
-        let positions = self.positions.get_or_init(|| {
-            let mut positions = HashMap::with_capacity(self.cells.len());
-            for (i, &(at, _)) in self.cells.iter().enumerate() {
-                // As in the linear search, the first match wins even if
-                // an archive contains duplicate keys.
-                positions.entry(at).or_insert(i);
-            }
-            positions
-        });
-        positions.get(&key).copied()
-    }
-
     /// Puts `cell` at `(row, col)`; a cell replacing another keeps its
     /// place in the insertion order, as in matplotlib's dictionary.
     fn add_cell(&mut self, row: i32, col: i32, cell: Cell) {
-        let key = (row, col);
-        if let Some(i) = self.cell_index(key) {
-            self.cells[i].1 = cell;
-        } else {
-            if let Some(positions) = self.positions.get_mut() {
-                positions.insert(key, self.cells.len());
-            }
-            self.cells.push((key, cell));
+        if self.cells.insert((row, col), cell) {
+            self.removed.remove((row, col));
         }
     }
 
     /// Takes the cell at `(row, col)` out of the table; whether there was
     /// one.
     fn remove_cell(&mut self, row: i32, col: i32) -> bool {
-        if let Some(positions) = self.positions.get_mut()
-            && positions.len() == self.cells.len()
-        {
-            let Some(i) = positions.remove(&(row, col)) else {
-                return false;
-            };
-            self.cells.remove(i);
-            if i < self.cells.len() {
-                for position in positions.values_mut() {
-                    if *position > i {
-                        *position -= 1;
-                    }
-                }
-            }
-            return true;
-        }
-        self.positions.take();
-        let before = self.cells.len();
-        self.cells.retain(|(key, _)| *key != (row, col));
-        self.cells.len() < before
+        let Some(cell) = self.cells.remove((row, col)) else {
+            return false;
+        };
+        self.removed.insert((row, col), cell);
+        true
     }
 
     fn set_fontsize(&mut self, size: f64) {
         let base = self.rc.font_size;
-        for (_, cell) in &mut self.cells {
+        for cell in self.cells.values_mut() {
             cell.set_fontsize(size, base);
         }
     }
@@ -568,7 +533,7 @@ impl Artist for TableArtist {
         };
         placed
             .iter()
-            .zip(&self.cells)
+            .zip(self.cells.iter())
             .zip(&cell_maps)
             .filter(|((_, ((row, column), _)), _)| *row >= 0 && *column >= 0)
             .map(|((placed, (_, cell)), maps)| cell.display_box(&placed.bbox, &maps.to_display))
@@ -584,7 +549,7 @@ impl Artist for TableArtist {
         self.remember_placed(&placed);
         placed
             .iter()
-            .zip(&self.cells)
+            .zip(self.cells.iter())
             .zip(&cell_maps)
             .map(|((placed, (_, cell)), maps)| cell.display_box(&placed.bbox, &maps.to_display))
             .reduce(|a, b| a.union(&b))

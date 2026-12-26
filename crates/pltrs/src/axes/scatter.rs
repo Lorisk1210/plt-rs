@@ -200,8 +200,8 @@ impl Axes {
                 }
             });
         }
-        // Marker shapes live in screen space: only the offsets bound the
-        // data, and only when they are in data coordinates.
+        // Collection.get_datalim requires the whole offset transform to
+        // end in data coordinates. A blend with axes fractions does not.
         let transform = options
             .offset_transform
             .unwrap_or_else(|| self.trans_data());
@@ -212,6 +212,7 @@ impl Axes {
                     downcast_ref::<CollectionArtist>(adopted).map(|c| c.offsets.as_slice());
                 DataUpdate::data(
                     offsets
+                        .filter(|_| transform.contains_branch(&self.trans_data()))
                         .and_then(|offsets| data_offsets(&transform, self.id(), offsets))
                         .unwrap_or_default(),
                 )
@@ -348,6 +349,23 @@ mod tests {
                 Err(PlotError::Broadcast { argument: "c", .. })
             ));
         }
+    }
+
+    #[test]
+    fn blended_scatter_offsets_do_not_expand_the_view() {
+        let ax = Figure::new().subplot();
+        ax.plot([4.0, 9.0], [10.0, 15.0]).unwrap();
+        let original = ax.data_lim();
+        for transform in [ax.trans_xaxis(), ax.trans_yaxis()] {
+            let options = ScatterOptions {
+                offset_transform: Some(transform),
+                ..ScatterOptions::default()
+            };
+            ax.scatter_with([1.0, 2.0], [0.2, 0.8], options).unwrap();
+            assert_eq!(ax.data_lim(), original);
+        }
+        ax.relim(false);
+        assert_eq!(ax.data_lim(), original);
     }
 
     #[test]

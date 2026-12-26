@@ -28,7 +28,7 @@ impl TableCell {
         let layout = LayoutContext::new(&state);
         let table = state.store.get_as::<TableArtist>(raw.id())?;
         let maps = AxesMaps::of(&layout.axes_extent(table.axes?)?)?;
-        let index = table.cells.iter().position(|(key, _)| *key == self.key())?;
+        let index = table.cells.position(self.key())?;
         Some(f(&table.cells[index].1, index, table, layout, &maps))
     }
 

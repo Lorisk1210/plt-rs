@@ -2263,11 +2263,6 @@ None}, default: None
         if isinstance(self.get_layout_engine(), ConstrainedLayoutEngine):
             self.get_layout_engine().set(**kwargs)
 
-    def _axes_at(self, x, y):
-        """The topmost visible Axes containing the display point (*x*, *y*),
-        or None (``canvas.inaxes``)."""
-        return _handles.wrap(_figure.axes_at(self._native, x, y), Axes, self)
-
     def show(self, warn=True):
         """
         If using a GUI backend with pyplot, display the figure window.

@@ -295,15 +295,6 @@ pub(super) fn projection_kind(name: &str) -> PyResult<ProjectionKind> {
         .ok_or_else(|| PyErr::value_error(format!("Unknown projection {name:?}")))
 }
 
-/// The topmost visible axes containing the display point `(x, y)`
-/// (matplotlib's `canvas.inaxes`).
-fn axes_at(figure: Figure, x: f64, y: f64) -> PyResult<Option<Axes>> {
-    Ok(pltrs::navigation::axes_at(
-        &figure,
-        pltrs::transforms::Point::new(x, y),
-    ))
-}
-
 /// The Python description of a constrained layout engine: `("constrained",
 /// (h_pad, w_pad, hspace, wspace), rect, compress)`.
 type ConstrainedSpec = (String, (f64, f64, f64, f64), (f64, f64, f64, f64), bool);
@@ -576,7 +567,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("clear", clear)?;
     module.add("subfigures", subfigures)?;
     module.add("add_subfigure", add_subfigure)?;
-    module.add("axes_at", axes_at)?;
     module.add("get_size_inches", get_size_inches)?;
     module.add("set_size_inches", set_size_inches)?;
     module.add("get_dpi", get_dpi)?;

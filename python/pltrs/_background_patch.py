@@ -183,6 +183,7 @@ _CUSTOM_RECTANGLE = frozenset(_RECTANGLE_METHODS) | {
 
 def axes_at_point(axes_list, xy):
     """The visible Axes under *xy*, in figure order for z-order ties."""
+    from numbers import Real
     from ._native import path
     from ._program_classes import from_program
     from .axes import Axes
@@ -191,16 +192,18 @@ def axes_at_point(axes_list, xy):
     from .transforms import BboxTransformTo
 
     unit = Path.unit_rectangle()
-    default_test = not (from_program(Patch.contains_point)
-                        or from_program(unit.contains_point)
-                        or any(from_program(getattr(Rectangle, name))
-                               for name in _RECTANGLE_METHODS))
+    # A point of no numbers fails in the test of the patch, as matplotlib's.
+    default_test = (isinstance(xy[0], Real) and isinstance(xy[1], Real)
+                    and not from_program(Patch.contains_point)
+                    and not from_program(unit.contains_point)
+                    and not any(from_program(getattr(Rectangle, name))
+                                for name in _RECTANGLE_METHODS))
     hits = []
     for axes in axes_list:
         patch = axes.patch
         # The patch keeps its transform even if a program replaces
         # transAxes. Read its current matrix on every hit test.
-        if (default_test and type(axes) is Axes and type(patch) is Rectangle
+        if (default_test and isinstance(axes, Axes) and type(patch) is Rectangle
                 and type(patch.__dict__.get("_mirror")) is _AxesBackground
                 and _CUSTOM_RECTANGLE.isdisjoint(patch.__dict__)
                 and _patches.rectangle(patch._native) == (0, 0, 1, 1, 0, "xy")

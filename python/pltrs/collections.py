@@ -2448,6 +2448,8 @@ class EventCollection(LineCollection):
         Collection.__init__(self, linewidths=linewidth, linestyles=linestyle,
                             antialiaseds=antialiased, facecolors='none',
                             zorder=2, **kwargs)
+        if np.ma.is_masked(given):
+            self._put_masked_events_last(positions)
         if self._program_setters:
             # matplotlib's line collection is made empty, then oriented and
             # placed.
@@ -2468,9 +2470,23 @@ class EventCollection(LineCollection):
 
     def set_positions(self, positions):
         """Set the positions of the events."""
-        _collections.set_event_positions(self._native, _event_positions(
-            positions, self.get_lineoffset(), self.get_linelength()))
+        placed = _event_positions(
+            positions, self.get_lineoffset(), self.get_linelength())
+        _collections.set_event_positions(self._native, placed)
+        if np.ma.is_masked(positions):
+            self._put_masked_events_last(placed)
         _own_state.drop(self, "paths")
+
+    def _put_masked_events_last(self, positions):
+        """Draw the events in the order of *positions*, which matplotlib
+        sorts with the masked ones last. pltrs (Rust) sorts them all."""
+        lineoffset, linelength = _collections.event_lines(self._native)
+        along = 0 if self.is_horizontal() else 1
+        segments = np.empty((len(positions), 2, 2))
+        segments[:, :, along] = positions[:, None]
+        segments[:, 0, 1 - along] = lineoffset + linelength / 2
+        segments[:, 1, 1 - along] = lineoffset - linelength / 2
+        _collections.set_segments(self._native, segments)
 
     def add_positions(self, position):
         """Add one or more events at the specified positions."""

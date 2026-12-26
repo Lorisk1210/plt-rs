@@ -577,6 +577,10 @@ class Line2D(Artist):
         if markevery is not None and "set_markevery" not in self._program_setters:
             self.set_markevery(markevery)
         self._internal_update(kwargs)
+        if isinstance(kwargs.get("picker"), bool):
+            # set_picker also sets the radius. Only a numeric picker
+            # overrides the constructor's radius.
+            self.pickradius = pickradius
         # matplotlib's __init__ sets the data through `set_data`, which a
         # class of the program's may override, after the other properties.
         if {"set_data", "set_xdata", "set_ydata"} & self._program_setters:

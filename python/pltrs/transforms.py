@@ -692,7 +692,16 @@ class BboxBase(TransformNode):
         """Return a `Bbox` that contains all of the given *bboxes*."""
         if not len(bboxes):
             raise ValueError("'bboxes' cannot be empty")
-        return Bbox(_transforms.union(np.array([_limits(bbox) for bbox in bboxes], float)))
+        # Rust orders each axis. Other sequences can reuse a box as they
+        # iterate, and subclasses can override the limit properties.
+        if type(bboxes) in (list, tuple) and all(
+                type(b) is Bbox and type(b._points) is np.ndarray
+                and b._points.shape == (2, 2) and b._points.dtype == float
+                for b in bboxes):
+            points = [b.get_points() for b in bboxes]
+        else:
+            points = [_limits(b) for b in bboxes]
+        return Bbox(_transforms.union(np.array(points, float)))
 
     @staticmethod
     def intersection(bbox1, bbox2):

@@ -15,6 +15,7 @@ import pytest
 import pltrs.pyplot as plt
 from pltrs import patches, transforms
 from pltrs.offsetbox import AnchoredText
+from pltrs.transforms import Bbox
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
@@ -91,6 +92,32 @@ def test_trees_pickle_and_build_again():
     assert copied.transData is copied.transData
     np.testing.assert_allclose(copied.transData.transform([5, 0.5]),
                                ax.transData.transform([5, 0.5]))
+
+
+def test_bbox_union_orders_each_axis_and_propagates_nan():
+    a = Bbox.from_extents(5, -2, -3, 6)
+    b = Bbox.from_extents(7, 9, 2, -1)
+    np.testing.assert_array_equal(Bbox.union([a, b]).extents, [-3, -2, 7, 9])
+    b.y0 = np.nan
+    np.testing.assert_array_equal(Bbox.union((a, b)).extents, [-3, np.nan, 7, np.nan])
+    np.testing.assert_array_equal(Bbox.union([a, Bbox.null()]).extents,
+                                  [-np.inf, -np.inf, np.inf, np.inf])
+    with pytest.raises(ValueError, match="'bboxes' cannot be empty"):
+        Bbox.union([])
+
+
+def test_bbox_union_reads_custom_limits_and_masked_points():
+    class PaddedBox(Bbox):
+        @property
+        def xmin(self):
+            return super().xmin - 10
+
+    unit = Bbox.unit()
+    padded = PaddedBox([[2, 3], [4, 5]])
+    masked = Bbox.unit()
+    masked.set_points(np.ma.array([[-10, 4], [2, 5]], mask=[[1, 0], [0, 0]]))
+    np.testing.assert_array_equal(Bbox.union([unit, padded]).extents, [-8, 0, 4, 5])
+    np.testing.assert_array_equal(Bbox.union([unit, masked]).extents, [0, 0, 2, 5])
 
 
 def test_window_extents_read_the_trees_as_they_are():

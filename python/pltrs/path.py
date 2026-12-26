@@ -414,7 +414,9 @@ class Path:
                 codes[i:i+size] = path.codes
             i += size
         not_stop_mask = codes != cls.STOP  # Remove STOPs, as internal STOPs are a bug.
-        return cls(vertices[not_stop_mask], codes[not_stop_mask])
+        if not not_stop_mask.all():
+            vertices, codes = vertices[not_stop_mask], codes[not_stop_mask]
+        return cls(np.asanyarray(vertices, order="C"), codes)
 
     def __repr__(self):
         return f"Path({self.vertices!r}, {self.codes!r})"

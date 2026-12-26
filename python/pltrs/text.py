@@ -528,7 +528,7 @@ class Text(Artist):
             t.set_bbox(dict(facecolor='red', alpha=0.5))
         """
         if rectprops is None:
-            _text.set_bbox(self._native, None)
+            self._replace_bbox(None)
             return
         # matplotlib copies the properties first (``rectprops.copy()``),
         # then pops the box style and pad off the copy.
@@ -551,9 +551,14 @@ class Text(Artist):
                     boxstyle += ",pad=%0.2f" % (0.3 if pad is None else pad)
                 boxstyle = BoxStyle(boxstyle)
             props["boxstyle"] = _native_spec(boxstyle, BoxStyle)
-        # The style object, which a style of the program's is known by.
-        self._bbox_style = boxstyle
+        self._replace_bbox(props, boxstyle)
+
+    def _replace_bbox(self, props, boxstyle=None):
         _text.set_bbox(self._native, props)
+        self._bbox_style = boxstyle
+        old = self.__dict__.pop("_bbox_mirror", None)
+        if old is not None:
+            del old._mirror
 
     def update_bbox_position_size(self, renderer):
         """
@@ -607,13 +612,14 @@ class Text(Artist):
         --------
         .set_bbox : To change the position of the bounding box
         """
-        if color is None:
-            # The patch's default colours, as matplotlib's patch takes None.
+        if color is None or "_bbox_mirror" in self.__dict__:
+            # A patch the caller holds must see the new face color.
             patch = self.get_bbox_patch()
             if patch is None:
-                self.set_bbox(dict(facecolor=None, edgecolor=None))
+                self.set_bbox(dict(facecolor=color, edgecolor=color))
             else:
-                patch.set_facecolor(None)
+                patch.set_facecolor(color)
+            self.stale = True
             return
         from .colors import to_rgba
         # matplotlib's box patch fails to take a colour that is no colour.

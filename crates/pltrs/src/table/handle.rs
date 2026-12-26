@@ -235,7 +235,7 @@ impl Table {
     /// ```
     pub fn cell(&self, row: i32, column: i32) -> Option<TableCell> {
         self.raw
-            .with::<TableArtist, _>(|t| t.cells.iter().any(|(key, _)| *key == (row, column)))
+            .with::<TableArtist, _>(|t| t.cell_index((row, column)).is_some())
             .then(|| TableCell {
                 table: self.clone(),
                 key: (row, column),
@@ -259,19 +259,17 @@ impl TableCell {
 
     pub(super) fn read<R>(&self, f: impl FnOnce(&Cell) -> R) -> R {
         self.table.raw.with::<TableArtist, _>(|t| {
-            let (_, cell) = t
-                .cells
-                .iter()
-                .find(|(key, _)| *key == self.key)
+            let i = t
+                .cell_index(self.key)
                 .expect("table cells are never removed");
-            f(cell)
+            f(&t.cells[i].1)
         })
     }
 
     pub(super) fn update(&self, f: impl FnOnce(&mut Cell)) -> &Self {
         self.table.update(|t| {
-            if let Some((_, cell)) = t.cells.iter_mut().find(|(key, _)| *key == self.key) {
-                f(cell);
+            if let Some(i) = t.cell_index(self.key) {
+                f(&mut t.cells[i].1);
             }
         });
         self
@@ -413,7 +411,7 @@ impl TableCell {
 mod tests {
     use super::*;
     use crate::figure::Figure;
-    use crate::table::TableOptions;
+    use crate::table::{TableLoc, TableOptions};
 
     #[test]
     fn cells_are_keyed_like_matplotlib_and_styled_one_by_one() {
@@ -493,5 +491,52 @@ mod tests {
         assert_eq!(replaced.text(), "", "a fresh cell");
         assert_eq!(table.cell_keys(), [(0, 0), (0, 1), (-3, 5)]);
         assert_eq!(table.len(), 3);
+    }
+
+    #[test]
+    fn cell_handles_follow_keys_after_removals_and_replacements() {
+        let table = Table::loose(None, TableLoc::Bottom, None);
+        for row in 0..80 {
+            table.add_cell(row, -row, f64::from(row), 0.1);
+        }
+        let last = table.add_cell(i32::MIN, i32::MAX, 0.25, 0.1);
+        let middle = table.cell(40, -40).expect("a cell");
+        assert!(table.remove_cell(40, -40));
+        assert!(!table.remove_cell(40, -40));
+        assert!(table.cell(40, -40).is_none());
+        middle.set_width(0.5);
+        assert_eq!(table.cell(41, -41).expect("next cell").width(), 41.0);
+        last.set_width(0.75);
+        table.put_cell(40, -40, &last);
+        assert_eq!(middle.width(), 0.75);
+        table.add_cell(i32::MIN, i32::MAX, 1.0, 0.1);
+        assert_eq!(last.width(), 1.0);
+        assert_eq!(table.len(), 81);
+        assert_eq!(&table.cell_keys()[79..], &[last.key(), middle.key()]);
+    }
+
+    #[test]
+    fn restored_cells_keep_the_first_match_for_duplicate_keys() {
+        use pltrs_core::archive::NoProgram;
+
+        let fig = Figure::new();
+        let table = fig
+            .subplot()
+            .table(TableOptions::with_text(vec![vec!["a".into(); 8]; 10]))
+            .expect("a table");
+        // Only a malformed archive can supply two cells at the same key.
+        table.update(|t| {
+            let mut duplicate = t.cells[0].clone();
+            "b".clone_into(&mut duplicate.1.text);
+            t.cells.push(duplicate);
+        });
+        let (bytes, externals) = fig.to_archive(&NoProgram).expect("archived");
+        let back = Figure::from_archive(&bytes, &externals, &NoProgram).expect("restored");
+        let table = &back.axes()[0].tables()[0];
+        assert_eq!(table.cell(0, 0).expect("first cell").text(), "a");
+        assert!(table.remove_cell(0, 0));
+        assert!(table.cell(0, 0).is_none());
+        assert_eq!(table.len(), 79);
+        assert_eq!(table.cell(9, 7).expect("last cell").text(), "a");
     }
 }

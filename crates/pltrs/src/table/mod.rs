@@ -25,6 +25,8 @@ mod layout;
 mod look;
 mod measure;
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::str::FromStr;
@@ -223,6 +225,8 @@ pub(crate) struct TableArtist {
     bbox: Option<Bbox>,
     /// The cells keyed by `(row, column)`, in insertion order.
     cells: Vec<((i32, i32), Cell)>,
+    /// Positions in `cells`. Small tables use a linear search.
+    positions: OnceCell<HashMap<(i32, i32), usize>>,
     auto_columns: Vec<i32>,
     auto_fontsize: bool,
     /// Whether the table placed its cells yet: it does when it is drawn
@@ -243,7 +247,7 @@ pltrs_core::archive_struct!(TableArtist {
     auto_fontsize,
     positioned,
     rc
-});
+} skip { positions });
 
 /// Matplotlib's `Table.FONTSIZE`, used to size the rows.
 const FONTSIZE: f64 = 10.0;
@@ -285,6 +289,7 @@ impl TableArtist {
             loc,
             bbox,
             cells: Vec::new(),
+            positions: OnceCell::new(),
             auto_columns: Vec::new(),
             auto_fontsize: true,
             positioned: std::cell::Cell::new(false),
@@ -292,18 +297,56 @@ impl TableArtist {
         }
     }
 
+    fn cell_index(&self, key: (i32, i32)) -> Option<usize> {
+        if self.cells.len() < 64 {
+            return self.cells.iter().position(|(at, _)| *at == key);
+        }
+        let positions = self.positions.get_or_init(|| {
+            let mut positions = HashMap::with_capacity(self.cells.len());
+            for (i, &(at, _)) in self.cells.iter().enumerate() {
+                // As in the linear search, the first match wins even if
+                // an archive contains duplicate keys.
+                positions.entry(at).or_insert(i);
+            }
+            positions
+        });
+        positions.get(&key).copied()
+    }
+
     /// Puts `cell` at `(row, col)`; a cell replacing another keeps its
     /// place in the insertion order, as in matplotlib's dictionary.
     fn add_cell(&mut self, row: i32, col: i32, cell: Cell) {
-        match self.cells.iter_mut().find(|(key, _)| *key == (row, col)) {
-            Some((_, old)) => *old = cell,
-            None => self.cells.push(((row, col), cell)),
+        let key = (row, col);
+        if let Some(i) = self.cell_index(key) {
+            self.cells[i].1 = cell;
+        } else {
+            if let Some(positions) = self.positions.get_mut() {
+                positions.insert(key, self.cells.len());
+            }
+            self.cells.push((key, cell));
         }
     }
 
     /// Takes the cell at `(row, col)` out of the table; whether there was
     /// one.
     fn remove_cell(&mut self, row: i32, col: i32) -> bool {
+        if let Some(positions) = self.positions.get_mut()
+            && positions.len() == self.cells.len()
+        {
+            let Some(i) = positions.remove(&(row, col)) else {
+                return false;
+            };
+            self.cells.remove(i);
+            if i < self.cells.len() {
+                for position in positions.values_mut() {
+                    if *position > i {
+                        *position -= 1;
+                    }
+                }
+            }
+            return true;
+        }
+        self.positions.take();
         let before = self.cells.len();
         self.cells.retain(|(key, _)| *key != (row, col));
         self.cells.len() < before

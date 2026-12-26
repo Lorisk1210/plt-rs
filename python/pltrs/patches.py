@@ -1640,11 +1640,13 @@ class StepPatch(PathPatch):
         # their shape.
         _patches.set_step_patch(
             self._native,
-            None if values is None else np.ravel(np.asarray(values, dtype=float)),
-            None if edges is None else np.ravel(np.asarray(edges, dtype=float)),
-            (baseline is None,
-             None if baseline is None else np.asarray(baseline, dtype=float)),
+            np.ravel(np.asarray(values, dtype=float)),
+            np.ravel(np.asarray(edges, dtype=float)),
+            None if baseline is None else np.asarray(baseline, dtype=float),
             self.orientation != 'vertical')
+        self.__dict__.pop("_given_path", None)
+        _unusable.drop(self, "path")
+        _own_state.drop(self, "path")
 
     def set_path(self, path):
         """Set the path of the patch, drawn until the data are set again."""
@@ -1653,10 +1655,9 @@ class StepPatch(PathPatch):
             self.__dict__["_given_path"] = path
             _unusable.keep(self, "path", path, _path_vertices, measured=False)
             return
-        self.__dict__.pop("_given_path", None)
-        _unusable.drop(self, "path")
         _patches.set_step_path(self._native, path)
-        _own_state.drop(self, "path")
+        _unusable.drop(self, "path")
+        self._keep_path(path)
 
     def _take_path(self, path):
         # docstring inherited

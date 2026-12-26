@@ -612,41 +612,16 @@ fn step_patch_horizontal(patch: Patch<StepPatch>) -> PyResult<bool> {
     Ok(patch.shape().orientation() == pltrs::orientation::Orientation::Horizontal)
 }
 
-/// Replaces the values, edges and baseline of a step patch, its steps
-/// running as `horizontal` says (matplotlib's `_update_path` reads the
-/// orientation then); `None` keeps a part, and `keep_baseline` keeps the
-/// baseline.
+/// Replaces the step data together. Python supplies the previous values
+/// for any arguments the caller omitted.
 fn set_step_patch(
     patch: Patch<StepPatch>,
-    values: Option<NdArray>,
-    edges: Option<NdArray>,
-    (keep_baseline, baseline): (bool, Option<NdArray>),
+    values: NdArray,
+    edges: NdArray,
+    baseline: Option<NdArray>,
     horizontal: bool,
 ) -> PyResult<()> {
-    let shape = patch.shape();
-    let baseline = if keep_baseline {
-        shape.baseline().clone()
-    } else {
-        match baseline {
-            None => StepBaseline::None,
-            Some(base) if base.shape.is_empty() => StepBaseline::Value(base.data[0]),
-            Some(base) => StepBaseline::PerStep(base.into_vec()?),
-        }
-    };
-    let orientation = if horizontal {
-        pltrs::orientation::Orientation::Horizontal
-    } else {
-        pltrs::orientation::Orientation::Vertical
-    };
-    let updated = shape
-        .with_data(
-            values.map(NdArray::into_vec).transpose()?,
-            edges.map(NdArray::into_vec).transpose()?,
-        )
-        .and_then(|shape| shape.with_baseline(baseline))
-        .map_err(|err| PyErr::value_error(err.to_string()))?
-        .with_orientation(orientation);
-    patch.set_shape(updated);
+    patch.set_shape(new::step_shape(values, edges, baseline, horizontal)?);
     Ok(())
 }
 

@@ -17,7 +17,7 @@ import weakref
 
 import numpy as np
 
-from . import _api, _gridspec_kept, _lazy_imports, _pylab_helpers, rcParams
+from . import _api, _gridspec_kept, _lazy_imports, _own_state, _pylab_helpers, rcParams
 from ._api import UNSET as _UNSET
 from ._native import figure_layout as _figure_layout, gridspec as _gridspec
 from ._program_classes import takes_from_program
@@ -115,6 +115,29 @@ class GridSpecBase:
         """Hold the native grid *native* (and register this grid)."""
         self._native = native
         _GRIDSPECS.add(self)
+        if self.__dict__.get("_shared_ratios"):
+            self._follow_ratios()
+
+    def _follow_ratios(self):
+        """Check sequences the caller can change before the next layout."""
+        self._shared_ratios = True
+        root = getattr(self.__dict__.get("figure"), "_figure", None)
+        if root is not None and "_native" in self.__dict__:
+            _own_state.follow(self, root)
+
+    def _take_changed_in_place(self):
+        """Give the native grid the current ratios, including its parent's."""
+        parent = self.__dict__.get("_subplot_spec")
+        if parent is not None:
+            parent.get_gridspec()._take_changed_in_place()
+        if not self.__dict__.get("_shared_ratios"):
+            return
+        widths, heights = _gridspec.ratios(self._native)
+        for values, old, setter in (
+                (self._col_width_ratios, widths, _gridspec.set_width_ratios),
+                (self._row_height_ratios, heights, _gridspec.set_height_ratios)):
+            if _gridspec_kept.holds_ratios(values) and list(values) != old:
+                setter(self._native, [float(value) for value in values])
 
     @property
     def _native(self):
@@ -213,6 +236,8 @@ class GridSpecBase:
         elif len(width_ratios) != self._ncols:
             raise ValueError('Expected the given number of width ratios to '
                              'match the number of columns of the grid')
+        elif not isinstance(width_ratios, tuple):
+            self._follow_ratios()
         self._col_width_ratios = width_ratios
         native = self.__dict__.get("_native")
         if native is not None and _gridspec_kept.holds_ratios(width_ratios):
@@ -233,6 +258,8 @@ class GridSpecBase:
         elif len(height_ratios) != self._nrows:
             raise ValueError('Expected the given number of height ratios to '
                              'match the number of rows of the grid')
+        elif not isinstance(height_ratios, tuple):
+            self._follow_ratios()
         self._row_height_ratios = height_ratios
         native = self.__dict__.get("_native")
         if native is not None and _gridspec_kept.holds_ratios(height_ratios):
@@ -244,6 +271,7 @@ class GridSpecBase:
 
         This is *None* if no width ratios have been set explicitly.
         """
+        self._follow_ratios()
         return self._col_width_ratios
 
     def get_height_ratios(self):
@@ -252,6 +280,7 @@ class GridSpecBase:
 
         This is *None* if no height ratios have been set explicitly.
         """
+        self._follow_ratios()
         return self._row_height_ratios
 
     def get_subplot_params(self, figure=None):
@@ -276,6 +305,7 @@ class GridSpecBase:
         """
         if _gridspec_kept.in_python(self, fig):
             return _gridspec_kept.grid_positions(self, fig)
+        self._take_changed_in_place()
         return _gridspec.grid_positions(self._native, self._params_of(fig))
 
     @staticmethod
@@ -719,6 +749,7 @@ class SubplotSpec:
         columns between its two cells, whichever comes first, as
         matplotlib's `get_position` places it."""
         gridspec = self._gridspec
+        gridspec._take_changed_in_place()
         if takes_from_program(type(gridspec), "get_subplot_params"):
             # The margins and spacing the grid's class of the program's
             # gives now, which place what is added on the block as

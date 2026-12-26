@@ -1017,6 +1017,7 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
                 "incompatible with subplots_adjust and/or tight_layout; "
                 "not calling subplots_adjust.")
             return
+        _layout_checks.sync_grid_ratios(self)
         self.subplotpars.update(left, bottom, right, top, wspace, hspace)
         _figure.subplots_adjust(self._native, _gridspec_kept.held(
             (left, bottom, right, top, wspace, hspace)))

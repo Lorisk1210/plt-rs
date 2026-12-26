@@ -381,18 +381,15 @@ class EventsMixin:
             locs, heads = self._process_unit_info([("x", locs), ("y", heads)])
         else:
             heads, locs = self._process_unit_info([("x", heads), ("y", locs)])
-        if (not isinstance(bottom, Real)
-                or takes_any_from_program(type(self), ("plot", "vlines", "hlines"))):
-            # A bottom in units, or none: as matplotlib's `vlines` takes it;
-            # or a class overriding what matplotlib's draws the stems with.
-            return _events_reference.stem(self, locs, heads, args, linefmt, markerfmt,
-                                          basefmt, bottom, label, orientation)
         heads = cbook._check_1d(heads)
         locs = cbook._check_1d(locs)
-        if np.ndim(heads) != 1 or np.shape(heads) != np.shape(locs):
-            raise ValueError(f"could not broadcast the heads of shape "
-                             f"{np.shape(heads)} to the locations of shape "
-                             f"{np.shape(locs)}")
+        if (not isinstance(bottom, Real) or np.ma.is_masked(locs)
+                or np.ndim(heads) != 1 or not len(heads) or np.shape(heads) != np.shape(locs)
+                or takes_any_from_program(type(self), ("plot", "vlines", "hlines"))):
+            # plot handles column vectors. The baseline uses the extrema
+            # of the unmasked locations before conversion to floats.
+            return _events_reference.stem(self, locs, heads, args, linefmt, markerfmt,
+                                          basefmt, bottom, label, orientation)
         if linefmt is None:
             linefmt = args[0] if len(args) > 0 else "C0-"
         if markerfmt is None:

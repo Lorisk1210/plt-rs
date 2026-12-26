@@ -129,6 +129,35 @@ def _native_style(style):
     return style
 
 
+def _safe_dash_products(widths, dashes):
+    """Can we omit the products without losing an error or warning?"""
+    if type(widths) is not np.ndarray or widths.dtype.char not in "efd":
+        return False
+    # Keep both factors in a range where their product is normal or zero.
+    limits = np.finfo(widths.dtype)
+    low = 2.0 ** (limits.minexp // 2)
+    high = 2.0 ** ((limits.maxexp - 1) // 2)
+    sizes = np.abs(widths)
+    if not ((sizes == 0) | ((low <= sizes) & (sizes <= high))).all():
+        return False
+
+    def plain(value):
+        return type(value) in (float, int) and (value == 0 or low <= abs(value) <= high)
+
+    for offset, pattern in dashes:
+        if not plain(offset):
+            return False
+        if pattern is not None and (type(pattern) not in (tuple, list)
+                                    or not all(map(plain, pattern))):
+            return False
+    return True
+
+
+def _cycle_with(values, other):
+    """Repeat *values* up to the first point where both cycles restart."""
+    return list(values) * (len(other) // math.gcd(len(values), len(other)))
+
+
 def _native_kwargs(kwargs):
     """
     Collection keyword arguments, whose aliases are resolved, in the form
@@ -1085,7 +1114,7 @@ class Collection(mcolorizer.ColorizingArtist):
 
     def _read_linewidth(self):
         """The line widths, broadcast as matplotlib's ``_bcast_lwls`` does."""
-        return self._lwls()[0]
+        return self._lwls(widths_only=True)[0]
 
     def _take_linewidth(self, widths):
         """Hand pltrs (Rust) the line *widths* handed out, which the program
@@ -1205,13 +1234,20 @@ class Collection(mcolorizer.ColorizingArtist):
         return _values.given(self, "linestyle", self._get("linestyle"),
                              same=_same_linestyles)
 
-    def _lwls(self):
-        """The line widths and scaled dash patterns, broadcast as
-        matplotlib's ``_bcast_lwls`` does."""
+    def _lwls(self, *, widths_only=False):
+        """The line widths and, if requested, the scaled dash patterns."""
         linewidths = _values.given(
             self, "linewidth", np.asarray(self._get("linewidth"), dtype=float),
             same=_values.same_cycled)
         dashes = [mlines._get_dash_pattern(style) for style in self._given_linestyles()]
+        if widths_only and len(linewidths) != len(dashes):
+            # A width read needs the length of the joint cycle. Only scale
+            # the patterns if multiplication can warn or run user code.
+            params = _rcParams()
+            if params['_internal.classic_mode']:
+                return linewidths, None
+            if not params['lines.scale_dashes'] or _safe_dash_products(linewidths, dashes):
+                return _cycle_with(linewidths, dashes), None
         return self._bcast_lwls(linewidths, dashes)
 
     @staticmethod
@@ -1240,11 +1276,8 @@ class Collection(mcolorizer.ColorizingArtist):
             return linewidths, dashes
         # make sure they are the same length so we can zip them
         if len(dashes) != len(linewidths):
-            l_dashes = len(dashes)
-            l_lw = len(linewidths)
-            gcd = math.gcd(l_dashes, l_lw)
-            dashes = list(dashes) * (l_lw // gcd)
-            linewidths = list(linewidths) * (l_dashes // gcd)
+            dashes, linewidths = (_cycle_with(dashes, linewidths),
+                                  _cycle_with(linewidths, dashes))
 
         # scale the dash patterns
         dashes = [mlines._scale_dashes(o, d, lw)

@@ -130,9 +130,20 @@ SIZES = State(
     compares=_flat)
 
 
+def _linewidth_key(widths):
+    # Broadcasting gives a flat list of numbers. Its content is the
+    # numbers themselves until a program puts a mutable object in it.
+    if type(widths) is list:
+        numbers = (float, int, np.number)
+        if all(isinstance(width, numbers) for width in widths):
+            return (list, *widths)
+    return content(widths)
+
+
 #: The line widths of the items (matplotlib's ``_linewidths``).
 LINEWIDTHS = State("linewidths", lambda collection: collection._read_linewidth(),
-                   lambda collection, widths: collection._take_linewidth(widths))
+                   lambda collection, widths: collection._take_linewidth(widths),
+                   key=_linewidth_key)
 
 
 def _take_antialiaseds(collection, flags):

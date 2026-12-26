@@ -1843,9 +1843,9 @@ class FigureCanvasBase:
             The topmost visible Axes containing the point, or None if there
             is no Axes at the point.
         """
-        axes_list = [a for a in self.figure.get_axes()
-                     if a.patch.contains_point(xy) and a.get_visible()]
-        return cbook._topmost_artist(axes_list) if axes_list else None
+        from ._background_patch import axes_at_point
+        hits = axes_at_point(self.figure.get_axes(), xy)
+        return cbook._topmost_artist(hits) if hits else None
 
     def grab_mouse(self, ax):
         """

@@ -79,7 +79,7 @@ impl Table {
     /// Scales column widths by `xscale` and row heights by `yscale`.
     pub fn scale(&self, xscale: f64, yscale: f64) -> &Self {
         self.update(|t| {
-            for (_, cell) in &mut t.cells {
+            for cell in t.cells.values_mut() {
                 cell.width.set(cell.width.get() * xscale);
                 cell.height.set(cell.height.get() * yscale);
             }
@@ -235,7 +235,7 @@ impl Table {
     /// ```
     pub fn cell(&self, row: i32, column: i32) -> Option<TableCell> {
         self.raw
-            .with::<TableArtist, _>(|t| t.cells.iter().any(|(key, _)| *key == (row, column)))
+            .with::<TableArtist, _>(|t| t.cells.position((row, column)).is_some())
             .then(|| TableCell {
                 table: self.clone(),
                 key: (row, column),
@@ -261,11 +261,8 @@ impl TableCell {
 
     pub(super) fn read<R>(&self, f: impl FnOnce(&Cell) -> R) -> R {
         self.table.raw.with::<TableArtist, _>(|t| {
-            let (_, cell) = t
-                .cells
-                .iter()
-                .chain(&t.removed)
-                .find(|(key, _)| *key == self.key)
+            let cell = (t.cells.at(self.key))
+                .or_else(|| t.removed.at(self.key))
                 .expect("a table keeps the cells taken out of it");
             f(cell)
         })
@@ -273,8 +270,7 @@ impl TableCell {
 
     pub(super) fn update(&self, f: impl FnOnce(&mut Cell)) -> &Self {
         self.table.update(|t| {
-            let mut cells = t.cells.iter_mut().chain(&mut t.removed);
-            if let Some((_, cell)) = cells.find(|(key, _)| *key == self.key) {
+            if let Some(cell) = (t.cells.at_mut(self.key)).or_else(|| t.removed.at_mut(self.key)) {
                 f(cell);
             }
         });

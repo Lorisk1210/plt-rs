@@ -19,6 +19,7 @@
 //! ```
 
 mod cell;
+mod cells;
 mod draw;
 mod handle;
 mod layout;
@@ -41,6 +42,7 @@ use crate::rc::RcParams;
 use crate::transforms::Transform;
 use cell::Cell;
 pub(crate) use cell::CellShape;
+use cells::Cells;
 use layout::AxesMaps;
 
 /// Where a table goes relative to its axes (matplotlib's `Table.codes`).
@@ -222,11 +224,11 @@ pub(crate) struct TableArtist {
     loc: TableLoc,
     bbox: Option<Bbox>,
     /// The cells keyed by `(row, column)`, in insertion order.
-    cells: Vec<((i32, i32), Cell)>,
+    cells: Cells,
     /// The cells taken out of the table, as they were then, for the
     /// handles that still refer to them (matplotlib's `Cell` stays usable
     /// outside its table).
-    removed: Vec<((i32, i32), Cell)>,
+    removed: Cells,
     auto_columns: Vec<i32>,
     auto_fontsize: bool,
     /// Whether the table placed its cells yet: it does when it is drawn
@@ -288,8 +290,8 @@ impl TableArtist {
             axes,
             loc,
             bbox,
-            cells: Vec::new(),
-            removed: Vec::new(),
+            cells: Cells::default(),
+            removed: Cells::default(),
             auto_columns: Vec::new(),
             auto_fontsize: true,
             positioned: std::cell::Cell::new(false),
@@ -300,28 +302,24 @@ impl TableArtist {
     /// Puts `cell` at `(row, col)`; a cell replacing another keeps its
     /// place in the insertion order, as in matplotlib's dictionary.
     fn add_cell(&mut self, row: i32, col: i32, cell: Cell) {
-        if let Some((_, old)) = self.cells.iter_mut().find(|(key, _)| *key == (row, col)) {
-            *old = cell;
-        } else {
-            self.removed.retain(|(key, _)| *key != (row, col));
-            self.cells.push(((row, col), cell));
+        if self.cells.insert((row, col), cell) {
+            self.removed.remove((row, col));
         }
     }
 
     /// Takes the cell at `(row, col)` out of the table; whether there was
     /// one.
     fn remove_cell(&mut self, row: i32, col: i32) -> bool {
-        let Some(index) = self.cells.iter().position(|(key, _)| *key == (row, col)) else {
+        let Some(cell) = self.cells.remove((row, col)) else {
             return false;
         };
-        let cell = self.cells.remove(index);
-        self.removed.push(cell);
+        self.removed.insert((row, col), cell);
         true
     }
 
     fn set_fontsize(&mut self, size: f64) {
         let base = self.rc.font_size;
-        for (_, cell) in &mut self.cells {
+        for cell in self.cells.values_mut() {
             cell.set_fontsize(size, base);
         }
     }
@@ -535,7 +533,7 @@ impl Artist for TableArtist {
         };
         placed
             .iter()
-            .zip(&self.cells)
+            .zip(self.cells.iter())
             .zip(&cell_maps)
             .filter(|((_, ((row, column), _)), _)| *row >= 0 && *column >= 0)
             .map(|((placed, (_, cell)), maps)| cell.display_box(&placed.bbox, &maps.to_display))
@@ -551,7 +549,7 @@ impl Artist for TableArtist {
         self.remember_placed(&placed);
         placed
             .iter()
-            .zip(&self.cells)
+            .zip(self.cells.iter())
             .zip(&cell_maps)
             .map(|((placed, (_, cell)), maps)| cell.display_box(&placed.bbox, &maps.to_display))
             .reduce(|a, b| a.union(&b))

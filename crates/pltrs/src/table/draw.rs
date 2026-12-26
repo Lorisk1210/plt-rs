@@ -84,7 +84,7 @@ fn draw_alone(ctx: &mut DrawContext<'_>, table: ArtistId, key: (i32, i32)) {
 /// Draws the cell at `key` of `table` alone in `ctx`, where the table
 /// places it in the layout `ctx` draws in.
 fn draw_cell_of(ctx: &mut DrawContext<'_>, table: &TableArtist, key: (i32, i32)) {
-    let Some(index) = table.cells.iter().position(|(at, _)| *at == key) else {
+    let Some(index) = table.cells.position(key) else {
         return;
     };
     if let Some((maps, placed)) = table.placed_for_drawing(ctx) {

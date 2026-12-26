@@ -74,30 +74,17 @@ def _real(value):
 
 def _maps_natively(kind, params, values):
     """
-    Whether pltrs (Rust)'s scale map *kind* of *params* maps *values*: an
-    array of doubles (masked or not), with parameters it takes.
-    matplotlib's map computes with anything else as it is given (a list, a
-    data frame, integers, booleans, single precision, a parameter it was
-    set to), failing or giving what numpy's arithmetic gives, so the
-    transforms run it then.
+    Use the native scale for plain arrays of doubles and supported parameters.
+    Array subclasses can change the arithmetic. For example, masked arrays
+    have their own rules for masks and fill values.
     """
-    return (isinstance(values, np.ndarray) and values.dtype == np.float64
+    return (type(values) is np.ndarray and values.dtype == np.float64
             and _NATIVE_PARAMETERS[kind](*params))
 
 
 def _native_transform(kind, params, values, inverse=False):
-    """
-    *values*, an array of doubles (see `_maps_natively`), masked or not,
-    mapped by pltrs (Rust)'s scale map *kind* of *params*, or by its
-    inverse. Masked values come back masked where they were, and where the
-    map gives no finite value, as numpy's masked arithmetic in
-    matplotlib's maps masks them.
-    """
+    """Apply the native scale or its inverse to a plain array of doubles."""
     params = tuple(params if kind == "logit" else map(float, params))
-    if isinstance(values, np.ma.MaskedArray):
-        out = _scale.transform(kind, params, np.ma.getdata(values), inverse)
-        return np.ma.MaskedArray(
-            out, mask=np.ma.getmaskarray(values) | ~np.isfinite(out))
     return _scale.transform(kind, params, values, inverse)
 
 

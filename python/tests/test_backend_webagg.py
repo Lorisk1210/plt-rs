@@ -11,6 +11,7 @@ messages (``backend_webagg_core``), its WebSocket's origin check (its
 
 import base64
 import inspect
+from io import BytesIO
 import json
 import os
 import re
@@ -23,6 +24,8 @@ import textwrap
 import urllib.request
 from unittest.mock import MagicMock
 
+import numpy as np
+from PIL import Image
 import pytest
 
 #: How long a step may take, in seconds.
@@ -157,6 +160,79 @@ def test_webagg_serves_and_drives_a_figure():
         if proc.poll() is None:
             proc.kill()
             proc.communicate()
+
+
+@pytest.fixture
+def webagg_client():
+    from pltrs.backends import backend_webagg as webagg
+    from pltrs.figure import Figure
+
+    figure = Figure(figsize=(2, 1), dpi=32, facecolor="white")
+    canvas = webagg.FigureCanvasWebAgg(figure)
+    manager = webagg.FigureManagerWebAgg(canvas, 1)
+    client = MagicMock()
+    manager.add_web_socket(client)
+    return canvas, client
+
+
+def test_webagg_repeated_blits(webagg_client):
+    canvas, client = webagg_client
+    canvas.draw()
+
+    def blit():
+        client.send_binary.reset_mock()
+        canvas.blit()
+        client.send_binary.assert_called_once()
+        assert canvas.get_diff_image() is None
+        return client.send_binary.call_args.args[0]
+
+    client.send_json.reset_mock()
+    empty = blit()
+    assert not np.asarray(Image.open(BytesIO(empty))).any()
+    assert blit() is empty
+    client.send_json.assert_called_once_with({"type": "image_mode", "mode": "diff"})
+
+    renderer = canvas.get_renderer()
+    red = np.array([[[255, 0, 0, 255]]], dtype=np.uint8)
+    renderer.draw_image(renderer.new_gc(), 1, 1, red)
+    pixels = np.asarray(Image.open(BytesIO(blit())))
+    assert np.count_nonzero(pixels[..., 3]) == 1
+    np.testing.assert_array_equal(pixels[-2, 1], red[0, 0])
+    assert blit() == empty
+
+    canvas.manager.handle_json({"type": "refresh"})
+    full = np.asarray(Image.open(BytesIO(blit())))
+    np.testing.assert_array_equal(full, canvas.buffer_rgba())
+    assert blit() == empty
+
+    canvas.manager.handle_json({"type": "resize", "width": 32, "height": 64})
+    canvas.draw()
+    assert canvas._current_image_mode == "full"
+    resized = np.asarray(Image.open(BytesIO(blit())))
+    assert resized.shape == (64, 32, 4)
+    assert not resized.any()
+
+
+def test_webagg_checks_the_renderer_and_mode_on_each_blit(webagg_client):
+    canvas, client = webagg_client
+    pixels = np.full((2, 3, 4), 255, dtype=np.uint8)
+    canvas.get_renderer = MagicMock()
+    canvas.get_renderer().buffer_rgba.return_value = pixels
+    canvas.blit()
+    canvas.blit()
+    canvas.set_image_mode("full")
+    canvas.set_image_mode = MagicMock(wraps=canvas.set_image_mode)
+    client.send_json.reset_mock()
+    canvas.blit()
+    canvas.set_image_mode.assert_called_once_with("diff")
+    client.send_json.assert_called_once_with({"type": "image_mode", "mode": "diff"})
+
+    pixels[-1, -1, 3] = 254
+    for _ in range(2):
+        canvas.blit()
+        assert canvas._current_image_mode == "full"
+        png = client.send_binary.call_args.args[0]
+        np.testing.assert_array_equal(Image.open(BytesIO(png)), pixels)
 
 
 def _serve_under_prefix():

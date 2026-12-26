@@ -183,6 +183,7 @@ class FigureCanvasWebAggCore(backend_agg.FigureCanvasAgg):
         self._force_full = True
         # The last buffer, for diff mode.
         self._last_buff = np.empty((0, 0))
+        self._empty_diff = {}
         # Store the current image mode so that at any point, clients can
         # request the information. This should be changed by calling
         # self.set_image_mode(mode) so that the notification can be given
@@ -283,17 +284,27 @@ class FigureCanvasWebAggCore(backend_agg.FigureCanvasAgg):
             else:
                 self.set_image_mode('diff')
                 diff = buff != self._last_buff
-                output = np.where(diff, buff, 0)
+                output = np.where(diff, buff, 0) if diff.any() else None
 
             # Store the current buffer so we can compute the next diff.
             self._last_buff = buff.copy()
             self._force_full = False
             self._png_is_old = False
 
-            data = output.view(dtype=np.uint8).reshape((*output.shape, 4))
+            # An unchanged frame still needs a transparent PNG of the same size.
+            if output is None:
+                cached = self._empty_diff.get(buff.shape)
+                if cached is not None:
+                    return cached
+                data = np.zeros_like(pixels)
+            else:
+                data = output.view(dtype=np.uint8).reshape((*output.shape, 4))
             with BytesIO() as png:
                 Image.fromarray(data).save(png, format="png")
-                return png.getvalue()
+                frame = png.getvalue()
+            if output is None and len(frame) <= 64 * 1024:
+                self._empty_diff = {buff.shape: frame}
+            return frame
 
     def handle_event(self, event):
         e_type = event['type']

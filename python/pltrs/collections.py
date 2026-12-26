@@ -619,7 +619,7 @@ class Collection(mcolorizer.ColorizingArtist):
         """The paths pltrs (Rust) draws, as new `.Path` objects in the kind
         of sequence matplotlib's collection keeps them in (the path itself
         for a collection given one path)."""
-        paths = [Path(vertices, codes)
+        paths = [Path._from_native(vertices, codes)
                  for vertices, codes in _collections.get_paths(self._native)]
         read_only = self._paths_read_only
         if read_only is not None:

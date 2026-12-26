@@ -213,6 +213,18 @@ class Path:
             pth._steps = 1
         return pth
 
+    @classmethod
+    def _from_native(cls, vertices, codes):
+        """The path of the arrays *vertices* and *codes* that pltrs (Rust)
+        made for it, which need none of the constructor's checks."""
+        path = cls.__new__(cls)
+        path._vertices = vertices
+        path._codes = codes
+        path._steps = 1
+        path._readonly = False
+        path._update_values()
+        return path
+
     #: The native artist's getter and setter of the interpolation steps,
     #: for the path an artist draws (`_drawn_path_of`); None for any other.
     _steps_of = None

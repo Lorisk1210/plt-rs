@@ -84,9 +84,9 @@ def content(obj):
         if obj.dtype.hasobject:
             return (obj.shape, tuple(map(content, obj.ravel().tolist())))
         if isinstance(obj, np.ma.MaskedArray):
-            return (obj.shape, obj.dtype.str, obj.data.tobytes(),
+            return (obj.shape, obj.dtype, obj.data.tobytes(),
                     np.ma.getmaskarray(obj).tobytes())
-        return (obj.shape, obj.dtype.str, obj.tobytes())
+        return (obj.shape, obj.dtype, obj.tobytes())
     if isinstance(obj, (list, tuple)):
         return (type(obj), *map(content, obj))
     if isinstance(obj, Path):

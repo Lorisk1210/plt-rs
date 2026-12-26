@@ -5,9 +5,9 @@
 
 use pltrs::orientation::Orientation;
 use pltrs::patches::{
-    Annulus, Arc, Arrow, ArrowShape, Circle, CirclePolygon, Ellipse, FancyArrow, FancyArrowPatch,
-    FancyBboxPatch, Patch, PatchProps, PathShape, Polygon, Rectangle, RegularPolygon, Shadow,
-    ShadowError, StepBaseline, StepPatch, Wedge,
+    Annulus, Arc, Arrow, ArrowShape, Circle, Ellipse, FancyArrow, FancyArrowPatch, FancyBboxPatch,
+    Patch, PatchProps, PathShape, Polygon, Rectangle, RegularPolygon, Shadow, ShadowError,
+    StepBaseline, StepPatch, Wedge,
 };
 
 use super::super::patch_styles::{PyArrowStyle, PyBoxStyle, PyConnectionStyle};
@@ -75,18 +75,6 @@ fn regular_polygon(
     let mut shape = RegularPolygon::new(xy, sides, radius);
     shape.orientation = orientation;
     Ok(Patch::loose(shape, PatchProps::default()))
-}
-
-/// A loose polygonal circle of `resolution` sides.
-fn circle_polygon(
-    xy: (f64, f64),
-    radius: f64,
-    resolution: usize,
-) -> PyResult<Patch<CirclePolygon>> {
-    Ok(Patch::loose(
-        CirclePolygon::new(xy, radius).with_resolution(resolution),
-        PatchProps::default(),
-    ))
 }
 
 /// A loose elliptical arc from `theta1` to `theta2` degrees.
@@ -252,7 +240,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("new_wedge", wedge)?;
     module.add("new_path_patch", path_patch)?;
     module.add("new_regular_polygon", regular_polygon)?;
-    module.add("new_circle_polygon", circle_polygon)?;
     module.add("new_arc", arc)?;
     module.add("new_annulus", annulus)?;
     module.add("new_arrow", arrow)?;

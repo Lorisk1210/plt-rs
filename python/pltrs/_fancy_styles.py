@@ -94,9 +94,11 @@ class FancyStylesMixin:
 
     def __setstate__(self, state):
         super().__setstate__(state)
+        from . import _pickling
         for key in _STYLE_ACCESSORS:
             if key in state:
-                self._watch_style(key, state[key][0])
+                _pickling.when_readable(
+                    self, lambda key=key: self._watch_style(key, state[key][0]))
 
     def _set_style(self, key, style, registry, native_set, native_get):
         """Give the patch *style* of *registry*, set by *native_set* and
@@ -123,7 +125,8 @@ class FancyStylesMixin:
         if kept != description:
             style = registry(description)
             self.__dict__[key] = (style, description)
-        if isinstance(style, _Described):
+        if isinstance(style, _Described) and (
+                _own_state.kept(self, key) is style or not _own_state._read_by_package(self)):
             style.__dict__.pop("_from_name", None)
             self._watch_style(key, style)
         return style

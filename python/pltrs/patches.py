@@ -27,6 +27,7 @@ from ._native import artist as _artist, patches as _patches
 from ._patch_styles import (  # noqa: F401  (matplotlib.patches exports them)
     ArrowStyle, BoxStyle, ConnectionStyle, _native_spec, _Style, calls_program)
 
+_pickling = _lazy_imports.module(globals(), "._pickling")
 _own_state = _lazy_imports.module(globals(), "._own_state")
 # The state patches keep as an object of their own (`._own_state`).
 _state = _lazy_imports.module(globals(), "._patch_state", "_state")
@@ -1415,7 +1416,7 @@ class RegularPolygon(Patch):
 
     def __setstate__(self, state):
         super().__setstate__(state)
-        self._watch_xy()
+        _pickling.when_readable(self, self._watch_xy)
 
     def _watch_geometry(self):
         """Have the polygon recompute its transform where matplotlib's does
@@ -2565,7 +2566,7 @@ class Ellipse(Patch):
 
     def __setstate__(self, state):
         super().__setstate__(state)
-        self._watch_center()
+        _pickling.when_readable(self, self._watch_center)
 
     def _recompute_transform(self):
         """The patch transform matplotlib's draws and measures compute
@@ -3771,7 +3772,7 @@ default: 'arc3'
     def __setstate__(self, state):
         super().__setstate__(state)
         if "_mutable_route" in self.__dict__:
-            self._watch_route(self._mutable_route)
+            _pickling.when_readable(self, lambda: self._watch_route(self._mutable_route))
 
     def _keep_styles(self, connectionstyle, arrowstyle):
         """Give the arrow the styles it is made with, as matplotlib's

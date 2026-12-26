@@ -2434,6 +2434,7 @@ class EventCollection(LineCollection):
         """Set the positions of the events."""
         _collections.set_event_positions(self._native, _event_positions(
             positions, self.get_lineoffset(), self.get_linelength()))
+        _own_state.drop(self, "paths")
 
     def add_positions(self, position):
         """Add one or more events at the specified positions."""
@@ -2467,6 +2468,7 @@ class EventCollection(LineCollection):
             np.fliplr(segment)
         _collections.set_event_orientation(
             self._native, 'vertical' if self.is_horizontal() else 'horizontal')
+        _own_state.drop(self, "paths")
         self.stale = True
 
     def set_orientation(self, orientation):
@@ -2502,6 +2504,7 @@ class EventCollection(LineCollection):
             return
         self._place_lines(self.get_lineoffset(), linelength)
         _collections.set_event_lines(self._native, None, float(linelength))
+        _own_state.drop(self, "paths")
         _values.remember(self, "linelength", linelength)
 
     def get_lineoffset(self):
@@ -2515,6 +2518,7 @@ class EventCollection(LineCollection):
             return
         self._place_lines(lineoffset, self.get_linelength())
         _collections.set_event_lines(self._native, float(lineoffset), None)
+        _own_state.drop(self, "paths")
         _values.remember(self, "lineoffset", lineoffset)
 
     def get_linewidth(self):

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use pltrs_core::hatch;
 use pltrs_core::path::convert::{SnapMode as PathSnap, VertexSource};
-use pltrs_core::{Affine2D, Path, PathCode, Point, Rgba};
+use pltrs_core::{Affine2D, Bbox, Path, PathCode, Point, Rgba};
 use pltrs_raster::{Antialias, Clip, ClipBox, FillRule, Pixmap, RasterError, Rgba8};
 use pltrs_text::TextRun;
 use pltrs_text::tex::{TexError, TexText};
@@ -165,6 +165,56 @@ impl RasterRenderer {
             .flatten_curves(true)
             .collect_path()
     }
+
+    /// The clip box enlarged for a repeated circle, and its centre before offsets.
+    fn marker_region(
+        &self,
+        gc: &GraphicsContext,
+        batch: &PathCollection<'_>,
+        rect: ClipBox,
+    ) -> Option<(Bbox, Point)> {
+        let [path] = batch.paths else {
+            return None;
+        };
+        if batch.offsets.len() < 2
+            || batch.path_transforms.len() > 1
+            || batch.linewidths.len() > 1
+            || batch.facecolors.is_empty()
+            || gc.clip_path.is_some()
+            || gc.sketch.is_some()
+            || gc.hatch.is_some()
+            || gc.snap == crate::SnapMode::Always
+            || gc.join == crate::JoinStyle::Miter
+            || !gc.dashes.is_solid()
+            || !batch.dashes.iter().all(crate::Dashes::is_solid)
+        {
+            return None;
+        }
+        let own = batch.path_transforms.first().copied().unwrap_or_default();
+        let transform = own.agg_then(batch.master_transform);
+        let [scale, _, _, _, x, y] = transform.values();
+        let r = -path.vertices().first()?.y;
+        let radius = (scale * r).abs();
+        let width = self.px(*batch.linewidths.first().unwrap_or(&gc.linewidth));
+        // A small unsnapped circle stays non-flat under translation.
+        if transform != Affine2D::scaling(scale, scale).translate(x, y)
+            || !(0.25..=64.0).contains(&radius)
+            || !(width == 0.0 || (1e-6..=16.0).contains(&width))
+            || path != &Path::circle(Point::ORIGIN, r)
+        {
+            return None;
+        }
+        // Subdivision stays in the control box. Allow its diagonal for inner
+        // joins, the full stroke width for outer joins and a pixel for rounding.
+        let reach = 4.0 * radius + width + 1.0;
+        let region = Bbox::from_extents(
+            f64::from(rect.x0()) - reach,
+            f64::from(rect.y0()) - reach,
+            f64::from(rect.x1()) + reach,
+            f64::from(rect.y1()) + reach,
+        );
+        Some((region, transform.translation_part()))
+    }
 }
 
 impl Renderer for RasterRenderer {
@@ -262,11 +312,37 @@ impl Renderer for RasterRenderer {
             return;
         }
         let rect = self.clip_box(gc);
-        let masked = self.prepare_clip_mask(gc, Some(rect.unwrap_or_else(|| self.full_box())));
+        let bounds = rect.unwrap_or_else(|| self.full_box());
+        let masked = self.prepare_clip_mask(gc, Some(bounds));
         let clip = collection.facecolors.is_empty() && gc.hatch.is_none();
+        let region = self.marker_region(gc, collection, bounds);
+        // Look one finite offset ahead, in the same order as items_cycled.
+        // Peeking at the items would copy the graphics context at every step.
+        let mut following = collection
+            .offsets
+            .iter()
+            .zip(collection.facecolors.iter().cycle())
+            .filter(|(p, _)| p.is_finite())
+            .skip(1);
+        // Stay well inside Agg's fixed-point range.
+        let height = f64::from(self.height());
+        let bounded = |p: Point| p.x.abs() <= 2e6 && (height - p.y).abs() <= 2e6;
         let mut conditioned = std::mem::take(&mut self.conditioned);
         let mut flattened = std::mem::take(&mut self.flattened);
         for item in collection.items_cycled(gc, ItemCycle::Agg) {
+            let transform = self.to_device(&item.transform);
+            // A later path with an invalid first point can reuse the previous
+            // outline's start. Skip only if the next fill sets a valid start.
+            if let Some((region, origin)) = region
+                && let Some((&offset, &face)) = following.next()
+                && !region.contains(transform.translation_part())
+                && bounded(item.transform.translation_part())
+                && bounded(origin + offset)
+                && !face.is_transparent()
+                && visible(gc.fill_color(face))
+            {
+                continue;
+            }
             let conditioning = Conditioning {
                 has_codes: true,
                 clip,
@@ -275,7 +351,6 @@ impl Renderer for RasterRenderer {
                 simplify: None,
                 sketch: sketch_params(item.gc.sketch),
             };
-            let transform = self.to_device(&item.transform);
             self.condition_into(item.path, transform, &conditioning, &mut conditioned);
             // The fill and the stroke would each flatten the curves (of a
             // marker, say) the same way: flatten them once.

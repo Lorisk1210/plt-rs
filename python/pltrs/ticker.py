@@ -1074,16 +1074,27 @@ class ScalarFormatter(_NativeFormatter):
         if value is np.ma.masked:
             return ""
         if isinstance(value, Integral):
-            return self.fix_minus("%d" % value)
-        if getattr(self.axis, "__name__", "") in ("xaxis", "yaxis"):
-            if not isinstance(value, numbers.Real):
-                # matplotlib measures the value's distance to the values of
-                # its neighbouring pixels, as given.
-                abs(np.zeros(2) - value).max()
-            text = _axis.format_data_short(*self.axis._args(), float(value))
-            if text is not None:
-                return text
-        return super().format_data_short(value)
+            return self._format_maybe_minus_and_locale("%d", value)
+        name = getattr(self.axis, "__name__", "")
+        if name in ("xaxis", "yaxis"):
+            if (not self._useLocale and hasattr(self.axis, "_args")
+                    and not getattr(self.axis, "_held", False)
+                    and isinstance(value, numbers.Real)):
+                text = _axis.format_data_short(*self.axis._args(), float(value))
+                if text is not None:
+                    return text
+            # Use the distance to the neighbouring pixels in data coordinates.
+            transform = getattr(self.axis.axes, f"get_{name}_transform")()
+            along = 0 if name == "xaxis" else 1
+            point = transform.transform((value, 0) if along == 0 else (0, value))
+            steps = [[-1, 0], [1, 0]] if along == 0 else [[0, -1], [0, 1]]
+            neighbours = transform.inverted().transform(point + steps)[:, along]
+            delta = abs(neighbours - value).max()
+        else:
+            low, high = self.axis.get_view_interval()
+            delta = (high - low) / 1e4
+        fmt = f"%-#.{cbook._g_sig_digits(value, delta)}g"
+        return self._format_maybe_minus_and_locale(fmt, value)
 
 
 class LogFormatter(Formatter):

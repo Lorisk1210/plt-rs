@@ -81,6 +81,53 @@ def test_plotting_methods_return_matplotlib_types():
     assert repr(sublist) == f'<Axes.ArtistList of {len(ax.lines)} lines>'
 
 
+def test_line_list_follows_the_axes_and_iteration_keeps_its_snapshot():
+    class Trace(lines.Line2D):
+        pass
+
+    _, ax = plt.subplots()
+    view = ax.lines
+    traces = ax.ArtistList(ax, 'lines', valid_types=Trace)
+    assert len(view) == 0
+    first, = ax.plot([1, 2])
+    ax.text(0.5, 0.5, 'middle')
+    last = ax.add_artist(Trace([0, 1], [2, 1]))
+    assert len(view) == 2 and view[0] is first and view[-1] is last
+    assert len(traces) == 1 and traces[0] is last
+    assert view[::-1] == [last, first]
+
+    iterator = iter(view)
+    assert next(iterator) is first
+    last.remove()
+    assert len(view) == 1 and view[-1] is first
+    assert list(iterator) == [last]
+    ax.add_line(last)
+    assert view[1] is last
+    ax.clear()
+    assert len(view) == 0
+    with pytest.raises(IndexError, match='list index out of range'):
+        view[-1]
+
+
+def test_line_list_uses_list_index_rules():
+    _, ax = plt.subplots()
+    line, = ax.plot([1, 2])
+    assert ax.lines[np.int64(-1)] is line
+    for key in (-2, 1, 2**80):
+        with pytest.raises(IndexError):
+            ax.lines[key]
+    with pytest.raises(TypeError):
+        ax.lines[1.5]
+
+    class RemoveLine:
+        def __index__(self):
+            line.remove()
+            return 0
+
+    assert ax.lines[RemoveLine()] is line
+    assert len(ax.lines) == 0
+
+
 def test_figures_check_and_keep_what_matplotlib_does():
     fig = plt.figure()
     with pytest.raises(ValueError, match=r"figure size must be positive finite not \[nan"):

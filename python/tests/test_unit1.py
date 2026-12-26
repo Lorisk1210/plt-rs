@@ -89,6 +89,44 @@ def extent(artist, fig):
     return np.round(artist.get_window_extent(fig.canvas.get_renderer()).bounds, 1).tolist()
 
 
+def test_plot_missing_float_values():
+    _, ax = plt.subplots()
+    data = np.ma.array([[np.nan, np.nan], [1., np.nan], [2., np.nan]],
+                       mask=[[False, False], [True, False], [False, False]])
+    first, second = ax.plot(data)
+    assert ax.yaxis.get_converter() is None
+    np.testing.assert_array_equal(first.get_ydata(orig=False), [np.nan, np.nan, 2.])
+    np.testing.assert_array_equal(second.get_ydata(orig=False), [np.nan] * 3)
+
+
+def test_float_array_converter_after_leading_nans():
+    scalar = munits.ConversionInterface()
+    array = munits.ConversionInterface()
+    registry = munits.Registry({np.float32: scalar})
+    data = np.array([[np.nan, np.inf], [np.nan, 2.]], dtype=np.float32)
+    assert registry.get_converter(data) is scalar
+    assert registry.get_converter(data[:, 0]) is scalar
+    registry[np.ndarray] = array
+    assert registry.get_converter(data) is array
+
+
+def test_object_array_converter_after_nan():
+    registry = munits.Registry({Q: QConverter()})
+    assert registry.get_converter(np.array([np.nan, Q(1)], object)) is registry[Q]
+
+
+def test_registry_subclass_gets_first_finite_float():
+    converter = munits.ConversionInterface()
+
+    class ByValue(munits.Registry):
+        def get_converter(self, x):
+            if isinstance(x, np.floating):
+                return converter if x == 1 else None
+            return super().get_converter(x)
+
+    assert ByValue().get_converter(np.array([np.nan, 1.])) is converter
+
+
 def test_errorbar_timedelta_ends_as_matplotlib_adds_them():
     # ``date + timedelta(hours=-12)`` is the day before; matplotlib adds
     # the negated error, so the lower end of the first bar is June 30.

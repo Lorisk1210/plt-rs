@@ -136,7 +136,14 @@ def _native_patch_props(props, cls):
     and the others, which the patches are set afterwards.
     """
     props = cbook.normalize_kwargs({} if props is None else props, cls)
-    native = {k: v for k, v in props.items() if k in _NATIVE_PATCH_PROPS}
+    native = {}
+    for key, value in props.items():
+        if key == "color":
+            # Wedge.set applies keywords in order. A color replaces both.
+            native.pop("facecolor", None)
+            native.pop("edgecolor", None)
+        if key in _NATIVE_PATCH_PROPS:
+            native[key] = value
     for key in ("facecolor", "edgecolor", "color"):
         # "none" stays itself: no alpha makes it visible.
         if native.get(key) is not None and not cbook._str_lower_equal(native[key], "none"):
@@ -144,7 +151,7 @@ def _native_patch_props(props, cls):
     if isinstance(native.get("linestyle"), tuple):
         offset, seq = native["linestyle"]
         native["linestyle"] = (offset, tuple(seq))
-    return native, {k: v for k, v in props.items() if k not in native}
+    return native, {k: v for k, v in props.items() if k not in _NATIVE_PATCH_PROPS}
 
 
 def _colors_or_empty(color):

@@ -303,7 +303,7 @@ class _TextFont(_mirrors.Mirroring):
 
     def push(self, fontproperties):
         text = self._text_ref()
-        if text is not None:
+        if text is not None and text.__dict__.get("_font_object") is fontproperties:
             _text.set_fontproperties(text._native, FontManager._props(fontproperties))
 
 
@@ -371,14 +371,25 @@ class Text(Artist):
     def set_clip_box(self, clipbox):
         # docstring inherited: matplotlib's override has none.
         super().set_clip_box(clipbox)
+        self._update_clip_properties()
 
     def set_clip_path(self, path, transform=None):
         # docstring inherited: matplotlib's override has none.
         super().set_clip_path(path, transform)
+        self._update_clip_properties()
 
     def set_clip_on(self, b):
         # docstring inherited: matplotlib's override has none.
         super().set_clip_on(b)
+        self._update_clip_properties()
+
+    def _update_clip_properties(self):
+        patch = self.__dict__.get("_bbox_mirror")
+        if patch is not None:
+            with _mirrors.detached(patch):
+                patch.set_clip_box(self.get_clip_box())
+                patch.set_clip_path(self.get_clip_path())
+                patch.set_clip_on(self.get_clip_on())
 
     zorder = 3
     _charsize_cache = dict()
@@ -528,7 +539,7 @@ class Text(Artist):
             t.set_bbox(dict(facecolor='red', alpha=0.5))
         """
         if rectprops is None:
-            _text.set_bbox(self._native, None)
+            self._replace_bbox(None)
             return
         # matplotlib copies the properties first (``rectprops.copy()``),
         # then pops the box style and pad off the copy.
@@ -551,9 +562,14 @@ class Text(Artist):
                     boxstyle += ",pad=%0.2f" % (0.3 if pad is None else pad)
                 boxstyle = BoxStyle(boxstyle)
             props["boxstyle"] = _native_spec(boxstyle, BoxStyle)
-        # The style object, which a style of the program's is known by.
-        self._bbox_style = boxstyle
+        self._replace_bbox(props, boxstyle)
+
+    def _replace_bbox(self, props, boxstyle=None):
         _text.set_bbox(self._native, props)
+        self._bbox_style = boxstyle
+        old = self.__dict__.pop("_bbox_mirror", None)
+        if old is not None:
+            del old._mirror
 
     def update_bbox_position_size(self, renderer):
         """
@@ -562,18 +578,18 @@ class Text(Artist):
         This method should be used when the position and size of the bbox needs
         to be updated before actually drawing the bbox.
         """
-        if self.get_bbox_patch() is not None:
-            # matplotlib lays the text out with *renderer* to size the box.
+        patch = self.get_bbox_patch()
+        if patch is not None:
+            from ._text_box import place
             _check_metrics_renderer(renderer)
-        # pltrs: the patch of `get_bbox_patch` moves where pltrs (Rust) draws
-        # the box in the figure's current layout.
-        from ._text_box import place
-        place(self)
+            with _measured_by_given(renderer, self):
+                place(self, patch, renderer)
 
     def update_from(self, other):
         # docstring inherited
         check_copyable(other)
         self._took_from(other, _text.update_from(self._native, other._native))
+        self.__dict__.pop("_font_object", None)
         if "_picker" in other.__dict__:
             self._picker = other._picker
         self.stale = True
@@ -606,13 +622,14 @@ class Text(Artist):
         --------
         .set_bbox : To change the position of the bounding box
         """
-        if color is None:
-            # The patch's default colours, as matplotlib's patch takes None.
+        if color is None or "_bbox_mirror" in self.__dict__:
+            # A patch the caller holds must see the new face color.
             patch = self.get_bbox_patch()
             if patch is None:
-                self.set_bbox(dict(facecolor=None, edgecolor=None))
+                self.set_bbox(dict(facecolor=color, edgecolor=color))
             else:
-                patch.set_facecolor(None)
+                patch.set_facecolor(color)
+            self.stale = True
             return
         from .colors import to_rgba
         # matplotlib's box patch fails to take a colour that is no colour.
@@ -2387,28 +2404,36 @@ or callable, default: value of *xycoords*
         if self._figure is not None:
             _computed_transforms.track(self, self._figure)
 
-    def _evaluate_coords(self):
-        """Hand pltrs (Rust) the coordinate systems the program evaluates
-        as they are now."""
-        if _text_coords.is_evaluated(self._xycoords):
+    def _evaluate_coords(self, renderer=None):
+        """Refresh mutable coordinates before drawing or measuring."""
+        if (_text_coords.is_evaluated(self._xycoords)
+                and (self._places_xy() or _is_offset(self._textcoords))):
+            coords = self._xycoords
+            if renderer is not None:
+                coords = self._get_xy_transform(renderer, coords)
             _annotation.set_xycoords(
-                self._native, _native_coords(self._xycoords, self.figure))
+                self._native, _native_coords(coords, self.figure))
         if _text_coords.is_evaluated(self._textcoords):
+            coords = self._textcoords
+            if renderer is not None:
+                coords = self._get_xy_transform(renderer, coords)
+                # PositionedMixin must return this transform without calling
+                # the coordinates again with the figure's renderer.
+                key = (_artist.draw_count(self._native),
+                       self.__dict__.get("_measures", 0) + 1)
+                self._positioned_transform = (key, coords, True)
             _annotation.set_textcoords(
-                self._native,
-                _native_coords(self._textcoords, self.figure, "textcoords"))
+                self._native, _native_coords(coords, self.figure, "textcoords"))
 
     def get_window_extent(self, renderer=None):
-        # Return the `.Bbox` bounding the text and the arrow, in display
-        # units. The renderer is not used: pltrs (Rust) measures them.
+        # The text and arrow share the renderer that positions them.
         if not self.get_visible() or (self._figure is not None
                                       and not self._check_xy(renderer)):
             return Bbox.unit()
+        renderer = self._measuring_renderer(renderer, self.get_figure(root=True))
         self.update_positions(renderer)
-        # matplotlib's measures the text then (``Text.get_window_extent``).
-        self._measuring_renderer(renderer, self.get_figure(root=True))
-        self._measured()
-        return self._native_extent(lambda: Text._text_extent(self))
+        with _measured_by_given(renderer, self):
+            return self._native_extent(lambda: Text._text_extent(self))
 
     def contains(self, mouseevent):
         if self._different_canvas(mouseevent):
@@ -2551,8 +2576,10 @@ or callable, default: value of *xycoords*
         # the text coordinates, and for the arrow the text's extent (with
         # *renderer*) and the point.
         _unusable.check(self, measuring=True)
+        self._evaluate_coords(renderer)
         if self.arrowprops is not None:
             self._measuring_renderer(renderer, self.get_figure(root=True))
+        self._measured()
         self.stale = True
 
 

@@ -151,6 +151,8 @@ pub fn histogram<T: BinSample>(
     check_weights(data.len(), opts.weights)?;
     let plan = plan_edges(data, &opts.bins, opts.range, opts.weights.is_some())?;
     let counts = match plan.uniform {
+        // An infinite estimated width leaves one edge and no bin for the samples.
+        Some(Uniform { count: 0, .. }) => return Err(StatsError::ZeroBins),
         Some(uniform) => counting::uniform(data, opts.weights, &plan.edges, uniform),
         None => counting::by_edges(data, opts.weights, &plan.edges),
     };
@@ -435,6 +437,17 @@ mod tests {
             edges_of::<f64>(&[], Bins::Estimator(BinEstimator::Fd)).unwrap(),
             vec![0.0, 1.0]
         );
+    }
+
+    #[test]
+    fn an_overflowing_scott_width_leaves_no_bins_to_count() {
+        let data = [1e155, 2e155];
+        let options = HistogramOptions {
+            bins: Bins::Estimator(BinEstimator::Scott),
+            ..HistogramOptions::default()
+        };
+        assert_eq!(histogram_bin_edges(&data, options.clone()), Ok(vec![1e155]));
+        assert_eq!(histogram(&data, options), Err(StatsError::ZeroBins));
     }
 
     #[test]

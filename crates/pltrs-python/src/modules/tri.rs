@@ -2,9 +2,8 @@
 //! triangulations, point location, interpolation, refinement and mesh
 //! analysis, done by `pltrs::tri`.
 //!
-//! A triangulation crosses as a native value; interpolators, finders,
-//! refiners and analyzers borrow it in pltrs (Rust), so each query here
-//! makes the one it needs from the triangulation the Python object keeps.
+//! The Python triangulation holds the native triangulation. Its finders
+//! and interpolators share the same search map.
 
 use pltrs::tri::{
     CubicKind, CubicTriInterpolator, LinearTriInterpolator, TriAnalyzer, TriContourGenerator,
@@ -204,19 +203,33 @@ fn plane_coefficients(tri: Native<Triangulation>, z: NdArray) -> PyResult<NdArra
     NdArray::with_shape(planes.into_iter().flatten().collect(), vec![rows, 3])
 }
 
+/// Build the map now so invalid triangles fail when Python creates the finder.
+fn initialize_finder(tri: Native<Triangulation>) -> PyResult<Owned> {
+    let cache = tri.borrow_mut().keep_trifinder_map();
+    tri.borrow().trifinder()?;
+    Python::with_gil(|py| Ok(crate::binding::wrap_native(py, cache)?.unbind()))
+}
+
+fn triangle_index(finder: &TriFinder<'_>, x: f64, y: f64) -> i64 {
+    finder
+        .find(x, y)
+        .map_or(-1, |t| i64::try_from(t).unwrap_or(i64::MAX))
+}
+
+/// A single point needs no input or output buffers.
+fn find_one(tri: Native<Triangulation>, x: f64, y: f64) -> PyResult<i64> {
+    Ok(triangle_index(&tri.borrow().trifinder()?, x, y))
+}
+
 /// The triangle holding each point `(x[i], y[i])`, `-1` outside.
 fn find(tri: Native<Triangulation>, x: NdArray, y: NdArray) -> PyResult<NdArray<i64>> {
     let tri = tri.borrow();
-    let finder = TriFinder::new(&tri)?;
+    let finder = tri.trifinder()?;
     Ok(NdArray::from_vec(
         x.data
             .iter()
             .zip(&y.data)
-            .map(|(&x, &y)| {
-                finder
-                    .find(x, y)
-                    .map_or(-1, |t| i64::try_from(t).unwrap_or(i64::MAX))
-            })
+            .map(|(&x, &y)| triangle_index(&finder, x, y))
             .collect(),
     ))
 }
@@ -344,10 +357,21 @@ fn refine_field(
     Ok((refined.triangulation, NdArray::from_vec(values)))
 }
 
+/// Rescaling needs at least one visible triangle to measure
+/// the range of its coordinates.
+fn analyzer(tri: &Triangulation, rescale: bool) -> PyResult<TriAnalyzer<'_>> {
+    if rescale && tri.unmasked().next().is_none() {
+        return Err(PyErr::value_error(
+            "zero-size array to reduction operation maximum which has no identity",
+        ));
+    }
+    Ok(TriAnalyzer::new(tri))
+}
+
 /// The factors scaling the triangulation to a unit square.
 fn scale_factors(tri: Native<Triangulation>) -> PyResult<(f64, f64)> {
     let tri = tri.borrow();
-    let [sx, sy] = TriAnalyzer::new(&tri).scale_factors();
+    let [sx, sy] = analyzer(&tri, true)?.scale_factors();
     Ok((sx, sy))
 }
 
@@ -356,7 +380,7 @@ fn scale_factors(tri: Native<Triangulation>) -> PyResult<(f64, f64)> {
 fn circle_ratios(tri: Native<Triangulation>, rescale: bool) -> PyResult<NdArray> {
     let tri = tri.borrow();
     Ok(NdArray::from_vec(
-        TriAnalyzer::new(&tri)
+        analyzer(&tri, rescale)?
             .circle_ratios(rescale)
             .into_iter()
             .map(|r| r.unwrap_or(f64::NAN))
@@ -372,7 +396,7 @@ fn flat_tri_mask(
     rescale: bool,
 ) -> PyResult<Vec<bool>> {
     let tri = tri.borrow();
-    Ok(TriAnalyzer::new(&tri).flat_tri_mask(min_circle_ratio, rescale))
+    Ok(analyzer(&tri, rescale)?.flat_tri_mask(min_circle_ratio, rescale))
 }
 
 /// The contour lines of `z` (one value per point) at `level`, as one
@@ -423,6 +447,8 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("neighbors", neighbors)?;
     module.add("is_delaunay", is_delaunay)?;
     module.add("plane_coefficients", plane_coefficients)?;
+    module.add("initialize_finder", initialize_finder)?;
+    module.add("find_one", find_one)?;
     module.add("find", find)?;
     module.add("interpolate", interpolate)?;
     module.add("refine", refine)?;
@@ -432,4 +458,20 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("flat_tri_mask", flat_tri_mask)?;
     module.add("contour_lines", contour_lines)?;
     module.add("filled_contour", filled_contour)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_rescaling_requires_an_unmasked_triangle() {
+        let tri = Triangulation::new(&[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0], vec![[0, 1, 2]]).unwrap();
+        assert_eq!(analyzer(&tri, true).unwrap().scale_factors(), [1.0, 1.0]);
+        let hidden = tri.with_mask(Some(vec![true])).unwrap();
+        assert!(analyzer(&hidden, true).is_err());
+        let unscaled = analyzer(&hidden, false).unwrap();
+        assert_eq!(unscaled.circle_ratios(false), [None]);
+        assert_eq!(unscaled.flat_tri_mask(0.01, false), [true]);
+    }
 }

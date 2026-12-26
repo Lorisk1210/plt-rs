@@ -11,7 +11,7 @@ pub(super) use axis_scale::options as scale_options;
 pub(super) use axis_scale::{PyScale, python_scale};
 
 use pltrs::scale::{
-    AsinhTransform, LogTransform, LogitTransform, NonPositive, ScaleError, SymmetricalLogTransform,
+    LogTransform, LogitTransform, NonPositive, ScaleError, SymmetricalLogTransform,
 };
 use pltrs::transforms::AxisMap;
 
@@ -36,8 +36,7 @@ pub(super) fn nonpositive(name: &str) -> PyResult<NonPositive> {
 }
 
 /// The map of `kind` with `params`: `"log"` `(base, nonpositive)`,
-/// `"symlog"` `(base, linthresh, linscale)`, `"logit"` `(nonpositive,)`,
-/// `"asinh"` `(linear_width,)`.
+/// `"symlog"` `(base, linthresh, linscale)`, `"logit"` `(nonpositive,)`.
 fn map(kind: &str, params: &Bound<'_>) -> PyResult<Box<dyn AxisMap>> {
     Ok(match kind {
         "log" => {
@@ -51,10 +50,6 @@ fn map(kind: &str, params: &Bound<'_>) -> PyResult<Box<dyn AxisMap>> {
         "logit" => {
             let (clip,): (String,) = params.extract()?;
             Box::new(LogitTransform::new(nonpositive(&clip)?))
-        }
-        "asinh" => {
-            let (linear_width,): (f64,) = params.extract()?;
-            Box::new(AsinhTransform::new(linear_width)?)
         }
         _ => return Err(PyErr::value_error(format!("no scale map named {kind:?}"))),
     })

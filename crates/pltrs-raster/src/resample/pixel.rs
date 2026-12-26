@@ -85,6 +85,8 @@ pub mod ops {
         const ACCUM_ZERO: Self::Accum;
         /// The clip accessor's background pixel (`no_color()`).
         const BACKGROUND: Self;
+        /// Whether each pixel supplies its own alpha.
+        const HAS_ALPHA: bool;
         /// Adds `weight × self` to `acc`.
         fn accumulate(self, acc: &mut Self::Accum, weight: i32);
         /// The span colour of a nearest-neighbour sample.
@@ -104,6 +106,7 @@ pub mod ops {
         type Accum = T::Acc;
         const ACCUM_ZERO: T::Acc = T::ACC_ZERO;
         const BACKGROUND: Self = T::ZERO;
+        const HAS_ALPHA: bool = false;
 
         fn accumulate(self, acc: &mut T::Acc, weight: i32) {
             *acc = self.accumulate(*acc, weight);
@@ -146,6 +149,7 @@ pub mod ops {
         type Accum = [T::Acc; 4];
         const ACCUM_ZERO: [T::Acc; 4] = [T::ACC_ZERO; 4];
         const BACKGROUND: Self = [T::ZERO; 4];
+        const HAS_ALPHA: bool = true;
 
         fn accumulate(self, acc: &mut [T::Acc; 4], weight: i32) {
             for (sum, channel) in acc.iter_mut().zip(self) {

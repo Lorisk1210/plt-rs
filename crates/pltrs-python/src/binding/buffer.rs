@@ -6,9 +6,6 @@
 //! writing fills a new array of `numpy.empty` through its buffer, so the
 //! array Python gets owns its data and is writable.
 
-#[cfg(target_arch = "x86_64")]
-mod planar;
-
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -82,6 +79,35 @@ impl Element for f64 {
 
     fn read_le(bytes: &[u8]) -> Self {
         Self::from_le_bytes(bytes.try_into().expect("an item of eight bytes"))
+    }
+
+    dtype_cell!();
+}
+
+impl Element for f32 {
+    const DTYPE: &'static str = "<f4";
+
+    fn from_scalar(value: Scalar) -> Option<Self> {
+        f64::from_scalar(value).map(|x| x as Self)
+    }
+
+    fn from_object(object: &Bound<'_>) -> PyResult<Self> {
+        object.extract()
+    }
+
+    fn write_le(self, out: &mut [u8]) {
+        out.copy_from_slice(&self.to_le_bytes());
+    }
+
+    fn read_le(bytes: &[u8]) -> Self {
+        let bits = u32::from_le_bytes(bytes.try_into().expect("an item of four bytes"));
+        // The scalar path widens to f64, which quiets signalling NaNs.
+        // Keep the sign and payload identical in figure archives.
+        if bits & 0x7fff_ffff > f32::INFINITY.to_bits() {
+            Self::from_bits(bits | 0x0040_0000)
+        } else {
+            Self::from_bits(bits)
+        }
     }
 
     dtype_cell!();
@@ -410,6 +436,13 @@ fn numpy_ndarray(py: Python<'_>) -> PyResult<Bound<'_>> {
     Ok(NDARRAY.get_or_init(|| class.unbind()).bind(py))
 }
 
+impl Bound<'_> {
+    /// Whether the object is a numpy array of exactly type `ndarray`.
+    pub(crate) fn is_plain_ndarray(&self) -> bool {
+        numpy_ndarray(self.py()).is_ok_and(|class| self.type_ptr() == class.as_ptr().cast())
+    }
+}
+
 /// A number Python receives as a `numpy.float64` scalar: what matplotlib
 /// hands the program's code where it read the number off an array (a
 /// tick location, a limit of its boxes).
@@ -492,6 +525,7 @@ impl Layout {
     fn dtype(self) -> Option<&'static str> {
         match (self.kind, self.size, self.big_endian) {
             (Kind::Float, 8, false) => Some(f64::DTYPE),
+            (Kind::Float, 4, false) => Some(f32::DTYPE),
             (Kind::Signed, 8, false) => Some(i64::DTYPE),
             (Kind::Unsigned, 1, _) => Some(u8::DTYPE),
             (Kind::Bool, 1, _) => Some(bool::DTYPE),
@@ -499,16 +533,16 @@ impl Layout {
         }
     }
 
-    /// Decodes one item from its bytes.
-    fn decode(self, raw: &[u8]) -> Scalar {
+    /// Decodes one item from its bytes, `size` of them.
+    fn decode<const N: usize>(self, raw: &[u8; N]) -> Scalar {
         let mut bytes = [0_u8; 8];
-        bytes[..self.size].copy_from_slice(raw);
+        bytes[..N].copy_from_slice(raw);
         if self.big_endian {
-            bytes[..self.size].reverse();
+            bytes[..N].reverse();
         }
         let bits = u64::from_le_bytes(bytes);
-        let shift = 64 - 8 * self.size as u32;
-        match (self.kind, self.size) {
+        let shift = 64 - 8 * N as u32;
+        match (self.kind, N) {
             (Kind::Bool, _) => Scalar::Bool(bits != 0),
             (Kind::Unsigned, _) => Scalar::UInt(bits),
             (Kind::Signed, _) => Scalar::Int(((bits << shift) as i64) >> shift),
@@ -521,15 +555,16 @@ impl Layout {
 
 /// An IEEE 754 half-precision number as an `f64`.
 fn half_to_f64(bits: u16) -> f64 {
-    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
-    let exponent = i32::from((bits >> 10) & 0x1f);
-    let mantissa = f64::from(bits & 0x3ff);
-    sign * match exponent {
-        0 => mantissa * 2f64.powi(-24),
-        31 if mantissa == 0.0 => f64::INFINITY,
-        31 => f64::NAN,
-        _ => (1.0 + mantissa / 1024.0) * 2f64.powi(exponent - 15),
-    }
+    let sign = u64::from(bits & 0x8000) << 48;
+    let magnitude = bits & 0x7fff;
+    let value = match magnitude {
+        // Zero and the subnormal numbers count in steps of 2^-24.
+        0..0x0400 => (f64::from(magnitude) * 2f64.powi(-24)).to_bits(),
+        0x0400..0x7c00 => (u64::from(magnitude) << 42) + ((1023 - 15) << 52),
+        0x7c00 => f64::INFINITY.to_bits(),
+        _ => f64::NAN.to_bits(),
+    };
+    f64::from_bits(sign | value)
 }
 
 /// A buffer view, released when dropped. An exporter may point into the
@@ -645,65 +680,84 @@ fn read_buffer<T: Element>(object: &Bound<'_>) -> PyResult<Option<NdArray<T>>> {
     if !view.fill(object) {
         return Ok(None);
     }
-    let raw = &view.view;
     let (format, shape, strides) = view.layout();
-    let size = usize::try_from(raw.itemsize).unwrap_or_default();
+    let size = usize::try_from(view.view.itemsize).unwrap_or_default();
     let layout = Layout::parse(&format, size).ok_or_else(|| {
         PyErr::type_error(format!(
             "cannot read numbers from a buffer of format {format:?}"
         ))
     })?;
     let shape = extents(shape);
-    let count = shape.iter().product::<usize>();
-    if count == 0 {
+    let data = match size {
         // Nothing to read, from a pointer that may be NULL.
-        return Ok(Some(NdArray {
-            data: Vec::new(),
-            shape,
-        }));
-    }
-    let item = |bytes: &[u8]| {
-        let scalar = layout.decode(bytes);
-        T::from_scalar(scalar).ok_or_else(|| {
-            PyErr::value_error(format!("{scalar:?} does not fit an array of {}", T::DTYPE))
-        })
+        _ if shape.contains(&0) => Vec::new(),
+        1 => read_items::<T, 1>(&view, layout, &shape, strides)?,
+        2 => read_items::<T, 2>(&view, layout, &shape, strides)?,
+        4 => read_items::<T, 4>(&view, layout, &shape, strides)?,
+        _ => read_items::<T, 8>(&view, layout, &shape, strides)?,
     };
-    if is_row_major(&shape, strides, size) {
-        // SAFETY: a row-major buffer holds its `count` items of `size`
-        // bytes one after another from `buf`, valid until the view is
-        // released (when this function returns).
-        let bytes = unsafe { std::slice::from_raw_parts(raw.buf.cast::<u8>(), count * size) };
-        let data = if layout.dtype() == Some(T::DTYPE) {
-            bytes.chunks_exact(size).map(T::read_le).collect()
-        } else {
-            bytes
-                .chunks_exact(size)
-                .map(item)
-                .collect::<PyResult<_>>()?
-        };
-        return Ok(Some(NdArray { data, shape }));
-    }
-    #[cfg(target_arch = "x86_64")]
-    if let Some(data) = planar::read(&view, layout) {
-        return Ok(Some(NdArray { data, shape }));
-    }
+    Ok(Some(NdArray { data, shape }))
+}
+
+/// The items of a view that holds at least one, `N` bytes each, in
+/// row-major order. With their size known, the compiler makes a loop for
+/// each layout.
+fn read_items<T: Element, const N: usize>(
+    view: &View,
+    layout: Layout,
+    shape: &[usize],
+    strides: &[isize],
+) -> PyResult<Vec<T>> {
+    let own = layout.dtype() == Some(T::DTYPE);
+    let count = shape.iter().product::<usize>();
     let mut data = Vec::with_capacity(count);
-    let mut index = vec![0_usize; shape.len()];
-    for _ in 0..count {
-        let offset: isize = index
+    let (outer, width, step) = runs(shape, strides, N);
+    // Runs can be as short as the channels of a pixel, so the axis next to
+    // them is a plain loop.
+    let (outer, rows, stride) = match outer {
+        [outer @ .., rows] => (outer, *rows, strides[outer.len()]),
+        [] => (outer, 1, 0),
+    };
+    let mut index = vec![0_usize; outer.len()];
+    for _ in 0..count / (rows * width) {
+        let start: isize = index
             .iter()
             .zip(strides)
             .map(|(&i, &stride)| i as isize * stride)
             .sum();
-        // SAFETY: the exporter guarantees an item of `size` bytes at
-        // `buf + Σ index·stride` for every index within `shape`, valid
-        // until the view is released (after this loop).
-        let bytes =
-            unsafe { std::slice::from_raw_parts(raw.buf.cast::<u8>().offset(offset), size) };
-        data.push(item(bytes)?);
-        advance(&mut index, &shape);
+        for row in 0..rows {
+            let offset = start + row as isize * stride;
+            // SAFETY: the exporter keeps every item within `shape` live
+            // until the view is released. `offset` is that of the first
+            // item of a run.
+            let first = unsafe { view.view.buf.cast::<u8>().offset(offset) };
+            if own && step == N as isize {
+                // SAFETY: the `width` items of the run lie one after
+                // another from `first`. Byte arrays need no alignment.
+                let run = unsafe { std::slice::from_raw_parts(first.cast::<[u8; N]>(), width) };
+                data.extend(run.iter().map(|item| T::read_le(item)));
+                continue;
+            }
+            for i in 0..width {
+                // SAFETY: item `i` of the run lies `i * step` bytes from
+                // `first`, for every `i` below `width`.
+                let item = unsafe { &*first.offset(i as isize * step).cast::<[u8; N]>() };
+                data.push(if own {
+                    T::read_le(item)
+                } else {
+                    let scalar = layout.decode(item);
+                    T::from_scalar(scalar).ok_or_else(|| {
+                        PyErr::value_error(format!(
+                            "{scalar:?} does not fit an array of {}",
+                            T::DTYPE
+                        ))
+                    })?
+                });
+            }
+        }
+        advance(&mut index, outer);
     }
-    Ok(Some(NdArray { data, shape }))
+    Ok(data)
 }
 
 /// The item format of a filled buffer view: `"B"` (unsigned bytes) when
@@ -723,14 +777,27 @@ unsafe fn format_of<'a>(format: *const std::ffi::c_char) -> Cow<'a, str> {
 /// Whether `strides` lay out items of `size` bytes in row-major order,
 /// one after another (extents of one or zero allow any stride).
 fn is_row_major(shape: &[usize], strides: &[isize], size: usize) -> bool {
-    let mut expected = size;
-    for (&extent, &stride) in shape.iter().zip(strides).rev() {
-        if extent > 1 && usize::try_from(stride).ok() != Some(expected) {
-            return false;
+    let (outer, _, step) = runs(shape, strides, size);
+    outer.is_empty() && step == size as isize
+}
+
+/// Splits a buffer into runs of items at equal distances: the shape of the
+/// outer index, the number of items at each outer index and the distance
+/// between them in bytes. A run can span several axes, such as pixels and
+/// channels.
+fn runs<'a>(shape: &'a [usize], strides: &[isize], size: usize) -> (&'a [usize], usize, isize) {
+    let (mut width, mut step) = (1, size as isize);
+    for (axis, (&extent, &stride)) in shape.iter().zip(strides).enumerate().rev() {
+        if extent > 1 {
+            if width == 1 {
+                step = stride;
+            } else if stride != width as isize * step {
+                return (&shape[..=axis], width, step);
+            }
         }
-        expected *= extent;
+        width *= extent;
     }
-    true
+    (&[], width, step)
 }
 
 /// Moves a row-major multi-index to the next position.
@@ -805,13 +872,37 @@ mod tests {
     }
 
     #[test]
+    fn every_half_widens_to_its_value() {
+        for bits in 0..=u16::MAX {
+            let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+            let exponent = i32::from((bits >> 10) & 0x1f);
+            let fraction = f64::from(bits & 0x3ff) / 1024.0;
+            let magnitude = match exponent {
+                0 => fraction * 2f64.powi(-14),
+                31 if fraction == 0.0 => f64::INFINITY,
+                31 => f64::NAN,
+                _ => (1.0 + fraction) * 2f64.powi(exponent - 15),
+            };
+            let value = magnitude.copysign(sign);
+            assert_eq!(half_to_f64(bits).to_bits(), value.to_bits(), "{bits:#06x}");
+        }
+    }
+
+    #[test]
     fn items_in_an_elements_own_layout_read_as_it() {
         assert_eq!(Layout::parse("<d", 8).unwrap().dtype(), Some("<f8"));
         assert_eq!(Layout::parse(">d", 8).unwrap().dtype(), None, "swapped");
-        assert_eq!(Layout::parse("f", 4).unwrap().dtype(), None, "single");
+        assert_eq!(Layout::parse("f", 4).unwrap().dtype(), Some("<f4"));
+        assert_eq!(Layout::parse(">f", 4).unwrap().dtype(), None, "swapped");
         assert_eq!(Layout::parse("q", 8).unwrap().dtype(), Some("<i8"));
         assert_eq!(Layout::parse("?", 1).unwrap().dtype(), Some("|b1"));
         assert_eq!(f64::read_le(&2.5_f64.to_le_bytes()), 2.5);
+        for bits in [0x7f80_0123_u32, 0xff80_0123] {
+            assert_eq!(
+                f32::read_le(&bits.to_le_bytes()).to_bits(),
+                bits | 0x0040_0000
+            );
+        }
         assert_eq!(i64::read_le(&(-3_i64).to_le_bytes()), -3);
         assert!(bool::read_le(&[1]));
         assert_eq!(u8::read_le(&[7]), 7);
@@ -826,6 +917,65 @@ mod tests {
         assert!(!is_row_major(&[3], &[16], 8), "every other item");
         assert!(!is_row_major(&[3], &[-8], 8), "reversed");
         assert!(!is_row_major(&[2, 3], &[8, 16], 8), "column-major");
+    }
+
+    #[test]
+    fn runs_span_the_inner_axes_at_equal_distances() {
+        let shape = [2, 3, 1, 4];
+        for stride in [16, -16, 0] {
+            let rows = runs(&shape, &[stride, 4, -1, 1], 1);
+            assert_eq!(rows, (&shape[..1], 12, 1));
+        }
+        let pixels = runs(&shape, &[12, -4, 0, 1], 1);
+        assert_eq!(pixels, (&shape[..2], 4, 1));
+        let planes = runs(&shape, &[4, 1, 0, 12], 1);
+        assert_eq!(planes, (&shape[..2], 4, 12));
+        assert_eq!(runs(&[2, 3], &[-48, -16], 8), (&[][..], 6, -16));
+        assert_eq!(runs(&[2, 3], &[0, 0], 8), (&[][..], 6, 0), "one number");
+        assert_eq!(runs(&[], &[], 8), (&[][..], 1, 8), "a scalar");
+    }
+
+    #[test]
+    fn strided_rows_keep_their_order_and_item_types() {
+        with_python(|py| {
+            let pixels = eval(
+                py,
+                "",
+                "memoryview(bytes(range(24))).cast('B', [4, 1, 2, 3])[::2]",
+            );
+            let pixels = pixels.extract::<NdArray<u8>>().unwrap();
+            assert_eq!(pixels.shape, [2, 1, 2, 3]);
+            assert_eq!(pixels.data, [0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17]);
+
+            let rows = eval(
+                py,
+                "import array\nraw = b'x' + array.array('d', range(12)).tobytes()",
+                "memoryview(raw)[1:].cast('d', [4, 3])[::-2]",
+            );
+            let unaligned = rows.extract::<NdArray>().unwrap();
+            assert_eq!(unaligned.shape, [2, 3]);
+            assert_eq!(unaligned.data, [9.0, 10.0, 11.0, 3.0, 4.0, 5.0]);
+            let converted = rows.extract::<NdArray<i64>>().unwrap();
+            assert_eq!(converted.data, [9, 10, 11, 3, 4, 5]);
+
+            let swapped = eval(
+                py,
+                "import ctypes\nrow = ctypes.c_double.__ctype_be__ * 2",
+                "memoryview((row * 3)((1, 2), (3, 4), (5, 6)))[::2]",
+            );
+            assert_eq!(
+                swapped.extract::<NdArray>().unwrap().data,
+                [1.0, 2.0, 5.0, 6.0]
+            );
+
+            let flags = eval(
+                py,
+                "",
+                "memoryview(bytes([0, 2, 255, 0])).cast('?', [2, 2])[::-1]",
+            );
+            let flags = flags.extract::<NdArray<bool>>().unwrap();
+            assert_eq!(flags.data, [true, false, false, true]);
+        });
     }
 
     #[test]

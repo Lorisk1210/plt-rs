@@ -38,6 +38,11 @@ fn unreported(function: Owned, argument: Owned) -> PyResult<()> {
     })
 }
 
+/// Apply a change in place without marking the artists or their figure stale.
+fn unseen(function: Owned) -> PyResult<()> {
+    Python::with_gil(|py| pltrs::figure::unseen(|| function.bind(py).call(&[], &[]).map(drop)))
+}
+
 /// The artists of the figure marked stale since they were last taken,
 /// each once, in the order of their first change.
 fn take_stale_reports(figure: Figure) -> PyResult<Vec<RawHandle>> {
@@ -70,5 +75,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("report_stale", report_stale)?;
     module.add("take_stale_reports", take_stale_reports)?;
     module.add("unreported", unreported)?;
+    module.add("unseen", unseen)?;
     module.add("draw_count", draw_count)
 }

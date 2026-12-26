@@ -6,6 +6,9 @@
 //! writing fills a new array of `numpy.empty` through its buffer, so the
 //! array Python gets owns its data and is writable.
 
+#[cfg(target_arch = "x86_64")]
+mod planar;
+
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -678,6 +681,10 @@ fn read_buffer<T: Element>(object: &Bound<'_>) -> PyResult<Option<NdArray<T>>> {
                 .map(item)
                 .collect::<PyResult<_>>()?
         };
+        return Ok(Some(NdArray { data, shape }));
+    }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(data) = planar::read(&view, layout) {
         return Ok(Some(NdArray { data, shape }));
     }
     let mut data = Vec::with_capacity(count);

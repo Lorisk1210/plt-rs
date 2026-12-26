@@ -44,6 +44,16 @@ class Container(tuple):
             self._remove_method(self)
 
     def get_children(self):
+        if type(self) is BarContainer:
+            from .patches import Rectangle
+            # A rectangle subclass can be iterable.
+            for child in self:
+                if type(child) is not Rectangle:
+                    break
+            else:
+                if (not hasattr(Rectangle, "__iter__")
+                        and not hasattr(Rectangle, "__getitem__")):
+                    return list(self)
         return [child for child in cbook.flatten(self) if child is not None]
 
     # Artist's own, as matplotlib's containers take them (the label is the

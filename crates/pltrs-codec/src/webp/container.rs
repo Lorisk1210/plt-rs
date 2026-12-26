@@ -123,12 +123,12 @@ pub(super) fn write(fourcc: [u8; 4], payload: &[u8]) -> Vec<u8> {
 /// An animation of full-canvas VP8L `frames` (bitstream and duration in
 /// milliseconds) on a `width × height` canvas, played `loops` times
 /// (0: forever); frames replace the canvas without blending.
-pub(super) fn write_animation(
+pub(super) fn write_animation<'a>(
     width: u32,
     height: u32,
     uses_alpha: bool,
     loops: u16,
-    frames: &[(Vec<u8>, u32)],
+    frames: impl Iterator<Item = (&'a [u8], u32)>,
 ) -> Vec<u8> {
     const DO_NOT_BLEND: u8 = 0x02;
     let mut body = Vec::new();
@@ -147,7 +147,7 @@ pub(super) fn write_animation(
         anmf.extend(le24(0));
         anmf.extend(le24(width - 1));
         anmf.extend(le24(height - 1));
-        anmf.extend(le24((*duration).min(0xFF_FFFF)));
+        anmf.extend(le24(duration.min(0xFF_FFFF)));
         anmf.push(DO_NOT_BLEND);
         push_chunk(&mut anmf, *b"VP8L", bitstream);
         push_chunk(&mut body, *b"ANMF", &anmf);
@@ -395,6 +395,35 @@ mod tests {
             parse(&with_alpha),
             Err(DecodeError::MalformedChunk { fourcc: *b"ALPH" })
         );
+    }
+
+    #[test]
+    fn repeated_frames_keep_their_pixels_and_durations() {
+        use crate::webp::{AnimationFrame, decode_frame, encode_animation_rgba8};
+
+        let opaque = [10, 20, 30, 255];
+        let translucent = [10, 20, 30, 128];
+        let pixels = [opaque, opaque, translucent, translucent, opaque];
+        let frames: Vec<_> = pixels
+            .iter()
+            .zip([20, 40, 0, u32::MAX, 10])
+            .map(|(pixels, duration_ms)| AnimationFrame {
+                pixels,
+                duration_ms,
+            })
+            .collect();
+        let file = encode_animation_rgba8(1, 1, &frames, 3).unwrap();
+        assert!(parse(&file).unwrap().has_alpha);
+        // Skip the VP8X and ANIM chunks.
+        let mut chunks = Chunks { rest: &file[12..] }.skip(2);
+        for frame in frames {
+            let chunk = chunks.next().unwrap().unwrap();
+            assert_eq!(&chunk.fourcc, b"ANMF");
+            assert_eq!(u24(&chunk.payload[12..]), frame.duration_ms.min(0xFF_FFFF));
+            let image = animation_frame(chunk.payload).unwrap();
+            assert_eq!(decode_frame(&image).unwrap().as_flattened(), frame.pixels);
+        }
+        assert!(chunks.next().is_none());
     }
 
     #[test]

@@ -429,8 +429,7 @@ default: %(va)s
         if len(axes) == 1:
             turned = [(self.axes[0], True)]
         elif allsubplots:
-            turned = [(ax, ax.get_subplotspec().is_last_row())
-                      for ax in self.get_axes()]
+            turned = [(ax, ax.get_subplotspec().is_last_row()) for ax in axes]
         else:
             return
         for ax, turns in turned:

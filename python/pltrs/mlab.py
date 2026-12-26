@@ -104,6 +104,15 @@ def detrend(x, key=None, axis=None):
             raise ValueError(f'axis(={axis}) out of bounds')
         if (axis is None and x.ndim == 0) or (not axis and x.ndim == 1):
             return key(x)
+        if (key is _NATIVE_LINEAR and isinstance(axis, Integral)
+                and -x.ndim <= axis < x.ndim and x.shape[axis] > 1
+                and _computed_natively(x, axis)):
+            # Fit one signal per row. Like apply_along_axis, keep the
+            # samples of each signal contiguous in the result.
+            signals = np.moveaxis(x, axis, -1)
+            rows = signals.reshape(-1, signals.shape[-1])
+            result = _detrend(rows, "linear", 1)
+            return np.moveaxis(result.reshape(signals.shape), -1, axis)
         # try to use the 'axis' argument if the function supports it,
         # otherwise use apply_along_axis to do it
         try:
@@ -203,6 +212,9 @@ def detrend_linear(y):
     a = y.mean() - b*x.mean()
     return y - (b*x + a)
 
+
+# A program can replace the public detrend_linear function.
+_NATIVE_LINEAR = detrend_linear
 
 #: The detrend functions pltrs (Rust) implements, by the name it knows them by.
 _DETREND_FUNCTIONS = {detrend_none: "none", detrend_mean: "mean",

@@ -392,9 +392,28 @@ def test_findfont_reads_a_list_given_without_validation(source, monkeypatch):
         pltrs.rc_file_defaults()
     elif source == "rcParamsDefault":
         pltrs.rcdefaults()
-    assert fontManager.findfont(None).endswith("DejaVuSans.ttf")
+    assert fontManager.findfont(None) == fontManager.findfont("sans")
     families[0] = "DejaVu Serif"
     assert fontManager.findfont(None).endswith("DejaVuSerif.ttf")
+
+
+def test_findfont_reads_edits_to_a_shared_default():
+    # A validator can keep its input, even when it runs on a copy.
+    params = pltrs.rcParamsDefault.copy()
+    params.validate = {**params.validate, "font.family": lambda value: value}
+    families = params["font.family"]
+    original = families[0]
+    regular = fontManager.findfont(None)
+    try:
+        families[0] = "DejaVu Serif"
+        assert fontManager.findfont(None).endswith("DejaVuSerif.ttf")
+        # This compares equal to the original string but fails validation.
+        families[0] = np.array([original])
+        with pytest.raises(ValueError, match="Could not convert"):
+            fontManager.findfont(None)
+    finally:
+        families[0] = original
+    assert fontManager.findfont(None) is regular
 
 
 def test_findfont_calls_a_replacement_validator(monkeypatch):

@@ -62,6 +62,7 @@ __all__ = [
 ]
 
 from collections import namedtuple
+from operator import is_ as _is
 import atexit
 import contextlib
 import functools
@@ -747,31 +748,49 @@ _FONT_RC_KEYS = (
     "font.monospace")
 _FONT_DEFAULTS = tuple(
     (key, rcParams.validate[key], rcParams._given[key]) for key in _FONT_RC_KEYS)
+_FONT_LISTS = tuple(
+    (key, validator, value, len(value))
+    for key, validator, (value, _) in _FONT_DEFAULTS if type(value) is list)
+_FONT_NAMES = tuple(name for _, _, names, _ in _FONT_LISTS for name in names)
+
+
+def _font_rc_generation(rc):
+    """The native generation if it identifies the Python font settings."""
+    # An invalid edit to a list can leave the native parameters unchanged.
+    if rc._lists:
+        return None
+    # RcParams._get already reuses scalar values for this generation.
+    # A validator on a copy of rcParamsDefault can expose the original
+    # lists. Compare by identity so an invalid item cannot run __eq__.
+    names = []
+    for key, validator, value, size in _FONT_LISTS:
+        if rc.validate.get(key) is not validator or len(value) != size:
+            return None
+        names.extend(value)
+    if not all(map(_is, names, _FONT_NAMES)):
+        return None
+    return _rcsetup.generation()
 
 
 def _font_rc_key():
     """The font settings in the cache key of `FontManager.findfont`."""
     rc = rcParams
-    # A custom validator or an invalid edit to a list can change a Python
-    # value without changing the generation of the native parameters.
     current = type(rc) is RcParams and rc._store is None
-    if current and not rc._lists and all(
-            rc.validate.get(key) is validator for key, validator, _ in _FONT_DEFAULTS):
-        generation = _rcsetup.generation()
+    generation = _font_rc_generation(rc) if current else None
+    if generation is not None:
         read = rc._read.get(_FONT_RC_KEYS)
         if read is not None and read[0] == generation:
             return read[1]
-    else:
-        generation = None
     get = rc._get if current else rc.__getitem__
     values = tuple(tuple(v) if isinstance(v, list) else v
                    for v in map(get, _FONT_RC_KEYS))
     # _update_raw can keep a list that the caller can still edit. Reuse
     # only the original lists and immutable values.
     if generation is not None and all(
-            key not in rc._given or rc._given[key] is original
-            or type(rc._given[key][0]) in _IMMUTABLE_VALUES
-            for key, _, original in _FONT_DEFAULTS):
+            rc.validate.get(key) is validator and (
+                key not in rc._given or rc._given[key] is original
+                or type(rc._given[key][0]) in _IMMUTABLE_VALUES)
+            for key, validator, original in _FONT_DEFAULTS):
         rc._read[_FONT_RC_KEYS] = generation, values
     return values
 

@@ -170,9 +170,6 @@ def stem(axes, locs, heads, args, linefmt, markerfmt, basefmt, bottom, label,
     *args* left: the stems from *bottom* drawn with `~.Axes.vlines`
     (`~.Axes.hlines`), which convert it, the markers and the baseline with
     `~.Axes.plot`."""
-    heads = cbook._check_1d(heads)
-    locs = cbook._check_1d(locs)
-
     # resolve line format
     if linefmt is None:
         linefmt = args[0] if len(args) > 0 else "C0-"

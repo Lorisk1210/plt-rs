@@ -6,6 +6,7 @@ mod handle;
 pub use handle::{Line2D, LineProps};
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::ops::Range;
 
 use pltrs_core::{Affine2D, Bbox, Path, Point};
@@ -15,7 +16,7 @@ use super::axline::{InfiniteLine, SegmentError};
 use super::hit_region::hit_region;
 use super::polar_frame::KeptPolarFrame;
 use super::program_path::KeptPaths;
-use super::subslice::visible_range;
+use super::subslice::SearchX;
 use super::{DrawStyle, LineStyle, MarkEvery, StepError, inverse_dashes, line_vertices};
 use crate::artist::{
     Artist, ArtistBase, ArtistId, DrawContext, DrawErrorKind, LayoutContext, LimitPoints,
@@ -67,6 +68,8 @@ pub(crate) struct LineArtist {
     pub(super) base: ArtistBase,
     pub(crate) xdata: Vec<f64>,
     pub(crate) ydata: Vec<f64>,
+    /// The x values for binary search, or `None` if x cannot be searched.
+    pub(super) search_x: OnceCell<Option<SearchX>>,
     /// Vertices actually drawn (draw style applied), in data coordinates,
     /// or why the data cannot be drawn.
     path: Result<Path, StepError>,
@@ -147,7 +150,7 @@ pltrs_core::archive_struct!(LineArtist {
     unit_sources,
     rc,
     kept_polar
-} skip { kept_paths });
+} skip { kept_paths, search_x });
 
 impl LineArtist {
     /// A line through `(x, y)` with defaults from `rc`.
@@ -156,6 +159,7 @@ impl LineArtist {
             base: ArtistBase::with_zorder(2.0),
             xdata,
             ydata,
+            search_x: OnceCell::new(),
             path: Ok(Path::default()),
             color: rc.lines_color.clone(),
             linewidth: rc.lines_linewidth,
@@ -194,6 +198,7 @@ impl LineArtist {
     /// Rebuilds the drawn path after data or draw-style changes.
     pub(crate) fn recache(&mut self) {
         let steps = self.interpolation_steps;
+        self.search_x.take();
         self.kept_polar.forget();
         self.path = line_vertices(&self.xdata, &self.ydata, self.drawstyle)
             .map(|vertices| Path::polyline(vertices).with_interpolation_steps(steps));
@@ -361,17 +366,6 @@ impl LineArtist {
                 .map(Some),
             None => Ok(Some(resolved)),
         }
-    }
-
-    /// The points of the view a long line draws when it draws a slice of
-    /// its points (matplotlib's `_subslice`, see [`visible_range`]), all of
-    /// them or not; `None` when it draws them all as they are. An infinite
-    /// line's data are not in data coordinates, which this needs.
-    pub(super) fn subslice(&self, layout: LayoutContext<'_>) -> Option<Range<usize>> {
-        if self.infinite.is_some() || self.xdata.len() != self.ydata.len() {
-            return None;
-        }
-        visible_range(layout, &self.base, &self.xdata, self.markevery.is_some())
     }
 
     /// The path the line draws through its points `range` (all of them

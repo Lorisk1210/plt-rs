@@ -26,6 +26,11 @@ def _read_path(patch):
         if path._codes is not None:
             path._codes.flags.writeable = False
         path._readonly = True
+    return with_steps(patch, path)
+
+
+def with_steps(patch, path):
+    """Use the patch's interpolation steps for its own path."""
     path._steps_of = (
         lambda: _patches.get_interpolation_steps(patch._native),
         lambda steps: _patches.set_interpolation_steps(patch._native, steps))

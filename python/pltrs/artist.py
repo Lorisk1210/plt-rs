@@ -766,10 +766,11 @@ class Artist(SubclassingMixin, CallbacksMixin, ClippingMixin, PickingMixin,
         """
         _artist.set_mouseover(self._native, bool(mouseover))
         axes = self.axes
-        if axes:
+        if axes and not hasattr(type(axes), "_mouseover_set"):
             # matplotlib adds the artist to its Axes' ``_mouseover_set``,
-            # which an Axes of pltrs's computes when read: an ``axes`` that
-            # is no Axes (a figure's list of them) fails as there.
+            # which an Axes of pltrs's computes from all its artists when
+            # read: an ``axes`` that is no Axes (a figure's list of them)
+            # fails as there.
             axes._mouseover_set  # noqa: B018
 
     mouseover = property(get_mouseover, set_mouseover)

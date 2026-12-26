@@ -17,6 +17,7 @@ import pytest
 import pltrs
 import pltrs.pyplot as plt
 from pltrs import table, text, transforms
+from pltrs.artist import Artist
 from pltrs.backends import backend_agg, backend_pdf, backend_ps, backend_svg
 from pltrs.backend_bases import GraphicsContextBase
 from pltrs.offsetbox import AnnotationBbox, TextArea
@@ -77,6 +78,25 @@ def test_mouseover_of_a_figure_with_axes():
                        match="^'list' object has no attribute '_mouseover_set'$"):
         fig.set_mouseover(False)
     assert fig.get_mouseover() is False
+
+
+def test_setting_mouseover_asks_no_other_artist():
+    class Child(Artist):
+        def get_mouseover(self):
+            asked.append(self)
+            return super().get_mouseover()
+
+    asked = []
+    _, ax = plt.subplots()
+    child = ax.add_artist(Child())
+    bar, = ax.bar([0], [1])
+    asked.clear()
+    child.set_mouseover(True)
+    bar.mouseover = True
+    assert asked == []
+    assert tuple(ax._mouseover_set) == (child, bar)
+    bar.mouseover = False
+    assert tuple(ax._mouseover_set) == (child,)
 
 
 def test_figure_size_of_none():

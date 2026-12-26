@@ -4,6 +4,8 @@
 //! Pixels outside the mask count as transparent, so coverage near the
 //! edges fades out.
 
+use std::ops::Range;
+
 use crate::mask::Mask;
 
 /// From this standard deviation on, three box blurs stand in for the
@@ -130,6 +132,69 @@ impl Mask {
             return self.clone();
         }
         let passes = Pass::for_sigma(sigma);
+        let Some((cols, rows)) = self.blur_bounds(&passes) else {
+            return self.clone();
+        };
+        let area = cols.len() * rows.len();
+        if area > self.data().len() / 2 {
+            return self.blur_full(&passes);
+        }
+
+        let stride = self.width() as usize;
+        let spans = rows
+            .clone()
+            .map(|y| y * stride + cols.start..y * stride + cols.end);
+        let mut crop = Vec::with_capacity(area);
+        for span in spans.clone() {
+            crop.extend_from_slice(&self.data()[span]);
+        }
+        let blurred = Self::from_vec(cols.len() as u32, rows.len() as u32, crop)
+            .expect("the crop fits inside the mask")
+            .blur_full(&passes);
+        let mut result = vec![0; self.data().len()];
+        for (span, row) in spans.zip(blurred.data().chunks_exact(cols.len())) {
+            result[span].copy_from_slice(row);
+        }
+        Self::from_vec(self.width(), self.height(), result)
+            .expect("the blurred mask has the size of the original")
+    }
+
+    /// Bounds of the coverage, extended by the distance the blur can spread it.
+    fn blur_bounds(&self, passes: &[Pass]) -> Option<(Range<usize>, Range<usize>)> {
+        let (width, height) = (self.width() as usize, self.height() as usize);
+        let covered = |&v: &u8| v != 0;
+        let top = self.data().iter().position(covered)? / width;
+        let bottom = self.data().iter().rposition(covered)? / width + 1;
+        let (mut left, mut right) = (width, 0);
+        for row in self.data()[top * width..bottom * width].chunks_exact(width) {
+            if let Some(x) = row[..left].iter().position(covered) {
+                left = x;
+            }
+            if let Some(x) = row[right..].iter().rposition(covered) {
+                right += x + 1;
+            }
+            if left == 0 && right == width {
+                break;
+            }
+        }
+
+        // The two even boxes shift in opposite directions, so the combined
+        // passes spread coverage equally far to the left and right.
+        let radius: i64 = passes
+            .iter()
+            .map(|pass| match pass {
+                Pass::Box { offset, .. } => *offset,
+                Pass::Kernel(weights) => (weights.len() / 2) as i64,
+            })
+            .sum();
+        let pad = radius.min(width.max(height) as i64) as usize;
+        Some((
+            left.saturating_sub(pad)..(right + pad).min(width),
+            top.saturating_sub(pad)..(bottom + pad).min(height),
+        ))
+    }
+
+    fn blur_full(&self, passes: &[Pass]) -> Self {
         let (width, height) = (self.width() as usize, self.height() as usize);
         let mut pixels: Vec<f32> = self.data().iter().map(|&v| f32::from(v)).collect();
         let mut prefix = Vec::new();
@@ -137,7 +202,7 @@ impl Mask {
         let mut out = Vec::with_capacity(width.max(height));
         let mut blur_line = |line: &mut Vec<f32>, out: &mut Vec<f32>| {
             out.resize(line.len(), 0.0);
-            for pass in &passes {
+            for pass in passes {
                 pass.apply(line, out, &mut prefix);
                 std::mem::swap(line, out);
             }
@@ -250,12 +315,31 @@ mod tests {
     }
 
     #[test]
+    fn cropped_blur_matches_the_full_mask() {
+        for (x, y) in [(0, 0), (89, 0), (41, 32), (0, 60), (89, 60)] {
+            let mut mask = Mask::new(97, 65).unwrap();
+            for (dx, dy, value) in [(3, 0, 127), (7, 2, 255), (0, 4, 192)] {
+                mask.data_mut()[(y + dy) * 97 + x + dx] = value;
+            }
+            for sigma in [f64::MIN_POSITIVE, 0.1, 1.5, 2.0, 2.5, 4.0, f64::MAX] {
+                assert_eq!(
+                    mask.blurred(sigma),
+                    mask.blur_full(&Pass::for_sigma(sigma)),
+                    "({x}, {y}), σ = {sigma}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn degenerate_deviations_and_sizes() {
         let mask = square(8, 2, 6);
         assert_eq!(mask.blurred(0.0), mask);
         assert_eq!(mask.blurred(-1.0), mask);
         assert_eq!(mask.blurred(f64::NAN), mask);
         assert_eq!(Mask::new(0, 0).unwrap().blurred(2.0).width(), 0);
+        let blank = Mask::new(11, 5).unwrap();
+        assert_eq!(blank.blurred(2.0), blank);
         let line = Mask::from_vec(5, 1, vec![0, 0, 255, 0, 0]).unwrap();
         assert!(line.blurred(1.0).get(1, 0).unwrap() > 0);
         // An absurd deviation spreads the coverage to nothing.

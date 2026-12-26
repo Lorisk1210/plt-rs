@@ -1,5 +1,6 @@
 //! Gaussian kernel density estimation (`matplotlib.mlab.GaussianKDE`).
 
+use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use super::StatsError;
@@ -147,18 +148,22 @@ impl GaussianKde {
             }) / 2.0;
             (-energy).exp()
         };
-        // matplotlib loops over whichever of samples and points is fewer,
-        // which fixes the summation order.
-        let sums: Vec<f64> = if m >= n {
-            (0..m)
-                .map(|j| (0..n).fold(0.0, |acc, i| acc + kernel(i, j)))
-                .collect()
-        } else {
-            (0..m)
-                .map(|j| pairwise_sum(&(0..n).map(|i| kernel(i, j)).collect::<Vec<_>>()))
-                .collect()
-        };
-        Ok(sums.into_iter().map(|s| s / self.norm_factor).collect())
+        let repeated = repeated_samples(&self.dataset, m);
+        let mut values = Vec::new();
+        let mut kernels = Vec::new();
+        Ok((0..m)
+            .map(|j| {
+                let sum = if let Some((columns, order)) = &repeated {
+                    values.clear();
+                    values.extend(columns.iter().map(|&i| kernel(i, j)));
+                    // A count times a kernel can round differently from repeated additions.
+                    sum_kernels(order.iter().map(|&i| values[i]), m, &mut kernels)
+                } else {
+                    sum_kernels((0..n).map(|i| kernel(i, j)), m, &mut kernels)
+                };
+                sum / self.norm_factor
+            })
+            .collect())
     }
 
     /// [`Self::evaluate_grid`] of a one-dimensional estimate: the same
@@ -191,6 +196,50 @@ impl GaussianKde {
                 })
                 .collect()
         }
+    }
+}
+
+/// The first column for each distinct sample and its slot for every input column.
+fn repeated_samples(dataset: &Grid<f64>, points: usize) -> Option<(Vec<usize>, Vec<usize>)> {
+    let n = dataset.cols();
+    // On small grids the index costs more than the kernels it saves.
+    if points.min(n) < 16 {
+        return None;
+    }
+    let mut seen = HashMap::new();
+    let mut key = Vec::with_capacity(dataset.rows());
+    let mut columns = Vec::new();
+    let mut order = Vec::with_capacity(n);
+    for i in 0..n {
+        key.clear();
+        key.extend(dataset.iter_rows().map(|row| row[i].to_bits()));
+        if let Some(&slot) = seen.get(&key) {
+            order.push(slot);
+        } else {
+            // Stop early if each kernel has fewer than four uses on average.
+            if columns.len() == n / 4 {
+                return None;
+            }
+            seen.insert(key.clone(), columns.len());
+            order.push(columns.len());
+            columns.push(i);
+        }
+    }
+    Some((columns, order))
+}
+
+/// matplotlib chooses the summation order from the original sample count.
+fn sum_kernels(
+    kernels: impl ExactSizeIterator<Item = f64>,
+    points: usize,
+    scratch: &mut Vec<f64>,
+) -> f64 {
+    if points >= kernels.len() {
+        kernels.fold(0.0, |acc, k| acc + k)
+    } else {
+        scratch.clear();
+        scratch.extend(kernels);
+        pairwise_sum(scratch)
     }
 }
 
@@ -308,5 +357,44 @@ mod tests {
         let pts = Grid::from_rows([[0.5, -0.5], [0.0, 0.0]]).unwrap();
         let v = kde.evaluate_grid(&pts).unwrap();
         assert!((v[0] - v[1]).abs() < 1e-15);
+    }
+
+    #[test]
+    fn repeated_columns_keep_the_original_summation_order() {
+        let n = 257;
+        let data = Grid::from_fn(2, n, |r, i| (i % [3, 5][r]) as f64);
+        let kde = GaussianKde::from_grid(data, BandwidthMethod::Scott).unwrap();
+        let inv = kde.inv_cov();
+        // Even the shorter grid has more points than distinct samples.
+        for m in [17, n, n + 1] {
+            let points = Grid::from_fn(2, m, |r, j| (j + r) as f64 / m as f64);
+            let density = kde.evaluate_grid(&points).unwrap();
+            for (j, value) in density.into_iter().enumerate() {
+                let kernels: Vec<_> = (0..n)
+                    .map(|i| {
+                        let x = kde.dataset[(0, i)] - points[(0, j)];
+                        let y = kde.dataset[(1, i)] - points[(1, j)];
+                        let dx = inv[(0, 0)] * x + inv[(0, 1)] * y;
+                        let dy = inv[(1, 0)] * x + inv[(1, 1)] * y;
+                        (-(x * dx + y * dy) / 2.0).exp()
+                    })
+                    .collect();
+                let sum = if m < n {
+                    pairwise_sum(&kernels)
+                } else {
+                    kernels.iter().fold(0.0, |acc, k| acc + k)
+                };
+                assert_eq!(value, sum / kde.norm_factor());
+            }
+        }
+    }
+
+    #[test]
+    fn continuous_samples_need_no_index() {
+        let data = Grid::from_fn(2, 128, |r, i| {
+            let x = i as f64 / 128.0;
+            if r == 0 { x } else { x * x }
+        });
+        assert!(repeated_samples(&data, 64).is_none());
     }
 }

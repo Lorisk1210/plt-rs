@@ -35,6 +35,25 @@ pub fn draw_image(
     alpha: f64,
     clip: &Clip<'_>,
 ) -> Result<(), RasterError> {
+    // Keep clipped draws on the scanline path. A small crop should never
+    // have to check the opacity of the whole source image.
+    if alpha >= 1.0 && clip.mask.is_none() {
+        let (w, h) = (target.width(), target.height());
+        let bounds = clip
+            .rect
+            .unwrap_or_else(|| crate::ClipBox::full(w, h))
+            .within(w, h);
+        if let Some(b) = bounds
+            && x >= b.x0()
+            && y >= b.y0()
+            && i64::from(x) + i64::from(image.width()) <= i64::from(b.x1())
+            && i64::from(y) + i64::from(image.height()) <= i64::from(b.y1())
+            && is_opaque(image)
+        {
+            target.paste(image, x, y);
+            return Ok(());
+        }
+    }
     let alpha = if alpha.is_nan() {
         0.0
     } else {
@@ -85,6 +104,17 @@ pub fn draw_image(
         surface.blend_colors(dy, span, &colors);
     }
     Ok(())
+}
+
+fn is_opaque(image: &Pixmap) -> bool {
+    // AND whole pixels so the compiler can vectorize the scan. The alpha
+    // byte stays at 255 only if every pixel in the block is opaque.
+    image.data().as_chunks::<4>().0.chunks(1024).all(|block| {
+        let bits = block
+            .iter()
+            .fold(u32::MAX, |bits, &p| bits & u32::from_ne_bytes(p));
+        bits.to_ne_bytes()[3] == 255
+    })
 }
 
 /// Blends a coverage bitmap (such as a rendered glyph) in `color` with its
@@ -224,6 +254,46 @@ mod tests {
         draw_image(&mut target, &img, -1, -1, 0.5, &Clip::NONE).unwrap();
         // cover = 127 -> alpha 127 over white.
         assert_eq!(target.pixel(0, 0), Some(Rgba8::new(128, 128, 128, 255)));
+    }
+
+    #[test]
+    fn opaque_image_respects_target_bounds_and_clip() {
+        let data = (1..=4).flat_map(|r| [r, 0, 0, 255]).collect();
+        let image = Pixmap::from_vec(2, 2, data).unwrap();
+        let mask = Mask::from_vec(2, 2, vec![255, 0, 0, 255]).unwrap();
+        let rect = Clip::rect(ClipBox::new(2, 2, 1, 0));
+        for (x, y, clip, expected) in [
+            (-1, -1, Clip::NONE, [4, 0, 0, 0]),
+            (1, 1, Clip::NONE, [0, 0, 0, 1]),
+            (i32::MIN, 0, Clip::NONE, [0; 4]),
+            (0, i32::MAX, Clip::NONE, [0; 4]),
+            (0, 0, rect, [0, 2, 0, 4]),
+            (0, 0, Clip::NONE.with_mask(&mask), [1, 0, 0, 4]),
+        ] {
+            let mut target = Pixmap::new(2, 2).unwrap();
+            draw_image(&mut target, &image, x, y, 1.0, &clip).unwrap();
+            let red: Vec<_> = target
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[0])
+                .collect();
+            assert_eq!(red, expected);
+        }
+    }
+
+    #[test]
+    fn one_translucent_pixel_still_blends() {
+        let black = Rgba8::new(0, 0, 0, 255);
+        let mut image = Pixmap::filled(1027, 1, black).unwrap();
+        for x in [0, 1023, 1024, 1026] {
+            image.set_pixel(x, 0, black.with_alpha(254));
+            let mut target = Pixmap::filled(1027, 1, Rgba8::new(255, 255, 255, 255)).unwrap();
+            draw_image(&mut target, &image, 0, 0, 1.0, &Clip::NONE).unwrap();
+            assert_eq!(target.pixel(x, 0), Some(Rgba8::new(1, 1, 1, 255)));
+            image.set_pixel(x, 0, black);
+        }
     }
 
     #[test]

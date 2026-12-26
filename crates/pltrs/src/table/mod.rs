@@ -223,6 +223,10 @@ pub(crate) struct TableArtist {
     bbox: Option<Bbox>,
     /// The cells keyed by `(row, column)`, in insertion order.
     cells: Vec<((i32, i32), Cell)>,
+    /// The cells taken out of the table, as they were then, for the
+    /// handles that still refer to them (matplotlib's `Cell` stays usable
+    /// outside its table).
+    removed: Vec<((i32, i32), Cell)>,
     auto_columns: Vec<i32>,
     auto_fontsize: bool,
     /// Whether the table placed its cells yet: it does when it is drawn
@@ -243,7 +247,7 @@ pltrs_core::archive_struct!(TableArtist {
     auto_fontsize,
     positioned,
     rc
-});
+} skip { removed });
 
 /// Matplotlib's `Table.FONTSIZE`, used to size the rows.
 const FONTSIZE: f64 = 10.0;
@@ -285,6 +289,7 @@ impl TableArtist {
             loc,
             bbox,
             cells: Vec::new(),
+            removed: Vec::new(),
             auto_columns: Vec::new(),
             auto_fontsize: true,
             positioned: std::cell::Cell::new(false),
@@ -295,18 +300,23 @@ impl TableArtist {
     /// Puts `cell` at `(row, col)`; a cell replacing another keeps its
     /// place in the insertion order, as in matplotlib's dictionary.
     fn add_cell(&mut self, row: i32, col: i32, cell: Cell) {
-        match self.cells.iter_mut().find(|(key, _)| *key == (row, col)) {
-            Some((_, old)) => *old = cell,
-            None => self.cells.push(((row, col), cell)),
+        if let Some((_, old)) = self.cells.iter_mut().find(|(key, _)| *key == (row, col)) {
+            *old = cell;
+        } else {
+            self.removed.retain(|(key, _)| *key != (row, col));
+            self.cells.push(((row, col), cell));
         }
     }
 
     /// Takes the cell at `(row, col)` out of the table; whether there was
     /// one.
     fn remove_cell(&mut self, row: i32, col: i32) -> bool {
-        let before = self.cells.len();
-        self.cells.retain(|(key, _)| *key != (row, col));
-        self.cells.len() < before
+        let Some(index) = self.cells.iter().position(|(key, _)| *key == (row, col)) else {
+            return false;
+        };
+        let cell = self.cells.remove(index);
+        self.removed.push(cell);
+        true
     }
 
     fn set_fontsize(&mut self, size: f64) {

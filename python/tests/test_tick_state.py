@@ -114,6 +114,41 @@ def test_percent_labels_follow_the_current_view_and_settings():
     assert formatter(-2.75) == '\N{MINUS SIGN}2.8 pct'
 
 
+def test_percent_ticks_and_cursor_use_the_same_override():
+    class LabelledPercent(ticker.PercentFormatter):
+        def format_pct(self, x, display_range):
+            return "p=" + super().format_pct(x, display_range)
+
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 100)
+    ax.set_xticks([0, 25])
+    formatter = LabelledPercent()
+    ax.xaxis.set_major_formatter(formatter)
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == ['p=0%', 'p=25%']
+    assert formatter(25, 1) == formatter.format_data(25) == 'p=25%'
+    assert formatter.format_data_short(12) == 'p=12%'
+
+
+def test_percent_batch_follows_a_replaced_method():
+    formatter = ticker.PercentFormatter()
+    formatter.create_dummy_axis()
+    assert formatter.format_ticks([0.25]) == ['0.25%']
+    formatter.format_pct = lambda x, span: f'{x} of {span}'
+    assert formatter.format_ticks([0.25]) == [formatter(0.25)] == ['0.25 of 1']
+
+
+def test_percent_division_respects_the_numeric_type():
+    formatter = ticker.PercentFormatter(xmax=0, decimals=1)
+    formatter.create_dummy_axis()
+    with pytest.raises(ZeroDivisionError):
+        formatter.format_data_short(1.0)
+    with pytest.warns(RuntimeWarning, match='divide by zero'):
+        assert formatter(np.float64(1)) == 'inf%'
+    formatter.xmax = 100.0
+    with np.errstate(under='raise'), pytest.raises(FloatingPointError):
+        formatter.format_data_short(np.float64(1e-310))
+
+
 def test_minor_and_log_formatters():
     fig, ax = plt.subplots()
     ax.plot([0, 5e5], [0, 1])

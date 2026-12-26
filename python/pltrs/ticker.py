@@ -1664,6 +1664,15 @@ class PercentFormatter(_NativeFormatter):
                 "decimals": None if decimals is None else _held(decimals, int),
                 "symbol": self._symbol, "is_latex": bool(self._is_latex)}
 
+    def _as_matplotlib(self, *values):
+        # A batch must call the same label methods as a single tick.
+        cls, state = type(self), vars(self)
+        for name in ("format_pct", "fix_minus", "convert_to_pct", "symbol"):
+            if name in state or getattr(cls, name) is not getattr(PercentFormatter, name):
+                return True
+        # Python raises on division by zero. Numpy follows its error settings.
+        return super()._as_matplotlib(*values) or self.xmax == 0
+
     def _matplotlib_call(self, x, pos=None):
         """matplotlib's ``__call__``: *x* as a percentage, with the
         decimals the axis' view asks for."""
@@ -1671,16 +1680,8 @@ class PercentFormatter(_NativeFormatter):
         display_range = abs(ax_max - ax_min)
         return self.fix_minus(self.format_pct(x, display_range))
 
-    @_qualnames.named_as("Formatter.format_data_short")
-    def format_data_short(self, value):
-        # docstring inherited
-        self._axis_or_fail("get_view_interval")
-        if self._as_matplotlib(value):
-            return self(value)
-        # matplotlib's formats it through `__call__`, its first steps the
-        # percentage (``x / self.xmax``) written with decimals.
-        _first_steps(value, lambda x: f'{self.convert_to_pct(x):0.1f}')
-        return super().format_data_short(value)
+    format_data = Formatter.format_data
+    format_data_short = Formatter.format_data_short
 
     def __call__(self, x, pos=None):
         """Format the tick as a percentage with the appropriate scaling."""
@@ -1713,6 +1714,8 @@ class PercentFormatter(_NativeFormatter):
         are percentages displayed on a reasonable scale.
         """
         if not self._as_matplotlib(x, display_range):
+            # Let numpy report overflow or underflow before conversion to float.
+            _first_steps(x, self.convert_to_pct)
             return _ticker.format_pct(self._spec(), float(x), float(display_range))
         # matplotlib's, for values or parameters that are no numbers.
         x = self.convert_to_pct(x)

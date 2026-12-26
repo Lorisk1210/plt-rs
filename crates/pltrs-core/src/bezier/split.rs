@@ -290,6 +290,34 @@ mod tests {
     }
 
     #[test]
+    fn a_cubic_after_a_closure_starts_at_the_stored_point() {
+        let path = Path::builder()
+            .move_to(Point::ORIGIN)
+            .quad_to(p(10.0, 2.0), p(1.0, 0.0))
+            .close_at(p(2.0, 0.0))
+            .cubic_to(p(2.0, 2.0), p(4.0, 2.0), p(4.0, 0.0))
+            .line_to(Point::ORIGIN)
+            .build();
+        let options = CleanupOptions::segment_defaults(&path, &SimplifySettings::default());
+        let pieces = path.iter_bezier(&options);
+        assert_eq!(pieces[2].0, [p(1.0, 0.0), Point::ORIGIN]);
+        assert_eq!(pieces[3].0, path.vertices()[3..7]);
+
+        // The large tolerance lets the first bracket determine the split.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let inside = |q: Point| {
+            calls.borrow_mut().push(q.x);
+            q.x > 3.0
+        };
+        let (inner, outer) = split_path_inout(&path, inside, 3.0, true).expect("crosses");
+        assert_eq!(calls.into_inner(), [0.0, 1.0, 2.0, 4.0, 2.0, 4.0]);
+        assert_eq!(&outer.vertices()[..4], &path.vertices()[..4]);
+        assert_eq!(outer.vertices()[6], p(3.0, 1.5));
+        assert_eq!(inner.vertices()[0], p(3.0, 1.5));
+        assert_eq!(&inner.vertices()[3..], &path.vertices()[6..]);
+    }
+
+    #[test]
     fn truncated_cubic_keeps_the_points_from_cleanup() {
         let path = Path::new(
             vec![p(2.0, 0.0), p(4.0, 2.0), p(3.0, 4.0)],

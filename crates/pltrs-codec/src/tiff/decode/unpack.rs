@@ -9,8 +9,38 @@ use super::layout::Layout;
 /// Unpacks the first `out.len() / layout.channels()` pixels of a stored
 /// row (`row` holds at least that many) into `out`.
 pub(super) fn unpack_row(layout: Layout, order: ByteOrder, row: &[u8], out: &mut [u8]) {
-    let width = out.len() / layout.channels();
     match layout {
+        Layout::Gray {
+            bits: 8,
+            white_is_zero: false,
+        }
+        | Layout::Palette { bits: 8 }
+        | Layout::GrayAlpha
+        | Layout::PaletteAlpha
+        | Layout::Rgb {
+            wide: false,
+            extra: 0,
+        }
+        | Layout::Rgba {
+            wide: false,
+            associated: false,
+            extra: 0,
+        }
+        | Layout::Cmyk {
+            wide: false,
+            extra: 0,
+        } => {
+            // A tile can extend past the right edge of the image.
+            out.copy_from_slice(&row[..out.len()]);
+        }
+        Layout::Gray {
+            bits: 8,
+            white_is_zero: true,
+        } => {
+            for (pixel, &level) in out.iter_mut().zip(row) {
+                *pixel = !level;
+            }
+        }
         Layout::Bilevel { white_is_zero } => {
             for (x, pixel) in out.iter_mut().enumerate() {
                 // A set bit is white, unless white is zero.
@@ -39,7 +69,6 @@ pub(super) fn unpack_row(layout: Layout, order: ByteOrder, row: &[u8], out: &mut
                 *pair = order.read_u16(*sample).to_le_bytes();
             }
         }
-        Layout::GrayAlpha | Layout::PaletteAlpha => out.copy_from_slice(&row[..width * 2]),
         Layout::PaletteExtra => {
             for (pixel, [index, _]) in out.iter_mut().zip(row.as_chunks::<2>().0) {
                 *pixel = *index;
@@ -154,6 +183,20 @@ mod tests {
             unpack(rgbx, ByteOrder::Big, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 2),
             [1, 2, 3, 6, 7, 8]
         );
+    }
+
+    #[test]
+    fn rgba_skips_tile_padding_and_extra_samples() {
+        let rgba = |extra| Layout::Rgba {
+            wide: false,
+            associated: false,
+            extra,
+        };
+        let expected = [1, 2, 3, 0, 4, 5, 6, 7];
+        let tile = [1, 2, 3, 0, 4, 5, 6, 7, 99, 99, 99, 99];
+        let extra = [1, 2, 3, 0, 99, 4, 5, 6, 7, 99];
+        assert_eq!(unpack(rgba(0), ByteOrder::Big, &tile, 2), expected);
+        assert_eq!(unpack(rgba(1), ByteOrder::Big, &extra, 2), expected);
     }
 
     #[test]

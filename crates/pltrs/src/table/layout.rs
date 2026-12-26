@@ -228,7 +228,7 @@ impl TableArtist {
     pub(crate) fn cell_maps(&self, layout: LayoutContext<'_>, maps: &AxesMaps) -> Vec<AxesMaps> {
         self.cells
             .iter()
-            .map(|(_, cell)| cell.maps(layout, maps).unwrap_or_else(|| maps.clone()))
+            .map(|(_, cell)| cell.measurement_maps(layout, maps))
             .collect()
     }
 

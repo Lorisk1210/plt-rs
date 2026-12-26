@@ -90,9 +90,9 @@ impl TableCell {
     ///
     /// When the text cannot be laid out.
     pub fn required_width(&self) -> Result<Option<f64>, TextDrawError> {
-        self.measured(|cell, index, table, layout, maps| {
-            let to_axes = &table.cell_maps(layout, maps)[index].to_axes;
-            cell.required_width(cell.fontsize(), layout, &table.rc, to_axes)
+        self.measured(|cell, _, table, layout, maps| {
+            let maps = cell.measurement_maps(layout, maps);
+            cell.required_width(cell.fontsize(), layout, &table.rc, &maps.to_axes)
         })
         .transpose()
     }
@@ -118,13 +118,9 @@ impl TableCell {
     ///
     /// When the text cannot be laid out.
     pub fn auto_set_font_size(&self) -> Result<f64, TextDrawError> {
-        let fitted = self.measured(|cell, index, table, layout, maps| {
-            fitted_size(
-                cell,
-                layout,
-                &table.rc,
-                &table.cell_maps(layout, maps)[index],
-            )
+        let fitted = self.measured(|cell, _, table, layout, maps| {
+            let maps = cell.measurement_maps(layout, maps);
+            fitted_size(cell, layout, &table.rc, &maps)
         });
         let size = match fitted {
             Some(size) => size?,
@@ -223,4 +219,77 @@ fn fitted_size(
         required = cell.required_width(size, layout, rc, &maps.to_axes)?;
     }
     Ok(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::figure::Figure;
+    use crate::table::TableOptions;
+    use crate::transforms::{Affine2D, Point, PointMap};
+
+    #[derive(Debug)]
+    struct CountCalls(Rc<std::cell::Cell<usize>>);
+
+    impl PointMap for CountCalls {
+        fn forward(&self, point: Point) -> Point {
+            self.0.set(self.0.get() + 1);
+            point
+        }
+
+        fn inverse(&self, point: Point) -> Point {
+            point
+        }
+    }
+
+    #[test]
+    fn width_and_font_fit_resolve_only_the_requested_cell() {
+        let ax = Figure::new().subplot();
+        let rows = vec![vec!["wide\ntext".into(); 2]];
+        let table = ax.table(TableOptions::with_text(rows)).unwrap();
+        let other = table.cell(0, 0).unwrap();
+        let cell = table.cell(0, 1).unwrap();
+        let width = cell.required_width().unwrap().unwrap();
+        let calls = Rc::new(std::cell::Cell::new(0));
+        other.set_transform(Some(Transform::Translation {
+            dx: 1.0,
+            dy: 0.0,
+            units: Box::new(Transform::custom(CountCalls(Rc::clone(&calls)))),
+        }));
+        let half = Transform::Affine(Affine2D::scaling(0.5, 1.0));
+        cell.set_transform(Some(half.then(ax.trans_axes())));
+        assert!((cell.required_width().unwrap().unwrap() - 2.0 * width).abs() < 1e-12);
+        cell.set_width(width);
+        let original = cell.fontsize();
+        assert!(cell.auto_set_font_size().unwrap() < original);
+        assert_eq!(calls.get(), 0);
+        assert!(other.required_width().unwrap().is_some());
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn singular_cell_uses_axes_fractions_for_width_and_font_fit() {
+        let ax = Figure::new().subplot();
+        let rows = vec![vec!["wide text".into(); 2]];
+        let table = ax.table(TableOptions::with_text(rows)).unwrap();
+        let plain = table.cell(0, 0).unwrap();
+        let cell = table.cell(0, 1).unwrap();
+        cell.set_transform(Some(Transform::Affine(Affine2D::scaling(0.0, 1.0))));
+        let width = plain.required_width().unwrap().unwrap();
+        assert_eq!(cell.required_width().unwrap(), Some(width));
+        assert_eq!(cell.text_bounds().unwrap(), None);
+        plain.set_width(width / 2.0);
+        cell.set_width(width / 2.0);
+        assert_eq!(
+            cell.auto_set_font_size().unwrap(),
+            plain.auto_set_font_size().unwrap()
+        );
+        assert!(table.remove_cell(0, 0));
+        assert_eq!(plain.required_width().unwrap(), None);
+        let fitted = cell.required_width().unwrap();
+        table.remove();
+        assert_eq!(cell.required_width().unwrap(), fitted);
+    }
 }

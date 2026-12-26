@@ -390,6 +390,11 @@ impl Cell {
         }
     }
 
+    /// If the cell's transform has no affine inverse, measure it in axes fractions.
+    pub(super) fn measurement_maps(&self, layout: LayoutContext<'_>, maps: &AxesMaps) -> AxesMaps {
+        self.maps(layout, maps).unwrap_or_else(|| maps.clone())
+    }
+
     /// The cell's text laid out at `fontsize` points.
     fn laid_out(
         &self,

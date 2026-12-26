@@ -14,6 +14,7 @@ metrics for those fonts.
 
 import functools
 import logging
+from types import FunctionType as _FunctionType
 
 import numpy as np
 
@@ -23,6 +24,7 @@ from .font_manager import (
     FontManager, FontPath, FontProperties, _data_font_path, findfont, get_font)
 from ._mathtext import (  # noqa: F401, reexported API
     RasterParse, VectorParse, get_unicode_index)
+from ._program_classes import from_program as _from_program
 
 _log = logging.getLogger(__name__)
 
@@ -182,23 +184,40 @@ class MathTextParser:
         return RasterParse(0, 0, width, height, depth, image)
 
 
-def _vector_glyphs(glyphs):
-    # Look up each face on first use and again on last use to keep the
-    # font manager's eviction order. If a face can be evicted during the
-    # parse or a program replaced a lookup, ask again for every glyph.
+def _last_font_uses(glyphs):
+    # A program can replace a lookup before this module imports it.
+    if (len(glyphs) < 3
+            or getattr(FontPath, "__module__", None) != _font_manager.__name__):
+        return set()
+    if any(type(f) is not _FunctionType or _from_program(f)
+           for f in (get_font, _data_font_path, FontPath.__new__)):
+        return set()
+    cache_info = getattr(_font_manager._get_font, "cache_info", None)
+    capacity = cache_info().maxsize if cache_info else 0
+    if type(capacity) is not int:
+        return set()
+    # Keep the font manager's eviction order at the end of the parse
+    # and before each new face, in case that face fails to load.
     last = {}
-    if (len(glyphs) > 2 and get_font is _font_manager.get_font
-            and FontPath is _font_manager.FontPath
-            and _data_font_path is _font_manager._data_font_path):
-        last = {glyph[0]: i for i, glyph in enumerate(glyphs)}
-        cache_info = getattr(_font_manager._get_font, "cache_info", None)
-        if cache_info is None or len(last) > (cache_info().maxsize or 0):
-            last.clear()
+    keep = set()
+    for i, glyph in enumerate(glyphs):
+        face = glyph[0]
+        if face not in last:
+            if len(last) >= capacity:
+                return set()
+            keep.update(last.values())
+        last[face] = i
+    keep.update(last.values())
+    return keep
+
+
+def _vector_glyphs(glyphs):
+    last = _last_font_uses(glyphs)
     fonts = {}
     result = []
     for i, (face, size, (code, index), (ox, oy)) in enumerate(glyphs):
         font = fonts.get(face)
-        if font is None or last[face] == i:
+        if font is None or i in last:
             file, face_index = face
             font = get_font(FontPath(_data_font_path(file), face_index))
             if last:

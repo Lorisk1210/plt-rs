@@ -57,6 +57,15 @@ impl FaceData {
     }
 }
 
+/// A scan of the font catalogue can read one map per face. Keep a
+/// dictionary only if a caller reads the same map again.
+#[derive(Debug)]
+enum CharmapCache {
+    Unread,
+    ReadOnce,
+    Cached(Owned),
+}
+
 /// An `FT2Font`: a face, its fallbacks, the size and transform glyphs are
 /// loaded at, and the glyphs loaded so far.
 #[derive(Debug)]
@@ -67,8 +76,7 @@ pub(super) struct Ft2Font {
     /// The active character map (`set_charmap`); `None` is `FreeType`'s
     /// default choice.
     charmap: Option<usize>,
-    /// The active map as a Python dict of integers. Callers get copies.
-    charmap_dict: Option<Owned>,
+    charmap_cache: CharmapCache,
     /// `set_size(ptsize, dpi)`; `None` before any call, while `FreeType`
     /// loads glyphs unscaled ("undefined scale means no scale"): in font
     /// units, unhinted.
@@ -97,7 +105,7 @@ impl Ft2Font {
     /// Activate a validated map and discard the previous map's dictionary.
     fn set_charmap(&mut self, index: usize) {
         self.charmap = Some(index);
-        self.charmap_dict = None;
+        self.charmap_cache = CharmapCache::Unread;
     }
 
     /// The face with the active character map selected.
@@ -205,7 +213,7 @@ fn open_face(data: Arc<[u8]>, face_index: i64, fallbacks: &[Native<Ft2Font>]) ->
             })
             .collect(),
         charmap: None,
-        charmap_dict: None,
+        charmap_cache: CharmapCache::Unread,
         size: None,
         transform: ([[0x10000, 0], [0, 0x10000]], [0, 0]),
         kerning_factor: 0,
@@ -383,11 +391,15 @@ fn get_charmap(handle: Native<Ft2Font>) -> PyResult<Owned> {
 
     Python::with_gil(|py| {
         let font = handle.borrow();
-        if let Some(cached) = &font.charmap_dict {
-            let cached = cached.bind(py);
-            drop(font);
-            return Ok(cached.call_method("copy", &[])?.unbind());
-        }
+        let repeated = match &font.charmap_cache {
+            CharmapCache::Unread => false,
+            CharmapCache::ReadOnce => true,
+            CharmapCache::Cached(dict) => {
+                let dict = dict.bind(py);
+                drop(font);
+                return Ok(dict.call_method("copy", &[])?.unbind());
+            }
+        };
         let selected = font.charmap;
         let mappings = font.face()?.mappings();
         drop(font);
@@ -399,11 +411,15 @@ fn get_charmap(handle: Native<Ft2Font>) -> PyResult<Owned> {
             }
         }
         if mappings.len() <= MAX_CACHED_ENTRIES {
-            let copy = dict.call_method("copy", &[])?;
+            let cache = if repeated {
+                CharmapCache::Cached(dict.call_method("copy", &[])?.unbind())
+            } else {
+                CharmapCache::ReadOnce
+            };
             // Python may have run a finalizer that selected another map.
             let mut font = handle.borrow_mut();
             if font.charmap == selected {
-                font.charmap_dict = Some(copy.unbind());
+                font.charmap_cache = cache;
             }
         }
         Ok(dict.unbind())
@@ -553,4 +569,32 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     glyphs::register(module)?;
     layout::register(module)?;
     bitmaps::register(module)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binding::testing::{extension, with_python};
+
+    #[test]
+    fn only_a_second_read_keeps_the_charmap() {
+        with_python(|py| {
+            extension(py);
+            let data = pltrs_font::bundled_font_data("DejaVuSans.ttf").unwrap();
+            let font = open_face(data.into(), 0, &[]).unwrap().into_py(py).unwrap();
+            let handle = || font.extract::<Native<Ft2Font>>().unwrap();
+            let cached = || matches!(handle().borrow().charmap_cache, CharmapCache::Cached(_));
+
+            for index in [4, 2] {
+                set_charmap(handle(), index).unwrap();
+                assert!(!cached());
+                get_charmap(handle()).unwrap();
+                assert!(!cached());
+                get_charmap(handle()).unwrap();
+                assert!(cached());
+                assert!(select_charmap(handle(), 0).is_err());
+                assert!(cached());
+            }
+        });
+    }
 }

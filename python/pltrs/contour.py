@@ -20,6 +20,7 @@ from . import (_api, _blocking_input, _handles, _mirrors, _qualnames, _values,
                artist as martist, cbook, collections as mcoll, colors as mcolors,
                lines as mlines)
 from ._native import artist as _artist, contour as _contour
+from ._program_classes import takes_any_from_program
 from .backend_bases import MouseButton
 from .path import Path
 
@@ -29,6 +30,11 @@ _contour_chunks = _lazy_imports.module(globals(), "._contour_chunks")
 _contour_reference = _lazy_imports.module(globals(), "._contour_reference")
 _own_state = _lazy_imports.module(globals(), "._own_state")
 _collection_state = _lazy_imports.module(globals(), "._collection_state")
+
+#: The getters `ContourSet.legend_elements` reads the levels' styles with,
+#: and those they call.
+_STYLE_GETTERS = ("get_facecolor", "get_edgecolor", "get_linewidth", "get_linewidths",
+                  "get_linestyle", "get_linestyles")
 
 
 def _contour_labeler_event_handler(cs, inline, inline_spacing, event):
@@ -1360,64 +1366,6 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         return (level, np.int64(segment), np.int64(index), np.float64(xmin),
                 np.float64(ymin), np.float64(d2))
 
-    def _can_reuse_legend_styles(self, filled, getters):
-        from inspect import getattr_static
-        from types import FunctionType
-        from ._program_classes import from_program
-        from .tri import TriContourSet
-
-        # A subclass can change a getter on each attribute lookup. A
-        # custom color mapping can change the styles during a color read.
-        if type(self) not in (ContourSet, QuadContourSet, TriContourSet):
-            return False
-        mapping = vars(self).get("_colorizer")
-        # These norms map values in Rust (colors/mapping.rs).
-        native_norms = (mcolors.Normalize, mcolors.NoNorm, mcolors.BoundaryNorm,
-                        mcolors.LogNorm, mcolors.SymLogNorm, mcolors.AsinhNorm,
-                        mcolors.PowerNorm, mcolors.TwoSlopeNorm, mcolors.CenteredNorm)
-        if (type(mapping) is not mcolorizer.Colorizer
-                or type(mapping.norm) not in native_norms
-                or type(mapping.cmap) not in (mcolors.ListedColormap,
-                                              mcolors.LinearSegmentedColormap)):
-            return False
-        if filled:
-            hatches = vars(self).get("_hatches_given")
-            if type(hatches) not in (list, tuple) or any(h is not None for h in hatches):
-                return False
-        else:
-            # The plural getters call the singular ones. Edges can use faces.
-            getters += ("get_linewidth", "get_linestyle", "get_facecolor")
-
-        # Inspect only plain functions. A descriptor or a callable object
-        # can run program code when we read its attributes.
-        return all(type(getter) is FunctionType and not from_program(getter)
-                   for name in getters
-                   for getter in (getattr_static(self, name, None),
-                                  vars(mcoll.Collection).get(name)))
-
-    def _check_legend_styles(self):
-        filled = self.filled
-        if filled:
-            count = len(self.get_paths())
-            getters = ("get_facecolor",)
-        else:
-            count = len(self.levels)
-            getters = ("get_edgecolor", "get_linewidths", "get_linestyles")
-        reuse = count > 1 and self._can_reuse_legend_styles(filled, getters)
-        # Index in matplotlib's order so a short array fails at the
-        # first missing style, before we ask for the next one.
-        styles = {}
-        for idx in range(count):
-            for name in getters:
-                if not reuse:
-                    getattr(self, name)()[idx]
-                    continue
-                if idx == 0:
-                    styles[name] = getattr(self, name)()
-                    # Indexing an array subclass can change other styles.
-                    reuse = type(styles[name]) in (np.ndarray, list)
-                styles[name][idx]
-
     def legend_elements(self, variable_name='x', str_format=str):
         """
         Return a list of artists and labels suitable for passing through
@@ -1442,7 +1390,22 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         """
         from .lines import Line2D
         from .patches import Rectangle
-        self._check_legend_styles()
+        # matplotlib reads the style of each level off the collection's
+        # arrays, which fail where they hold fewer (one width set for all).
+        if self.filled:
+            count, getters = len(self.get_paths()), ("get_facecolor",)
+        else:
+            count = len(self.levels)
+            getters = ("get_edgecolor", "get_linewidths", "get_linestyles")
+        # It calls the getters at each level, as this does those of the
+        # program's class. The package's give the same arrays each time.
+        each_level = takes_any_from_program(type(self), _STYLE_GETTERS)
+        styles = {}
+        for idx in range(count):
+            for getter in getters:
+                if idx == 0 or each_level:
+                    styles[getter] = getattr(self, getter)()
+                styles[getter][idx]
         entries, labels = _contour.legend_elements(
             self._contour, str(variable_name), str_format)
         artists = []
@@ -1464,8 +1427,9 @@ class ContourSet(ContourLabeler, mcoll.Collection):
             # maps the contour values again, which fails for limits the
             # norm cannot take.
             self.norm.autoscale_None(self.levels)
-            _contour.set_mapping(self._contour, self.cmap, self.norm,
-                                 self._norm_replaced())
+            # Draws fail for these limits too, so hand them on before the
+            # values are mapped.
+            self._mapping_changed()
             self._mapped = self._native_array()
             self.to_rgba(self._mapped)
             self._mapped_at_draw = _artist.draw_count(self._native)
@@ -1477,10 +1441,10 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         super(mcoll.Collection, self).changed()
 
     def _mapping_changed(self):
-        # docstring inherited: `changed` hands pltrs (Rust) the mapping of
-        # the contour set itself (``_contour.set_mapping``), the explicit
-        # colours' `.NoNorm` included, not that of a plain collection.
-        pass
+        # docstring inherited
+        if hasattr(self, "_contour"):
+            _contour.set_mapping(self._contour, self.cmap, self.norm,
+                                 self._norm_replaced())
 
     alpha = property(lambda self: self.get_alpha())
     linestyles = property(lambda self: self.__dict__.get("_orig_linestyles"))

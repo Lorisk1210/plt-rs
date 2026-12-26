@@ -529,6 +529,10 @@ class Legend(Artist):
             # not for :rc:`legend.shadow`.
             framealpha = rcParams["legend.framealpha"]
         shadow = _val_or_rc(shadow, 'legend.shadow')
+        # Handlers and the native legend must use the same entry order.
+        if reverse:
+            labels = list(reversed(labels))
+            handles = reversed(handles)
         handles = list(handles)
         if len(handles) < 2:
             ncols = 1
@@ -610,7 +614,7 @@ class Legend(Artist):
             # Entries of fewer than two points show one marker.
             loc=loc, numpoints=max(1, int(self.numpoints)),
             markerscale=self.markerscale,
-            markerfirst=markerfirst, reverse=reverse,
+            markerfirst=markerfirst,
             scatterpoints=self.scatterpoints, scatteryoffsets=scatteryoffsets,
             prop=None if prop is None else FontManager._props(self.prop),
             fontsize=fontsize, labelcolor=labelcolor, borderpad=borderpad,

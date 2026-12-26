@@ -5,7 +5,7 @@ use pltrs::colors::Color;
 use pltrs::container::Container;
 use pltrs::patches::{Patch, Polygon, Rectangle};
 use pltrs::stats::{
-    BinEstimator, Bins, Cumulative, HistAlign, HistBottom, HistOrientation, HistType,
+    BinEstimator, BinSample, Bins, Cumulative, HistAlign, HistBottom, HistOrientation, HistType,
 };
 
 use crate::binding::prelude::*;
@@ -30,9 +30,21 @@ impl FromPy<'_> for PyBins {
     }
 }
 
-/// The binning: `(bins, range, density, cumulative, stacked)`, the
-/// cumulation `0` (off), positive (forward) or negative (reverse).
-pub(super) type Binning = (PyBins, Option<(f64, f64)>, bool, i64, bool);
+/// The binning: `(bins, range, density, cumulative, stacked, integer_samples)`.
+pub(super) type Binning = (PyBins, Option<(f64, f64)>, bool, i64, bool, bool);
+
+/// Python sends signed and unsigned samples as doubles. The bin width
+/// estimator still needs to know that they came from an integer array.
+#[derive(Clone, Copy)]
+struct IntegerSample(f64);
+
+impl BinSample for IntegerSample {
+    const INTEGER: bool = true;
+
+    fn to_f64(self) -> f64 {
+        self.0
+    }
+}
 
 /// The layout: `(histtype, align, orientation, rwidth, bottom, log)`.
 pub(super) type Layout = (String, String, String, Option<f64>, Option<NdArray>, bool);
@@ -56,7 +68,7 @@ pub(super) fn hist(
     axes: Axes,
     datasets: Vec<NdArray>,
     weights: Option<Vec<NdArray>>,
-    (bins, range, density, cumulative, stacked): Binning,
+    (bins, range, density, cumulative, stacked, integer_samples): Binning,
     (histtype, align, orientation, rwidth, bottom, log): Layout,
     colors: Vec<Color>,
 ) -> PyResult<HistResult> {
@@ -108,7 +120,15 @@ pub(super) fn hist(
         color: colors,
         ..HistPlotOptions::default()
     };
-    let plot = axes.hist(&datasets, options)?;
+    let plot = if integer_samples {
+        let rows: Vec<Vec<_>> = datasets
+            .into_iter()
+            .map(|row| row.into_iter().map(IntegerSample).collect())
+            .collect();
+        axes.hist(&rows, options)?
+    } else {
+        axes.hist(&datasets, options)?
+    };
     let (bars, steps) = match plot.artists {
         HistArtists::Bars(containers) => (
             containers

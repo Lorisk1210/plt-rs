@@ -120,7 +120,7 @@ impl BboxImageArtist {
     /// An image of `data` made as `options` say, at z-order 0 and not
     /// placed yet; fails on an invalid colormap, norm or filter radius. An
     /// unscaled norm keeps no limits until the image is first made (see
-    /// [`ImageCore::set_data_as_given`]).
+    /// [`ImageCore::replace_data`]).
     pub(crate) fn new(
         data: impl Into<ImageData>,
         options: BboxImageOptions,
@@ -128,7 +128,7 @@ impl BboxImageArtist {
     ) -> Result<Self, ImageError> {
         let (mut core, uniform) =
             ImageCore::build(ImageData::empty(), options.core_settings(), rc)?;
-        core.set_data_as_given(data.into().normalized());
+        core.replace_data(data.into().normalized());
         let mut base = ArtistBase::with_zorder(0.0);
         base.alpha = uniform;
         Ok(Self {
@@ -367,7 +367,7 @@ impl BboxImage {
     pub fn set_data(&self, data: impl Into<ImageData>) -> &Self {
         let data = data.into().normalized();
         self.raw
-            .with_mut::<BboxImageArtist, _>(|image| image.core.set_data_as_given(data));
+            .with_mut::<BboxImageArtist, _>(|image| image.core.replace_data(data));
         self
     }
 

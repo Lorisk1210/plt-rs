@@ -42,11 +42,19 @@ def holds_constrained(params):
             and _rectangle(params['rect'], exactly=False))
 
 
+def sync_grid_ratios(fig):
+    """Read the grids before an explicit layout, which skips the draw hook."""
+    for grid in {ax.get_gridspec() for ax in fig.axes}:
+        if grid is not None:
+            grid._take_changed_in_place()
+
+
 def tight_in_python(fig, params, grid_spec=None):
     """Whether matplotlib's tight layout of *fig* (of the Axes of
     *grid_spec* alone, if given) computes with what pltrs (Rust) cannot
     hold or computes otherwise: its parameters (`holds_tight`), or the
     grids of its Axes (`._gridspec_kept.in_python`)."""
+    sync_grid_ratios(fig)
     if not holds_tight(params):
         return True
     from ._tight_layout import get_subplotspec_list

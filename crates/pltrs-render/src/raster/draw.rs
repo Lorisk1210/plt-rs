@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use pltrs_core::hatch;
 use pltrs_core::path::convert::{SnapMode as PathSnap, VertexSource};
-use pltrs_core::{Affine2D, Path, PathCode, Point, Rgba};
+use pltrs_core::{Affine2D, Bbox, Path, PathCode, Point, Rgba};
 use pltrs_raster::{Antialias, Clip, ClipBox, FillRule, Pixmap, RasterError, Rgba8};
 use pltrs_text::TextRun;
 use pltrs_text::tex::{TexError, TexText};
@@ -14,7 +14,7 @@ use super::RasterRenderer;
 use super::condition::{Conditioning, cached_mask, mpl_round, sketch_params, snap_mode};
 use crate::collection::{ItemCycle, PathCollection};
 use crate::filter::FilterFn;
-use crate::gc::GraphicsContext;
+use crate::gc::{GraphicsContext, Hatch};
 use crate::image::RgbaImage;
 use crate::quad_mesh::QuadMesh;
 use crate::renderer::{Renderer, draw_text_as_path};
@@ -46,19 +46,8 @@ impl RasterRenderer {
                     .fill_path(&mut self.pixmap, path, face, FillRule::NonZero, aa, &clip);
             self.record(result);
         }
-        if let Some(tile) = self.hatch_tile(gc) {
-            let clip = Clip {
-                rect,
-                mask: cached_mask(self.clip_cache.as_ref(), masked),
-            };
-            let result = self.painter.fill_path_with_pattern(
-                &mut self.pixmap,
-                path,
-                &tile,
-                FillRule::NonZero,
-                &clip,
-            );
-            self.record(result);
+        if let Some(spec) = &gc.hatch {
+            self.draw_hatch(spec, path, rect, masked);
         }
         if gc.linewidth != 0.0 {
             let style = self.stroke_style(gc);
@@ -78,10 +67,52 @@ impl RasterRenderer {
         }
     }
 
-    /// The hatch tile of `gc`: matplotlib's hatch path (density 6) scaled
+    fn draw_hatch(&mut self, spec: &Hatch, path: &Path, rect: Option<ClipBox>, masked: bool) {
+        let mut fresh = None;
+        let tile = if let Some((_, tile)) = self.hatch_tiles.iter().find(|(key, _)| key == spec) {
+            tile
+        } else {
+            let Some(tile) = self.hatch_tile(spec) else {
+                return;
+            };
+            fresh.insert(tile)
+        };
+        let clip = Clip {
+            rect,
+            mask: cached_mask(self.clip_cache.as_ref(), masked),
+        };
+        let result = self.painter.fill_path_with_pattern(
+            &mut self.pixmap,
+            path,
+            tile,
+            FillRule::NonZero,
+            &clip,
+        );
+        self.record(result);
+
+        // Collections can alternate hatch colors. Keep two tiles of at most
+        // 2 MiB each, enough for a 600 dpi tile and its pattern.
+        if let Some(tile) = fresh
+            && tile.data().len() + spec.pattern.len() <= 2 * 1024 * 1024
+        {
+            if self.hatch_tiles.len() == 2 {
+                self.hatch_tiles.remove(0);
+            }
+            self.hatch_tiles.push((spec.clone(), tile));
+        }
+    }
+
+    // A tile covers one square inch and can exceed the canvas size.
+    // Between draws, limit each of the two entries to half the canvas buffer.
+    fn trim_hatch_tiles(&mut self) {
+        let limit = self.pixmap.data().len() / 2;
+        self.hatch_tiles
+            .retain(|(key, tile)| tile.data().len() + key.pattern.len() <= limit);
+    }
+
+    /// The hatch tile of `spec`: matplotlib's hatch path (density 6) scaled
     /// to an `int(dpi)`-pixel tile, filled and stroked with square caps.
-    fn hatch_tile(&mut self, gc: &GraphicsContext) -> Option<Pixmap> {
-        let spec = gc.hatch.as_ref()?;
+    fn hatch_tile(&mut self, spec: &Hatch) -> Option<Pixmap> {
         let unit = hatch::pattern_path(&spec.pattern, hatch::DEFAULT_DENSITY).ok()?;
         if unit.is_empty() {
             return None;
@@ -133,6 +164,56 @@ impl RasterRenderer {
             .snap(PathSnap::Never, marker.len(), width)
             .flatten_curves(true)
             .collect_path()
+    }
+
+    /// The clip box enlarged for a repeated circle, and its centre before offsets.
+    fn marker_region(
+        &self,
+        gc: &GraphicsContext,
+        batch: &PathCollection<'_>,
+        rect: ClipBox,
+    ) -> Option<(Bbox, Point)> {
+        let [path] = batch.paths else {
+            return None;
+        };
+        if batch.offsets.len() < 2
+            || batch.path_transforms.len() > 1
+            || batch.linewidths.len() > 1
+            || batch.facecolors.is_empty()
+            || gc.clip_path.is_some()
+            || gc.sketch.is_some()
+            || gc.hatch.is_some()
+            || gc.snap == crate::SnapMode::Always
+            || gc.join == crate::JoinStyle::Miter
+            || !gc.dashes.is_solid()
+            || !batch.dashes.iter().all(crate::Dashes::is_solid)
+        {
+            return None;
+        }
+        let own = batch.path_transforms.first().copied().unwrap_or_default();
+        let transform = own.agg_then(batch.master_transform);
+        let [scale, _, _, _, x, y] = transform.values();
+        let r = -path.vertices().first()?.y;
+        let radius = (scale * r).abs();
+        let width = self.px(*batch.linewidths.first().unwrap_or(&gc.linewidth));
+        // A small unsnapped circle stays non-flat under translation.
+        if transform != Affine2D::scaling(scale, scale).translate(x, y)
+            || !(0.25..=64.0).contains(&radius)
+            || !(width == 0.0 || (1e-6..=16.0).contains(&width))
+            || path != &Path::circle(Point::ORIGIN, r)
+        {
+            return None;
+        }
+        // Subdivision stays in the control box. Allow its diagonal for inner
+        // joins, the full stroke width for outer joins and a pixel for rounding.
+        let reach = 4.0 * radius + width + 1.0;
+        let region = Bbox::from_extents(
+            f64::from(rect.x0()) - reach,
+            f64::from(rect.y0()) - reach,
+            f64::from(rect.x1()) + reach,
+            f64::from(rect.y1()) + reach,
+        );
+        Some((region, transform.translation_part()))
     }
 }
 
@@ -231,11 +312,37 @@ impl Renderer for RasterRenderer {
             return;
         }
         let rect = self.clip_box(gc);
-        let masked = self.prepare_clip_mask(gc, Some(rect.unwrap_or_else(|| self.full_box())));
+        let bounds = rect.unwrap_or_else(|| self.full_box());
+        let masked = self.prepare_clip_mask(gc, Some(bounds));
         let clip = collection.facecolors.is_empty() && gc.hatch.is_none();
+        let region = self.marker_region(gc, collection, bounds);
+        // Look one finite offset ahead, in the same order as items_cycled.
+        // Peeking at the items would copy the graphics context at every step.
+        let mut following = collection
+            .offsets
+            .iter()
+            .zip(collection.facecolors.iter().cycle())
+            .filter(|(p, _)| p.is_finite())
+            .skip(1);
+        // Stay well inside Agg's fixed-point range.
+        let height = f64::from(self.height());
+        let bounded = |p: Point| p.x.abs() <= 2e6 && (height - p.y).abs() <= 2e6;
         let mut conditioned = std::mem::take(&mut self.conditioned);
         let mut flattened = std::mem::take(&mut self.flattened);
         for item in collection.items_cycled(gc, ItemCycle::Agg) {
+            let transform = self.to_device(&item.transform);
+            // A later path with an invalid first point can reuse the previous
+            // outline's start. Skip only if the next fill sets a valid start.
+            if let Some((region, origin)) = region
+                && let Some((&offset, &face)) = following.next()
+                && !region.contains(transform.translation_part())
+                && bounded(item.transform.translation_part())
+                && bounded(origin + offset)
+                && !face.is_transparent()
+                && visible(gc.fill_color(face))
+            {
+                continue;
+            }
             let conditioning = Conditioning {
                 has_codes: true,
                 clip,
@@ -244,7 +351,6 @@ impl Renderer for RasterRenderer {
                 simplify: None,
                 sketch: sketch_params(item.gc.sketch),
             };
-            let transform = self.to_device(&item.transform);
             self.condition_into(item.path, transform, &conditioning, &mut conditioned);
             // The fill and the stroke would each flatten the curves (of a
             // marker, say) the same way: flatten them once.
@@ -259,6 +365,9 @@ impl Renderer for RasterRenderer {
             };
             let face = item.fill.map(|c| item.gc.fill_color(c));
             self.draw_conditioned(&item.gc, path, face, rect, masked);
+        }
+        if gc.hatch.is_some() {
+            self.trim_hatch_tiles();
         }
         self.conditioned = conditioned;
         self.flattened = flattened;
@@ -358,14 +467,15 @@ impl Renderer for RasterRenderer {
         self.draw_tex_text(gc, tex, origin, angle)
     }
 
-    /// Agg's quad mesh generator walks every cell down its first column
-    /// first. Colours given per cell (or one for all) are split with the
-    /// cells, which are then drawn a block at a time, so that their
-    /// outlines need not all exist at once.
+    /// Fill snapped rectangles directly. For other meshes, draw the
+    /// outlines in Agg order, one block at a time when colours permit.
     fn draw_quad_mesh(&mut self, gc: &GraphicsContext, mesh: &QuadMesh<'_>) {
+        let cells = mesh.cell_count();
+        if cells == 0 || self.draw_snapped_mesh(gc, mesh) {
+            return;
+        }
         let widths = [gc.linewidth];
         let flags = [mesh.antialiased];
-        let cells = mesh.cell_count();
         let splits = |colors: &[Rgba]| colors.len() <= 1 || colors.len() == cells;
         if !(splits(mesh.facecolors) && splits(mesh.edgecolors)) {
             let paths = mesh.agg_cell_paths();
@@ -413,6 +523,78 @@ fn block_colors<'a>(colors: &'a [Rgba], block: &Range<usize>) -> &'a [Rgba] {
 }
 
 impl RasterRenderer {
+    /// With no stroke, both Auto and Always snap the four sides of a
+    /// rectangle to pixel edges. Each pixel then has full or zero coverage
+    /// with either antialiasing setting.
+    fn draw_snapped_mesh(&mut self, gc: &GraphicsContext, mesh: &QuadMesh<'_>) -> bool {
+        if gc.snap == crate::gc::SnapMode::Never
+            || gc.clip_path.is_some()
+            || gc.hatch.is_some()
+            || gc.sketch.is_some()
+            || gc.alpha.is_some()
+            || !mesh.edgecolors.is_empty()
+            || mesh.facecolors.is_empty()
+            || !mesh.master_transform.is_separable()
+        {
+            return false;
+        }
+        let stride = mesh.columns + 1;
+        let first = &mesh.coordinates[..stride];
+        let rows = mesh.coordinates.chunks_exact(stride);
+        if !rows.clone().all(|row| {
+            row.iter()
+                .zip(first)
+                .all(|(&p, q)| p == Point::new(q.x, row[0].y))
+        }) {
+            return false;
+        }
+        if !mesh
+            .facecolors
+            .iter()
+            .take(mesh.cell_count())
+            .all(|c| c.a >= 1.0 || c.is_transparent())
+        {
+            return false;
+        }
+
+        let clip = self.clip_box(gc).unwrap_or_else(|| self.full_box());
+        let device = self.to_device(&mesh.master_transform);
+        let xs = first.iter().map(|&p| device.agg_transform_point(p).x);
+        let ys = rows.map(|row| device.agg_transform_point(row[0]).y);
+        let Some(mut columns) = mesh_spans(xs, clip.x0(), clip.x1(), self.width()) else {
+            return false;
+        };
+        let Some(rows) = mesh_spans(ys, clip.y0(), clip.y1(), self.height()) else {
+            return false;
+        };
+
+        // Reuse up to one block of visible columns across rows. Read any
+        // remaining columns in order, even when the grid folds back.
+        let mut cached = Vec::new();
+        if cached
+            .try_reserve_exact(mesh.columns.min(MESH_BLOCK))
+            .is_ok()
+        {
+            cached.extend(columns.by_ref().take(MESH_BLOCK));
+        }
+        let width = self.width() as usize;
+        let pixels = self.pixmap.data_mut().as_chunks_mut::<4>().0;
+        for (row, vertical) in rows {
+            for (col, horizontal) in cached.iter().cloned().chain(columns.clone()) {
+                let face = mesh.facecolors[(row * mesh.columns + col) % mesh.facecolors.len()];
+                if face.is_transparent() {
+                    continue;
+                }
+                let color = face.to_rgba8();
+                for y in vertical.clone() {
+                    let start = y * width;
+                    pixels[start + horizontal.start..start + horizontal.end].fill(color);
+                }
+            }
+        }
+        true
+    }
+
     /// Draws `path` in one piece (matplotlib's `_renderer.draw_path`).
     fn draw_whole_path(
         &mut self,
@@ -450,8 +632,40 @@ impl RasterRenderer {
             &mut conditioned,
         );
         self.draw_conditioned(gc, &conditioned, face, rect, masked);
+        if gc.hatch.is_some() {
+            self.trim_hatch_tiles();
+        }
         self.conditioned = conditioned;
     }
+}
+
+/// Check every edge before drawing. Keep only the previous edge so a long
+/// row or column needs constant space even when most cells snap flat.
+fn mesh_spans(
+    values: impl Iterator<Item = f64> + Clone,
+    low: i32,
+    high: i32,
+    size: u32,
+) -> Option<impl Iterator<Item = (usize, Range<usize>)> + Clone> {
+    // Agg clamps the 8-bit subpixel coordinates at 2^30 - 1.
+    const MAX_EDGE: f64 = ((1 << 22) - 1) as f64;
+    let snapped = values.map(|v| (v + 0.5).floor());
+    if !snapped
+        .clone()
+        .all(|edge| (-MAX_EDGE..=MAX_EDGE).contains(&edge))
+    {
+        return None;
+    }
+    // The clip box can extend beyond the canvas.
+    let mut edges =
+        snapped.map(move |v| (v as i32).clamp(low, high).clamp(0, size as i32) as usize);
+    let mut previous = edges.next()?;
+    let spans = edges.map(move |edge| {
+        let span = previous.min(edge)..previous.max(edge);
+        previous = edge;
+        span
+    });
+    Some(spans.enumerate().filter(|(_, span)| !span.is_empty()))
 }
 
 /// The pieces matplotlib's `RendererAgg.draw_path` splits a long path into

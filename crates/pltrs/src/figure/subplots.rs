@@ -84,8 +84,9 @@ impl Figure {
     }
 
     /// The current axes, `None` when the figure has none (matplotlib's
-    /// `_axstack.current()`): the axes made current last, else the last
-    /// one added; a subfigure shares the current axes of its figure.
+    /// `_axstack.current()`): the axes made current or added last. Once it
+    /// is removed, the one before it is current again. A subfigure shares
+    /// the current axes of its figure.
     ///
     /// A 3-D axes is current through its projection plane, which comes
     /// back for it (see [`Axes3D::projection_plane`]).
@@ -99,28 +100,36 @@ impl Figure {
     /// assert_eq!(fig.current_axes().map(|ax| ax.id()), Some(second.id()));
     /// fig.sca(&first);
     /// assert_eq!(fig.current_axes().map(|ax| ax.id()), Some(first.id()));
+    /// fig.delaxes(&first);
+    /// assert_eq!(fig.current_axes().map(|ax| ax.id()), Some(second.id()));
     /// ```
     ///
     /// [`Axes3D::projection_plane`]: crate::mplot3d::Axes3D::projection_plane
     pub fn current_axes(&self) -> Option<Axes> {
-        let mut axes = self.axes();
-        let current = self.state.borrow().current_axes;
-        if let Some(index) = current.and_then(|id| axes.iter().position(|ax| ax.id() == id)) {
-            return Some(axes.swap_remove(index));
-        }
-        let plane = current.and_then(|id| {
-            self.axes3d()
-                .iter()
-                .map(crate::mplot3d::Axes3D::projection_plane)
-                .find(|plane| plane.id() == id)
+        let state = self.state.borrow();
+        let frame = self.root.id();
+        let current = state.current_axes.iter().rev().find(|&&id| {
+            state
+                .frame_of_axes(id)
+                .is_some_and(|on| on == frame || (frame == state.root && state.is_attached(on)))
         });
-        plane.or_else(|| axes.pop())
+        if let Some(&id) = current {
+            return Some(Axes::from_raw(RawHandle::new(Rc::clone(&self.state), id)));
+        }
+        drop(state);
+        self.axes().pop()
     }
 
     /// Makes `ax` the current axes (matplotlib's `sca`).
     pub fn sca(&self, ax: &Axes) -> &Self {
-        self.state.borrow_mut().current_axes = Some(ax.id());
+        self.state.borrow_mut().make_current(ax.id());
         self
+    }
+
+    /// Whether `ax` is on the axes stack shared by the figure and its
+    /// subfigures. A 3-D axes uses its projection plane on the stack.
+    pub fn in_axes_stack(&self, ax: &Axes) -> bool {
+        self.contains_artist(ax) && self.state.borrow().frame_of_axes(ax.id()).is_some()
     }
 
     /// Adds axes filling the default subplot area (`fig.add_subplot()`).
@@ -438,7 +447,7 @@ pub(crate) fn make_axes(
         axes.titles = titles;
     }
     if state.is_attached(id) {
-        state.current_axes = Some(id);
+        state.make_current(id);
     }
     drop(state);
     Axes::from_raw(RawHandle::new(Rc::clone(figure), id))

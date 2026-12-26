@@ -458,14 +458,6 @@ class NavigationMixin:
         mouse is over them (matplotlib's ordered set of them)."""
         return tuple(a for a in self._children_now() if a.get_mouseover())
 
-    def _cursor_text(self, event):
-        """The data of the topmost visible artist with mouseover set under
-        the mouse *event*, as a status bar shows it, or None."""
-        if event.x is None:
-            return None
-        return _navigation.cursor_text(self._native, float(event.x),
-                                       float(event.y))
-
     def format_coord(self, x, y):
         """Return a format string formatting the *x*, *y* coordinates."""
         twins = self._twinned_axes.get_siblings(self)

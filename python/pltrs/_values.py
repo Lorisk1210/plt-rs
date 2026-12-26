@@ -31,6 +31,7 @@ matplotlib answers:
   the property's own setter (`RegularPolygon.xy`).
 """
 
+from math import isnan
 from typing import NamedTuple
 
 import numpy as np
@@ -260,6 +261,9 @@ def _same(value, native):
         return value == native
     try:
         a = np.asarray(value, dtype=float)
+        if type(native) is float and a.ndim == 0:
+            number = a.item()
+            return number == native or (isnan(number) and isnan(native))
         b = np.asarray(native, dtype=float)
     except (TypeError, ValueError):
         return False

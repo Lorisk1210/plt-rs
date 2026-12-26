@@ -31,8 +31,8 @@ matplotlib answers:
   the property's own setter (`RegularPolygon.xy`).
 """
 
-import sys
 from typing import NamedTuple
+import sys
 import weakref
 
 import numpy as np

@@ -37,7 +37,7 @@ class _TextBox(_mirrors.Mirroring):
         """Move *patch* where the text's draws since it was placed put the
         box, as each of matplotlib's draws of the text places it."""
         if _artist.draw_count(self.text._native) != self.draws:
-            _place(self.text, patch)
+            place(self.text, patch)
 
     def window_extent(self, artist, renderer=None, dpi=None):
         self.follow(artist)
@@ -91,20 +91,15 @@ def mirror(text):
     return patch
 
 
-def _place(text, patch):
+def place(text, patch, renderer=None):
     """Move *patch*, the patch of the box of *text*, where the text draws
     the box in its figure's current layout, if it has a box there."""
     patch._mirror.draws = _artist.draw_count(text._native)
     frame = _text.bbox_frame(text._native)
     if frame is None:
         return
+    if renderer is not None:
+        size, matrix, _ = frame
+        frame = size, matrix, renderer.points_to_pixels(text.get_size())
     patch._mirror.frame = frame
     patch._mirror.move_to_frame(patch)
-
-
-def place(text):
-    """Move the patch of the box of *text* where the text draws the box in
-    its figure's current layout, if it has a box there."""
-    patch = mirror(text)
-    if patch is not None:
-        _place(text, patch)

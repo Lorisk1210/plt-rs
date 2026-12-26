@@ -22,3 +22,11 @@ def test_day_counts_outside_timedelta_range(days):
     with pytest.raises(OverflowError) as actual:
         num2timedelta(days)
     assert str(actual.value) == str(expected.value)
+
+
+@pytest.mark.parametrize("days", [np.array([1.5], np.longdouble), np.longdouble(1.5)])
+def test_a_long_double_is_no_day_count(days):
+    if np.finfo(np.longdouble).dtype == np.float64:
+        pytest.skip("a long double is a double here")
+    with pytest.raises(TypeError, match="unsupported type for timedelta days component"):
+        num2timedelta(days)

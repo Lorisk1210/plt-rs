@@ -334,6 +334,10 @@ def num2date(x, tz=None):
     return _date_result(x, values.shape, dates)
 
 
+_ordinalf_to_timedelta_np_vectorized = np.vectorize(
+    lambda x: datetime.timedelta(days=x), otypes="O")
+
+
 def num2timedelta(x):
     """
     Convert number of days to a `~datetime.timedelta` object.
@@ -350,31 +354,7 @@ def num2timedelta(x):
     -------
     `datetime.timedelta` or list[`datetime.timedelta`]
     """
-    if not _plain_days(x):
-        # matplotlib's own conversion, value by value.
-        return np.vectorize(
-            lambda days: datetime.timedelta(days=days), otypes="O")(x).tolist()
-    values = np.asarray(x, dtype=float)
-    deltas = [datetime.timedelta(microseconds=int(us))
-              for us in _dates.num_to_timedelta(values.ravel())]
-    return _date_result(x, values.shape, deltas)
-
-
-def _plain_days(x):
-    """Whether the native conversion agrees with `datetime.timedelta`."""
-    # numpy passes the original objects in a sequence to timedelta.
-    # For numeric arrays it passes Python numbers instead.
-    if isinstance(x, (list, tuple)):
-        return False
-    values = np.asarray(x)
-    if values.dtype.kind not in 'biuf':
-        return False
-    if isinstance(x, np.generic) and not isinstance(x, np.float64):
-        return False
-    # A Python timedelta can hold more days than a signed 64-bit count
-    # of microseconds. Let Python handle longer or nonfinite durations.
-    max_days = np.iinfo(np.int64).max // MUSECONDS_PER_DAY
-    return bool((np.abs(values, dtype=float) <= max_days).all())
+    return _ordinalf_to_timedelta_np_vectorized(x).tolist()
 
 
 def datestr2num(d, default=None):

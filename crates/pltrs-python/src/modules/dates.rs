@@ -13,7 +13,7 @@ mod zones;
 pub(super) use locators::{Zone, date_locator};
 use pltrs::dates::{
     DateError, Datetime64, MICROSECONDS_PER_DAY, TimeZone, datetime64_to_num, get_epoch, num2date,
-    num2timedelta, ordinal_message_written, reset_epoch, set_epoch, wrap_in_tex,
+    ordinal_message_written, reset_epoch, set_epoch, wrap_in_tex,
 };
 pub(super) use zones::PyZone;
 
@@ -121,16 +121,6 @@ fn num_to_utc(numbers: NdArray, integers: bool) -> PyResult<Vec<UtcParts>> {
         .collect()
 }
 
-/// The durations of numbers of days, in microseconds.
-fn num_to_timedelta(numbers: NdArray) -> PyResult<NdArray<i64>> {
-    let micros = numbers
-        .data
-        .iter()
-        .map(|&x| Ok(num2timedelta(x)?.total_micros()))
-        .collect::<PyResult<Vec<i64>>>()?;
-    NdArray::with_shape(micros, numbers.shape)
-}
-
 /// The epoch, as given (`get_epoch`).
 fn epoch() -> PyResult<String> {
     Ok(get_epoch().to_string())
@@ -160,7 +150,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("instant_to_num", instant_to_num)?;
     module.add("instants_to_num", instants_to_num)?;
     module.add("num_to_utc", num_to_utc)?;
-    module.add("num_to_timedelta", num_to_timedelta)?;
     module.add("get_epoch", epoch)?;
     module.add("set_epoch", change_epoch)?;
     module.add("reset_epoch", restore_epoch)?;
@@ -185,7 +174,5 @@ mod tests {
         let parts = num_to_utc(NdArray::from_vec(vec![0.5]), false).unwrap();
         assert_eq!(parts, [((1970, 1, 1), (12, 0, 0, 0))]);
         assert!(num_to_utc(NdArray::from_vec(vec![1e9]), true).is_err());
-        let micros = num_to_timedelta(NdArray::from_vec(vec![1.5])).unwrap();
-        assert_eq!(micros.data, [129_600_000_000]);
     }
 }

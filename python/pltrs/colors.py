@@ -643,9 +643,15 @@ def to_rgba_array(c, alpha=None):
 def _to_rgba_rows(c):
     """The RGBA rows of the colours of *c* (the colour cycle resolved), by
     pltrs (Rust)."""
+    if any(_is_nth_color(cc) for cc in c):
+        # One look at the cycle for all entries.
+        from . import rcParams
+        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
+        c = [colors[int(cc[1:]) % len(colors)] if _is_nth_color(cc) else cc
+             for cc in c]
     if any(isinstance(cc, tuple) and len(cc) == 2 or cc is np.ma.masked
-           or (isinstance(cc, str) and _is_nth_color(cc)) for cc in c):
-        # Resolve pairs, masked entries and cycle colors individually.
+           for cc in c):
+        # Resolve pairs and masked entries individually.
         return np.array([to_rgba(cc) for cc in c], float)
     # Validate channels before native conversion can coerce them to floats.
     colors = [cc if isinstance(cc, str) else to_rgba(cc) for cc in c]

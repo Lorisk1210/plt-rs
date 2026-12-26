@@ -1345,36 +1345,40 @@ class RegularPolygon(Patch):
 
             %(Patch:kwdoc)s
         """
-        self._make_polygon(
-            xy, numVertices, radius, orientation,
-            lambda center, sides, radius, orientation: _patches.new_regular_polygon(
-                center, sides, radius, orientation))
-        super().__init__(**kwargs)
-        self._watch_geometry()
-
-    #: How pltrs (Rust) holds each field of the polygon's geometry (see
-    #: `._kept_geometry`).
-    _FIELDS = {"xy": _kept_geometry.floated_point, "radius": _kept_geometry.real,
-               "orientation": _kept_geometry.real}
-
-    def _make_polygon(self, xy, num_vertices, radius, orientation, new):
-        """Make the native polygon (*new(center, sides, radius,
-        orientation)*) of the geometry given, kept as given (see
-        `._kept_geometry`), its path made as matplotlib makes it."""
-        sides, path = _patch_arguments.regular_polygon(num_vertices)
+        sides, path = _patch_arguments.regular_polygon(numVertices)
         given = {"xy": xy, "radius": radius, "orientation": orientation}
         held = {name: _kept_geometry.hold(self, name, value, self._FIELDS[name], default)
                 for (name, value), default in zip(given.items(), ((0., 0.), 1., 0.))}
-        self._native = new(held["xy"], sides, held["radius"], held["orientation"])
-        self._num_vertices = num_vertices
+        self._native = _patches.new_regular_polygon(
+            held["xy"], sides, held["radius"], held["orientation"])
+        self._num_vertices = numVertices
         if path is not None:
             # No whole number of vertices: pltrs (Rust) holds a polygon of
             # as many vertices as matplotlib's path.
             self._given_path = path
+        super().__init__(**kwargs)
+        self._watch_geometry()
+
+    _FIELDS = {"xy": _kept_geometry.floated_point, "radius": _kept_geometry.real,
+               "orientation": _kept_geometry.real}
+
+    def _watch_xy(self):
+        """Track edits to the center while the polygon keeps the same point."""
+        xy = self.__dict__.get("_given_values", {}).get("xy")
+        if isinstance(xy, (list, np.ndarray)):
+            if _own_state.kept(self, "xy") is not xy:
+                _own_state.keep(self, _state.POLYGON_CENTER, xy)
+        elif "_own_state" in self.__dict__:
+            _own_state.drop(self, "xy")
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        self._watch_xy()
 
     def _watch_geometry(self):
         """Have the polygon recompute its transform where matplotlib's does
         while its geometry is one it fails or warns on."""
+        self._watch_xy()
         x, y, _, radius, orientation = self._fields()
         _kept_geometry.watch(self, self._FIELDS, (x, y, radius, orientation),
                              self._patch_transform_as_given)
@@ -2325,15 +2329,7 @@ class CirclePolygon(RegularPolygon):
 
         %(Patch:kwdoc)s
         """
-        self._make_polygon(
-            xy, resolution, radius, 0,
-            lambda center, sides, radius, _: _patches.new_circle_polygon(
-                center, radius, sides))
-        Patch.__init__(self, **kwargs)
-        self._watch_geometry()
-
-    def _fields(self):
-        return _patches.circle_polygon(self._native)
+        super().__init__(xy, resolution, radius=radius, orientation=0, **kwargs)
 
 
 #: How pltrs (Rust) holds each field of an ellipse's geometry (see

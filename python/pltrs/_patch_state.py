@@ -63,3 +63,7 @@ def _shadowed_outline(patch):
 SHADOWED = State("shadowed", lambda shadow: shadow.patch,
                  lambda shadow, patch: _patches.set_shadow_source(shadow._native, patch._native),
                  _shadowed_outline)
+
+
+POLYGON_CENTER = State("xy", lambda patch: patch.xy,
+                       lambda patch, xy: patch._set_geometry(xy=xy))

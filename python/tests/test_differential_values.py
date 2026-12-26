@@ -191,6 +191,39 @@ def test_spy_keeps_a_masked_array():
     assert image.get_clim() == (False, True)
 
 
+@pytest.mark.parametrize("kwargs, indices", [
+    ({}, [0, 2, 3]),
+    (dict(precision=2, marker="o", markersize=4, origin="lower"), [0, 3]),
+    (dict(precision="present"), [0, 1, 2, 3, 4]),
+])
+def test_spy_filters_sparse_entries_in_storage_order(kwargs, indices):
+    class Sparse:
+        shape = (4, 7)
+        row = np.array([2, 0, 1, 2, 3], dtype=np.int32)
+        col = np.array([3, 4, 5, 3, 0], dtype=np.int32)
+        data = np.array([3j, 0, -2, -3j, np.nan])
+
+        def tocoo(self):
+            return self
+
+        def toarray(self):
+            pytest.fail("spy converted the sparse matrix to a dense array")
+
+    ax = plt.figure().add_subplot()
+    line = ax.spy(Sparse(), **kwargs)
+    assert line.get_marker() == kwargs.get("marker", "s")
+    assert line.get_markersize() == kwargs.get("markersize", 10)
+    assert line.get_linestyle() == "None"
+    assert ax.get_xlim() == (-0.5, 6.5)
+    lower = kwargs.get("origin") == "lower"
+    assert ax.get_ylim() == ((-0.5, 3.5) if lower else (3.5, -0.5))
+    assert ax.xaxis.get_major_ticks()[0].label1.get_visible() == lower
+    x, y = line.get_data()
+    assert x.dtype == y.dtype == np.int32
+    np.testing.assert_array_equal(x, Sparse.col[indices])
+    np.testing.assert_array_equal(y, Sparse.row[indices])
+
+
 def test_titles_are_made_anew_by_clear():
     ax = plt.figure().add_subplot()
     title = ax.set_title("a")

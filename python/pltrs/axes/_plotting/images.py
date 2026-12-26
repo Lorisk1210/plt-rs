@@ -44,6 +44,35 @@ def _fast_coords(args, nr, nc):
     return x.astype(float), y.astype(float)
 
 
+def _spy_sparse(axes, Z, precision, marker, markersize, aspect, origin, kwargs):
+    """Plot stored entries in COO order, including repeated coordinates."""
+    coo = Z.tocoo()
+    if precision == 'present':
+        x, y = coo.col, coo.row
+    else:
+        mask = np.abs(coo.data) > precision
+        x, y = coo.col[mask], coo.row[mask]
+    if 'linestyle' in kwargs:
+        raise _api.kwarg_error("spy", "linestyle")
+    line = mlines.Line2D(x, y, linestyle='None',
+                        marker='s' if marker is None else marker,
+                        markersize=10 if markersize is None else markersize,
+                        **kwargs)
+    axes.add_line(line)
+    rows, columns = Z.shape
+    axes.set_xlim(-0.5, columns - 0.5)
+    if origin == 'upper':
+        axes.set_ylim(rows - 0.5, -0.5)
+    else:
+        axes.set_ylim(-0.5, rows - 0.5)
+    axes.set_aspect(aspect)
+    _plotting.style_matrix_axes(axes._native)
+    if origin == 'lower':
+        axes.xaxis.tick_bottom()
+        axes.xaxis.set_ticks_position('both')
+    return line
+
+
 class ImagesMixin:
     """`pcolorfast`, `spy` and `matshow`."""
 
@@ -285,9 +314,9 @@ class ImagesMixin:
 
             %(Line2D:kwdoc)s
         """
-        if marker is None and markersize is None and hasattr(Z, 'tocoo'):
-            marker = 's'
         _api.check_in_list(["upper", "lower"], origin=origin)
+        if hasattr(Z, 'tocoo'):
+            return _spy_sparse(self, Z, precision, marker, markersize, aspect, origin, kwargs)
         image = marker is None and markersize is None
         if image:
             if 'interpolation' in kwargs:

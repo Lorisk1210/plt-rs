@@ -21,6 +21,103 @@ fn alpha_at(r: &RasterRenderer, x: u32, y: u32) -> u8 {
     r.pixmap().pixel(x, y).expect("in bounds").a
 }
 
+fn hatched(pattern: &str, color: Rgba, linewidth: f64) -> GraphicsContext {
+    GraphicsContext {
+        linewidth: 0.0,
+        hatch: Some(Hatch {
+            pattern: pattern.into(),
+            color,
+            linewidth,
+        }),
+        ..GraphicsContext::default()
+    }
+}
+
+#[test]
+fn hatch_tiles_follow_the_style_and_use_the_current_clip() {
+    let path = square(0.0, 0.0, 48.0, 48.0);
+    let ink = Rgba::BLACK.with_alpha(0.5);
+    for dpi in [72.0, 100.75] {
+        let mut r = RasterRenderer::new(48.0, 48.0, dpi).unwrap();
+        let base = hatched("//", ink, 1.0);
+        for mut gc in [
+            base.clone(),
+            hatched("//", Rgba::BLACK, 1.0),
+            base.clone(),
+            hatched("//", ink, 2.0),
+            hatched("xxoo", ink, 2.0),
+            hatched("xxoo", Rgba::TRANSPARENT, 2.0),
+            base,
+        ] {
+            r.clear();
+            r.draw_path(&gc, &path, &Affine2D::translation(100.0, 0.0), None);
+            gc.clip_rect = Some(Bbox::from_extents(2.0, 2.0, 42.0, 42.0));
+            gc.clip_path = Some(ClipPath::new(
+                square(0.0, 0.0, 24.0, 48.0),
+                Affine2D::identity(),
+            ));
+            let mut fresh = RasterRenderer::new(48.0, 48.0, dpi).unwrap();
+            for renderer in [&mut r, &mut fresh] {
+                renderer.draw_path(&gc, &path, &Affine2D::identity(), None);
+                assert_eq!(renderer.take_errors(), []);
+            }
+            assert_eq!(r.pixmap(), fresh.pixmap());
+        }
+        assert_eq!(r.hatch_tiles.len(), 2);
+    }
+}
+
+#[test]
+fn empty_and_invalid_hatches_do_not_reuse_a_previous_tile() {
+    let mut r = RasterRenderer::new(32.0, 32.0, 100.0).unwrap();
+    let path = square(0.0, 0.0, 32.0, 32.0);
+    let draw = |r: &mut RasterRenderer, pattern| {
+        r.draw_path(
+            &hatched(pattern, Rgba::BLACK, 1.0),
+            &path,
+            &Affine2D::identity(),
+            None,
+        );
+    };
+    draw(&mut r, "/");
+    r.clear();
+    for pattern in ["", "?", &"o".repeat(100)] {
+        draw(&mut r, pattern);
+    }
+    assert_eq!(r.hatch_tiles.len(), 1);
+    assert_eq!(r.take_errors(), []);
+    assert_eq!(
+        r.pixmap(),
+        &Pixmap::filled(32, 32, Rgba8::TRANSPARENT_WHITE).unwrap()
+    );
+}
+
+#[test]
+fn large_hatch_tiles_draw_without_retention_and_failures_repeat() {
+    let gc = hatched("/", Rgba::BLACK, 1.0);
+    let path = square(0.0, 0.0, 32.0, 32.0);
+    let mut r = RasterRenderer::new(32.0, 32.0, 1024.0).unwrap();
+    r.draw_path(&gc, &path, &Affine2D::identity(), None);
+    let (pixels, _) = r.pixmap().data().as_chunks::<4>();
+    assert!(pixels.iter().any(|p| p[3] != 0));
+    assert_eq!(r.hatch_tiles, []);
+    assert_eq!(r.take_errors(), []);
+
+    let size = pltrs_raster::MAX_DIMENSION;
+    let mut r = RasterRenderer::new(32.0, 32.0, f64::from(size)).unwrap();
+    for _ in 0..2 {
+        r.draw_path(&gc, &path, &Affine2D::identity(), None);
+        assert_eq!(
+            r.take_errors(),
+            [RasterError::InvalidDimensions {
+                width: size,
+                height: size
+            }]
+        );
+        assert_eq!(r.hatch_tiles, []);
+    }
+}
+
 #[test]
 fn text_is_drawn_as_paths_while_the_thread_asks() {
     use pltrs_text::{FontQuery, FontRequest, TextEngine};

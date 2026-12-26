@@ -15,7 +15,8 @@ use crate::numeric::{Grid, linspace};
 pub enum AxisBins {
     /// This many equal-width bins over the range.
     Count(usize),
-    /// Explicit, monotonically increasing bin edges.
+    /// Explicit, monotonically increasing bin edges. A single edge
+    /// gives an empty dimension.
     Edges(Vec<f64>),
 }
 
@@ -138,7 +139,7 @@ fn axis_edges(
             let (first, last) = outer_edges(sample, range)?;
             Ok(linspace(first, last, n + 1))
         }
-        AxisBins::Edges(edges) if edges.len() < 2 => Err(StatsError::ZeroBins),
+        AxisBins::Edges(edges) if edges.is_empty() => Err(StatsError::ZeroBins),
         AxisBins::Edges(edges) if edges.windows(2).any(|w| w[0] > w[1]) => {
             Err(StatsError::NonMonotonicEdges)
         }

@@ -84,18 +84,20 @@ def stackplot(axes, x, *args,
         A list of `.PolyCollection` instances, one for each element in the
         stacked area plot.
     """
-    if takes_any_from_program(type(axes), ("fill_between",)):
-        # matplotlib's draws each layer through it.
-        return _stackplot_reference.stackplot(axes, x, *args, labels=labels, colors=colors,
+    y = np.vstack(args)
+    # For weighted_wiggle, matplotlib stores reciprocal totals in the
+    # dtype of the totals. Integer arrays truncate fractional weights.
+    if (takes_any_from_program(type(axes), ("fill_between",))
+            or (y.dtype.kind in "biu" and baseline == "weighted_wiggle")):
+        return _stackplot_reference.stackplot(axes, x, y, labels=labels, colors=colors,
                                               baseline=baseline, **kwargs)
     if not hasattr(axes, "_stackplot"):
         # matplotlib's function stacks the data, then asks *axes* for the
         # colours of the layers (else for its `fill_between`).
-        y = np.vstack(args)
         if colors is None:
             [axes._get_lines.get_next_color() for _ in y]
         axes.fill_between  # noqa: B018
-    return axes._stackplot(x, *args, labels=labels, colors=colors,
+    return axes._stackplot(x, y, labels=labels, colors=colors,
                            baseline=baseline, **kwargs)
 
 

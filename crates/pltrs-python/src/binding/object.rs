@@ -99,7 +99,7 @@ impl<'py> Bound<'py> {
     }
 
     /// The object's type, borrowed from it.
-    fn type_ptr(&self) -> *mut ffi::PyTypeObject {
+    pub(super) fn type_ptr(&self) -> *mut ffi::PyTypeObject {
         // SAFETY: `ob_type` of the object header is in the limited API,
         // and the object is live while `self` holds it.
         unsafe { (*self.as_ptr()).ob_type }

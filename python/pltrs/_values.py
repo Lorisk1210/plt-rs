@@ -31,16 +31,10 @@ matplotlib answers:
   the property's own setter (`RegularPolygon.xy`).
 """
 
+from math import isnan
 from typing import NamedTuple
-import sys
-import weakref
 
 import numpy as np
-
-from . import colors, rcParams, rcsetup
-from ._native import rcsetup as _rcsetup
-
-_mpl = sys.modules[__package__]
 
 #: No value given (`given`'s default).
 NONE_GIVEN = object()
@@ -189,97 +183,28 @@ def same_cycled(value, native):
 def same_color(a, b):
     """Whether *a* and *b* are one colour (NaN components alike: matplotlib
     takes a colour of NaNs, which mne gives a channel without a place)."""
+    from . import colors
     try:
         first, second = colors.to_rgba(a), colors.to_rgba(b)
     except (TypeError, ValueError):
         return False
-    return first == second or np.array_equal(first, second, equal_nan=True)
-
-
-def _axes_cycle(axes):
-    if axes is not None:
-        return axes.__dict__.get("_given_values", {}).get("prop_cycle")
+    return first == second or all(
+        x == y or (x != x and y != y) for x, y in zip(first, second))
 
 
 def prop_cycle(axes):
     """The property cycle of *axes*: the one set on it, else
     ``axes.prop_cycle``'s."""
-    cycle = _axes_cycle(axes)
-    return _mpl.rcParams['axes.prop_cycle'] if cycle is None else cycle
-
-
-_rc_colors = None
-_cycle_validator = rcsetup.validate_cycler
-_color_validator = rcsetup._prop_validators["color"]
-_to_rgba = colors.to_rgba
-_by_key = rcsetup.Cycler.by_key
-
-
-def _plain_rc_cycle():
-    # A program can replace the settings or the functions that read them.
-    # In that case run the replacements on every read.
-    if (_mpl.rcParams is rcParams
-            and rcParams.validate.get("axes.prop_cycle") is _cycle_validator
-            and rcsetup._prop_validators.get("color") is _color_validator
-            and colors.to_rgba is _to_rgba):
-        cycle = rcParams._given.get("axes.prop_cycle", (None,))[0]
-        if (type(cycle) is rcsetup.Cycler and rcsetup.Cycler.by_key is _by_key
-                and "by_key" not in cycle.__dict__):
-            return cycle
-
-
-def _forget_palette(ref):
-    # Release the index when a temporary cycle goes out of scope.
-    global _rc_colors
-    if _rc_colors is not None and _rc_colors[1] is ref:
-        _rc_colors = None
-
-
-def _same_palette(cycle, palette):
-    # A program can change the Cycler in place without setting an rc value.
-    if cycle.keys != {"color"} or len(cycle) != len(palette):
-        return False
-    for entry, color in zip(cycle, palette):
-        if entry["color"] is not color:
-            return False
-    return True
-
-
-def _rgb_tuple(color):
-    return (type(color) is tuple and len(color) in (3, 4)
-            and all(type(x) in (float, int) and 0 <= x <= 1 for x in color))
+    from . import rcParams
+    cycle = (None if axes is None else axes.__dict__.get("_given_values", {}).get("prop_cycle"))
+    return rcParams['axes.prop_cycle'] if cycle is None else cycle
 
 
 def cycle_color(axes, native):
     """The colour of the property cycle of *axes* that *native* is, as the
     cycle holds it (matplotlib's ``tab10`` holds triples), or `given`'s
     default for none."""
-    global _rc_colors
-    generation = given = None
-    if type(native) is tuple and len(native) == 4 and _axes_cycle(axes) is None:
-        given = _plain_rc_cycle()
-    if given is not None:
-        generation = _rcsetup.generation()
-        cached = _rc_colors
-        if cached is not None and cached[0] == generation:
-            _, _, palette, lookup = cached
-            if _same_palette(given, palette):
-                return lookup.get(native, NONE_GIVEN)
-        _rc_colors = None
-
-    cycle = prop_cycle(axes)
-    palette = cycle.by_key().get("color", [])
-    # Index a validated Cycler of numeric tuples. A cycle parsed from rc
-    # text or a named color can change when a program registers colors.
-    if (generation is not None and cycle is given
-            and cycle.keys == {"color"} and all(map(_rgb_tuple, palette))):
-        lookup = {}
-        for color in palette:
-            lookup.setdefault(colors.to_rgba(color), color)
-        _rc_colors = generation, weakref.ref(cycle, _forget_palette), palette, lookup
-        return lookup.get(native, NONE_GIVEN)
-
-    for color in palette:
+    for color in prop_cycle(axes).by_key().get("color", []):
         if same_color(color, native):
             return color
     return NONE_GIVEN
@@ -337,6 +262,9 @@ def _same(value, native):
         return value == native
     try:
         a = np.asarray(value, dtype=float)
+        if type(native) is float and a.ndim == 0:
+            number = a.item()
+            return number == native or (isnan(number) and isnan(native))
         b = np.asarray(native, dtype=float)
     except (TypeError, ValueError):
         return False

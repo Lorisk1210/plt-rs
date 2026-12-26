@@ -316,11 +316,12 @@ def _segment_points(segments):
     matplotlib projects (their first three coordinates), or None for
     segments without three coordinates or of numbers."""
     try:
-        points = [np.asarray(segment, dtype=float).reshape(len(segment), -1)
-                  for segment in segments]
+        points = [np.asarray(segment, dtype=float) for segment in segments]
     except (TypeError, ValueError):
         return None
-    if any(segment.shape[1] < 3 for segment in points):
+    if not any(segment.size for segment in points):
+        return []
+    if any(segment.ndim != 2 or segment.shape[1] < 3 for segment in points):
         return None
     return [segment[:, :3] for segment in points]
 
@@ -759,8 +760,7 @@ class _Loose3D:
         if getattr(axes, 'name', None) != '3d':
             return super()._add_to_axes(axes, kind, autolim)
         if self._pending_key() in self.__dict__:
-            return self._adopt_into(axes, kind == 'collection' and bool(autolim),
-                                    False)
+            return self._adopt_into(axes, kind == 'collection' and bool(autolim))
         super()._add_to_axes(axes, kind, autolim)
         _restore_removed(self)
         return self
@@ -783,18 +783,21 @@ class _Loose3D:
         return ("polygons", (verts, self._zsort, lifted or bool(self._closed),
                              lifted or faded))
 
-    def _adopt_into(self, axes, autolim, axlim_clip):
+    def _adopt_into(self, axes, autolim):
         """Join *axes* (a 3-D axes) with the 3-D geometry; return self."""
         from pltrs import _handles
         native = _mplot3d.adopt_collection3d(
             axes._native, self._native, self._native_geometry(), bool(autolim),
-            bool(self._axlim_clip or axlim_clip))
+            bool(self._axlim_clip))
         _handles.adopt(self, native, axes.figure)
         pending = self.__dict__
         if pending.get('_codes3d') is not None:
             _mplot3d.set_poly_verts_and_codes(
                 axes._native, self._native, pending.pop('_faces3d'),
                 [np.asarray(c, np.uint8).tolist() for c in pending.pop('_codes3d')])
+        elif '_invalid_vertices' in pending:
+            # Autoscaling uses all vertices. Only the projection masks them.
+            self._take_faces(self._faces)
         if pending.get('_sort_zpos') is not None:
             self._place_sort_zpos(pending.pop('_sort_zpos'))
         if _program_classes.takes_from_program(type(self), "do_3d_projection"):
@@ -919,9 +922,9 @@ class Line3DCollection(_ProjectedPaths, _Loose3D, mcoll.LineCollection):
         points = _segment_points(self.__dict__.pop('_verts3d_pending'))
         return ("lines", ([] if points is None else points,))
 
-    def _adopt_into(self, axes, autolim, axlim_clip):
+    def _adopt_into(self, axes, autolim):
         # docstring inherited
-        super()._adopt_into(axes, autolim, axlim_clip)
+        super()._adopt_into(axes, autolim)
         _draw_problems.record(self, _draw_problems.segments_problem(
             self, type(self)._segments3d.peek(self)))
         return self
@@ -932,6 +935,9 @@ class Line3DCollection(_ProjectedPaths, _Loose3D, mcoll.LineCollection):
         """
         axes = _lifted(self)
         segments = self.__dict__.get('_segments3d')
+        if segments is not None and not any(map(len, segments)):
+            mcoll.LineCollection.set_segments(self, [])
+            return np.nan
         if axes is not None and segments is not None:
             problem = _draw_problems.segments_problem(self, segments, axes.M)
             if problem is not None:
@@ -1096,13 +1102,13 @@ class _Lifted3DOffsets(_Loose3D):
         xs, ys = offsets.T if len(offsets) else ([], [])
         return juggle_axes(xs, ys, np.atleast_1d(zs), zdir)
 
-    def _adopt_into(self, axes, autolim, axlim_clip):
+    def _adopt_into(self, axes, autolim):
         # docstring inherited; positions matplotlib's draws fail to project
         # (more z values than offsets, say) are recorded once the axes
         # holds the collection.
         zs, zdir = self.__dict__['_offsets3d_pending']
         offsets = self._lifted_offsets(zs, zdir)
-        super()._adopt_into(axes, autolim, axlim_clip)
+        super()._adopt_into(axes, autolim)
         problem = _draw_problems.offsets_problem(self, offsets)
         if problem is not None:
             self._keep_unprojectable(offsets)
@@ -1650,9 +1656,8 @@ class Poly3DCollection(_ProjectedPaths, _Loose3D, mcoll.PolyCollection):
         super().__init__([], *args, **kwargs)
         if zsort not in self._zsort_functions:
             raise KeyError(zsort)  # As matplotlib's `set_zsort` raises.
-        self._verts3d_pending = faces
         self._zsort = zsort
-        self._closed = closed
+        self._set_faces(faces, closed, verts)
         self._axlim_clip = axlim_clip
         if self._program_setters:
             _program_classes.replay_setters(self, [("set_zsort", (zsort,))])
@@ -1821,7 +1826,10 @@ class Poly3DCollection(_ProjectedPaths, _Loose3D, mcoll.PolyCollection):
             _own_state.drop(self, name.strip("_"))
         if isinstance(given, np.ndarray) and given.ndim == 3:
             values["_faces_as"] = "array"
-            if not isinstance(given, np.ma.MaskedArray) and given.dtype.kind == "f":
+            if np.ma.isMA(given):
+                values["_faces"] = given.data
+                values["_invalid_vertices"] = given.mask.any(axis=-1)
+            elif given.dtype.kind == "f":
                 values["_faces"] = given
         else:
             values.pop("_faces_as", None)
@@ -1831,9 +1839,15 @@ class Poly3DCollection(_ProjectedPaths, _Loose3D, mcoll.PolyCollection):
             values["_closed"] = closed
         else:
             values.pop("_closed", None)
-            _mplot3d.set_poly_verts(axes._native, self._native, faces,
-                                    bool(closed))
+            if "_invalid_vertices" in values:
+                faces = self._masked_faces(values["_faces"], values["_invalid_vertices"])
+            _mplot3d.set_poly_verts(axes._native, self._native, faces, bool(closed))
         self.stale = True
+
+    @staticmethod
+    def _masked_faces(faces, invalid):
+        """Keep a gap at each masked vertex in the projected path."""
+        return list(np.where(np.asarray(invalid)[..., None], np.nan, faces))
 
     def _pending_faces(self):
         """matplotlib's array of the faces and its mask, of the faces kept
@@ -1860,14 +1874,16 @@ class Poly3DCollection(_ProjectedPaths, _Loose3D, mcoll.PolyCollection):
         return self._pending_faces() if made is _properties.MISSING else made
 
     def _take_faces(self, faces):
-        """Hand pltrs (Rust) the array of faces *faces*, which the program
-        changed in place or assigned, without the vertices its mask
-        leaves out."""
+        """Update the native polygons after a change to the faces or their mask."""
         invalid = type(self)._invalid_vertices.peek(self)
         if invalid is None:
             invalid = self._made_faces()[1]
         faces = np.asarray(faces, dtype=float)
-        if invalid is not _properties.MISSING and np.ndim(invalid) == 0 and invalid:
+        axes = _axes3d(self)
+        if (self.__dict__.get("_faces_as") == "array"
+                and np.shape(invalid) == faces.shape[:2]):
+            polygons = list(faces) if axes is None else self._masked_faces(faces, invalid)
+        elif invalid is not _properties.MISSING and np.ndim(invalid) == 0 and invalid:
             # (A mask of one True hides every vertex.)
             polygons = [face[:0] for face in faces]
         elif (invalid is False or invalid is _properties.MISSING
@@ -1875,7 +1891,6 @@ class Poly3DCollection(_ProjectedPaths, _Loose3D, mcoll.PolyCollection):
             polygons = list(faces)
         else:
             polygons = [face[~hidden] for face, hidden in zip(faces, np.asarray(invalid))]
-        axes = _axes3d(self)
         if axes is None:
             self._verts3d_pending = polygons
         else:
@@ -1889,9 +1904,8 @@ class Poly3DCollection(_ProjectedPaths, _Loose3D, mcoll.PolyCollection):
     _faces = _properties.Field(lambda collection: collection._made_faces()[0],
                              lambda collection, faces: collection._take_faces(faces))
 
-    #: Which vertices of matplotlib's array of faces ragged faces lack:
-    #: False, or a bool array ``(faces, vertices)``; pltrs (Rust) leaves
-    #: out the vertices a program masks in it.
+    #: False or a boolean array of masked vertices, including padding
+    #: for ragged faces.
     _invalid_vertices = _properties.Field(
         lambda collection: collection._made_faces()[1],
         lambda collection, invalid: collection._take_faces(collection._faces))

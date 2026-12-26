@@ -54170,6 +54170,49 @@
     "sum": 15.9836
    }
   },
+  "line._path.vertices then get_styles": {
+   "after": true,
+   "datalim": false,
+   "draw": true,
+   "first_draw": true,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   },
+   "kept": true,
+   "measure": true,
+   "pickle": true,
+   "relim": true,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   }
+  },
   "line._path.vertices then set_alpha": {
    "after": true,
    "datalim": false,
@@ -54942,6 +54985,47 @@
    }
   },
   "line._x then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": true,
+   "first_draw": true,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   },
+   "kept": true,
+   "measure": true,
+   "pickle": true,
+   "relim": true,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   }
+  },
+  "line._x then get_styles": {
    "after": true,
    "datalim": false,
    "draw": true,
@@ -55760,6 +55844,47 @@
     "sum": 7.0
    }
   },
+  "line._xorig then get_styles": {
+   "after": true,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   },
+   "kept": true,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   }
+  },
   "line._xorig then set_alpha": {
    "after": true,
    "datalim": false,
@@ -56500,6 +56625,49 @@
    }
   },
   "line._xy then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": true,
+   "first_draw": true,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   },
+   "kept": true,
+   "measure": true,
+   "pickle": true,
+   "relim": true,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   }
+  },
+  "line._xy then get_styles": {
    "after": true,
    "datalim": false,
    "draw": true,
@@ -57354,6 +57522,47 @@
     "sum": 8.98364
    }
   },
+  "line._y then get_styles": {
+   "after": true,
+   "datalim": false,
+   "draw": true,
+   "first_draw": true,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   },
+   "kept": true,
+   "measure": true,
+   "pickle": true,
+   "relim": true,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   }
+  },
   "line._y then set_alpha": {
    "after": true,
    "datalim": false,
@@ -58092,6 +58301,47 @@
    }
   },
   "line._yorig then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   },
+   "kept": true,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   }
+  },
+  "line._yorig then get_styles": {
    "after": true,
    "datalim": false,
    "draw": false,
@@ -58912,6 +59162,45 @@
     "sum": 6.99749
    }
   },
+  "line.get_bbox().get_points() then get_styles": {
+   "after": false,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": false,
+   "first_value": {
+    "head": [
+     0.0,
+     1.5,
+     3.0,
+     2.49749
+    ],
+    "shape": [
+     2,
+     2
+    ],
+    "sum": 6.99749
+   },
+   "kept": false,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": false,
+   "same": false,
+   "value": {
+    "head": [
+     0.0,
+     1.5,
+     3.0,
+     2.49749
+    ],
+    "shape": [
+     2,
+     2
+    ],
+    "sum": 6.99749
+   }
+  },
   "line.get_bbox().get_points() then set_alpha": {
    "after": false,
    "datalim": false,
@@ -59622,6 +59911,47 @@
    }
   },
   "line.get_data()[0] then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   },
+   "kept": true,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   }
+  },
+  "line.get_data()[0] then get_styles": {
    "after": true,
    "datalim": false,
    "draw": false,
@@ -60440,6 +60770,47 @@
     "sum": 8.98364
    }
   },
+  "line.get_data()[1] then get_styles": {
+   "after": true,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   },
+   "kept": true,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   }
+  },
   "line.get_data()[1] then set_alpha": {
    "after": true,
    "datalim": false,
@@ -61183,6 +61554,49 @@
    }
   },
   "line.get_path().vertices then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": true,
+   "first_draw": true,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   },
+   "kept": true,
+   "measure": true,
+   "pickle": true,
+   "relim": true,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   }
+  },
+  "line.get_path().vertices then get_styles": {
    "after": true,
    "datalim": false,
    "draw": true,
@@ -62043,6 +62457,47 @@
     "sum": 7.0
    }
   },
+  "line.get_xdata() then get_styles": {
+   "after": true,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   },
+   "kept": true,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.25,
+     1.5
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 7.0
+   }
+  },
   "line.get_xdata() then set_alpha": {
    "after": true,
    "datalim": false,
@@ -62783,6 +63238,49 @@
    }
   },
   "line.get_xydata() then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": true,
+   "first_draw": true,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   },
+   "kept": true,
+   "measure": true,
+   "pickle": true,
+   "relim": true,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     0.25,
+     1.0,
+     0.5,
+     1.23971,
+     0.75,
+     1.42074
+    ],
+    "shape": [
+     7,
+     2
+    ],
+    "sum": 15.9836
+   }
+  },
+  "line.get_xydata() then get_styles": {
    "after": true,
    "datalim": false,
    "draw": true,
@@ -63597,6 +64095,47 @@
    }
   },
   "line.get_ydata() then get_alpha": {
+   "after": true,
+   "datalim": false,
+   "draw": false,
+   "first_draw": false,
+   "first_kept": true,
+   "first_value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   },
+   "kept": true,
+   "measure": false,
+   "pickle": true,
+   "relim": false,
+   "reread": true,
+   "same": true,
+   "value": {
+    "head": [
+     1.0,
+     1.23971,
+     1.42074,
+     1.49875,
+     1.45465,
+     1.29924
+    ],
+    "shape": [
+     7
+    ],
+    "sum": 8.98364
+   }
+  },
+  "line.get_ydata() then get_styles": {
    "after": true,
    "datalim": false,
    "draw": false,

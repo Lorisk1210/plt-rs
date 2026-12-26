@@ -1358,6 +1358,14 @@ def _reshape_2D(X, name):
     if len(X) == 0:
         return [[]]
 
+    # Convert plain numbers together. Subclasses can be iterable.
+    if type(X) is list or type(X) is tuple:
+        for xi in X:
+            if type(xi) is not float and type(xi) is not int:
+                break
+        else:
+            return [np.reshape(X, -1)]
+
     result = []
     is_1d = True
     for xi in X:

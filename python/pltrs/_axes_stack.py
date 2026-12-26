@@ -10,7 +10,8 @@ its figure's as matplotlib's does) answers from them, after matplotlib
 """
 
 from . import _handles
-from ._native import figure as _figure
+from ._native import artist as _artist, figure as _figure
+from .axes._base import _AxesBase
 
 
 class _AxesStack:
@@ -38,9 +39,12 @@ class _AxesStack:
 
     def bubble(self, a):
         """Move an Axes, which must already exist in the stack, to the top."""
-        if a not in self.as_list():
+        # A shallow copy shares the native handle with the original Axes.
+        native = getattr(a, "_native", None) if isinstance(a, _AxesBase) else None
+        if (native is None or self._figure._artists.get(_artist.id(native)) is not a
+                or not _figure.in_axes_stack(self._figure._native, native)):
             raise ValueError("Axes has not been added yet")
-        _figure.sca(self._figure._native, a._native)
+        _figure.sca(self._figure._native, native)
 
     def add(self, a):
         """Add an Axes to the stack, ignoring it if already present."""

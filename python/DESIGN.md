@@ -171,7 +171,7 @@ above it are safe Rust and never see a raw pointer.
   tuple takes an iterable of its length. `BTreeMap<String, V>` takes any
   object with `items()`. `PathBuf` takes `os.PathLike`, and `Bytes` takes
   `bytes`.
-* `NdArray<T>` (`T` is `f64`, `i64`, `u8` or `bool`) moves numbers in
+* `NdArray<T>` (`T` is `f64`, `f32`, `i64`, `u8` or `bool`) moves numbers in
   bulk. It reads nested sequences and any buffer exporter: numpy arrays
   of any numeric dtype, byte order and strides, `array.array` and
   `memoryview`. It returns a numpy array that owns a copy. `FloatArray` reads an
@@ -1084,11 +1084,10 @@ copy of each changed object. The cost is per call so that `contains`, a
 measure and a getter see the change at once. Three rules keep it small:
 
 * *Native functions that read none of this state tell nobody.* They are
-  listed in `binding::own_state::PASSING_BY`. The list has 35 functions,
-  each with a line that says what it reads or writes. The hand-over waits
-  for the next call that reads the artist. Thus a setter and a change in
-  place are two writes in either order, as in matplotlib. Follow these
-  rules for the list:
+  listed in `binding::own_state::PASSING_BY`, each with a line that says
+  what it reads or writes. The hand-over waits for the next call that
+  reads the artist. Thus a setter and a change in place are two writes
+  in either order, as in matplotlib. Follow these rules for the list:
   * Add a function only after you read its Rust code. An unlisted
     function tells, which is slower but never wrong.
   * If a listed function writes recorded state, only setters that forget
@@ -2996,6 +2995,11 @@ validates the given value, and matplotlib's spelling comes back. The
 defaults start with matplotlib's spellings (`_default_spellings`), and
 `rc_context` restores the remembered values. Assignment does not run
 the validators. pltrs takes `cycler` from the `cycler` package.
+
+An `RcParams` also remembers a `Cycler` that it makes from rc text, for
+example the text of a style sheet. Thus `rcParams["axes.prop_cycle"]` is
+one object, as in matplotlib. `rcParams` validates it again only after a
+parameter changes.
 
 The validator of the marker rcParams (`lines.marker`, `scatter.marker`,
 `boxplot.*.marker`) takes any string, but the pltrs (Rust) type cannot

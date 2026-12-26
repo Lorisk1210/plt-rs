@@ -37,7 +37,7 @@ from ._figure_images import FigureImagesMixin
 from ._figure_layout import FigureBaseLayout, FigureLayout
 from ._figure_mosaic import _MosaicMixin
 from ._figure_frame import FrameMixin
-from ._figure_interaction import InteractionMixin, RootFigureMixin
+from ._figure_interaction import InteractionMixin, RootFigureMixin, _current_axes
 from .layout_engine import (ConstrainedLayoutEngine, LayoutEngine,
                             PlaceHolderLayoutEngine, TightLayoutEngine)
 from .lines import Line2D
@@ -189,13 +189,14 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
         Historically, the only colorable artists were images; hence the name
         ``gci`` (get current image).
         """
-        axes = self.axes
-        if not axes:
-            return None
-        im = self.gca()._gci()
-        if im is not None:
-            return im
-        for ax in reversed(axes):
+        ax = _current_axes(self)
+        if ax is not None:
+            im = ax._gci()
+            if im is not None:
+                return im
+        # After removal the stack can have no current Axes even when
+        # the figure still has 3D Axes.
+        for ax in reversed(self.axes):
             im = ax._gci()
             if im is not None:
                 return im
@@ -970,13 +971,13 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
     def subplotpars(self):
         """The `.SubplotParams` of the figure."""
         self._subplotpars = _figure_subplotpars(
-            self._native, self.__dict__.get("_subplotpars"))
+            self, self.__dict__.get("_subplotpars"))
         return self._subplotpars
 
     @subplotpars.setter
     def subplotpars(self, params):
         self._subplotpars = _assign_figure_subplotpars(
-            self._native, params, self.__dict__.get("_subplotpars"))
+            self, params, self.__dict__.get("_subplotpars"))
 
     def subplots_adjust(self, left=None, bottom=None, right=None, top=None,
                         wspace=None, hspace=None):
@@ -1017,7 +1018,16 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
                 "incompatible with subplots_adjust and/or tight_layout; "
                 "not calling subplots_adjust.")
             return
+        _layout_checks.sync_grid_ratios(self)
         self.subplotpars.update(left, bottom, right, top, wspace, hspace)
+        if self is not self.figure:
+            # A subfigure moves only the axes it owns.
+            for ax in self.axes:
+                spec = ax.get_subplotspec()
+                if spec is not None:
+                    ax.set_subplotspec(spec)
+            self.stale = True
+            return
         _figure.subplots_adjust(self._native, _gridspec_kept.held(
             (left, bottom, right, top, wspace, hspace)))
         # The subplots placed again, as matplotlib places them.
@@ -1390,11 +1400,21 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
         # A `tight_layout` that waits (see `_ends_layout_of_look`) was for
         # the subplots that go.
         self.__dict__.pop("_kept_tight_layout", None)
+        # A caller can still use the old lists after clear().
+        for artists in self.__dict__.pop(_own_state.LISTS, {}).values():
+            artists._detach()
+        for name in ("_lines", "_patches"):
+            if name in self.__dict__:
+                self.__dict__.pop(name)._detach()
+        self.__dict__.pop("_images", None)
+        _values.take(self, "images")
+        self.suppressComposite = None
         _figure.clear(self._native)
         self.subfigs = []
         if not keep_observers:
             self._forget_axobservers()
         _handles.forget_removed(self)
+        self.subplotpars.reset()
         self.stale = True
 
     def delaxes(self, ax):
@@ -1499,12 +1519,12 @@ class SubFigure(FigureBase):
         own = self.__dict__.get("_subplotpars")
         if own is None:
             return self._parent.subplotpars
-        return _figure_subplotpars(self._native, own)
+        return _figure_subplotpars(self, own)
 
     @subplotpars.setter
     def subplotpars(self, params):
         self._subplotpars = _assign_figure_subplotpars(
-            self._native, params, self.__dict__.get("_subplotpars"))
+            self, params, self.__dict__.get("_subplotpars"))
 
     @_values.assignable
     def images(self):
@@ -1899,7 +1919,7 @@ None}, default: None
             # ``clear`` resets to the rc defaults.
             subplotpars.reset()
             if isinstance(subplotpars, SubplotParams):
-                self._subplotpars = _figure_subplotpars(self._native, subplotpars)
+                self._subplotpars = _figure_subplotpars(self, subplotpars)
         self._internal_update(kwargs)
 
     @property
@@ -2243,11 +2263,6 @@ None}, default: None
         if isinstance(self.get_layout_engine(), ConstrainedLayoutEngine):
             self.get_layout_engine().set(**kwargs)
 
-    def _axes_at(self, x, y):
-        """The topmost visible Axes containing the display point (*x*, *y*),
-        or None (``canvas.inaxes``)."""
-        return _handles.wrap(_figure.axes_at(self._native, x, y), Axes, self)
-
     def show(self, warn=True):
         """
         If using a GUI backend with pyplot, display the figure window.
@@ -2568,6 +2583,14 @@ None}, default: None
         from . import _pickling
         state["_program_hooks"] = _pickling.program_hooks(self)
 
+        # A pickle can hold a second reference to an image's extent list.
+        # The program can edit that list before it calls get_extent().
+        if _own_state.OWNERS in self.__dict__:
+            for image in self._artists.values():
+                if (isinstance(image, mimage.AxesImage)
+                        and _own_state.kept(image, "extent") is not None):
+                    state.setdefault("_shared_image_extents", []).append(image)
+
         # add version information to the state
         from . import __version__
         state['__mpl_version__'] = __version__
@@ -2628,6 +2651,8 @@ None}, default: None
         if '_original_dpi' in self.__dict__:
             self.dpi = self._original_dpi
         _pickling.restore_program_hooks(self, program_hooks)
+        for image in self.__dict__.pop("_shared_image_extents", ()):
+            image._own_extent()
         if self.get_layout_engine() is not None:
             self.get_layout_engine()._attach(self)
 

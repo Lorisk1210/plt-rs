@@ -2089,6 +2089,8 @@ class FillBetweenPolyCollection(PolyCollection):
             [(self.t_direction, t), (self._f_direction, f1), (self._f_direction, f2)], {}))
         curves, mask = self._checked_data(self.t_direction, t, f1, f2, where)
         _collections.set_fill_between_data(self._native, curves, mask)
+        if _OWN in self.__dict__:
+            _own_state.drop(self, "paths")
 
 
 class RegularPolyCollection(_CollectionWithSizes):

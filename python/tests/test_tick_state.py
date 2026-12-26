@@ -111,6 +111,66 @@ def test_minor_and_log_formatters():
     assert (major._sublabels, minor._sublabels, major._locs) == ({1}, {1}, [])
 
 
+@pytest.mark.parametrize("cls", [
+    ticker.LogFormatter, ticker.LogFormatterExponent,
+    ticker.LogFormatterMathtext, ticker.LogFormatterSciNotation,
+])
+def test_log_tick_labels_follow_the_view_and_settings(cls):
+    _, ax = plt.subplots()
+    ax.set_xscale("symlog", linthresh=1)
+    formatter = cls()
+    ax.xaxis.set_major_formatter(formatter)
+    values = np.array([-10., -0.1, 0., 0.01, 1., 2., 200.])[::-1]
+
+    ax.set_xlim(-100, 100)
+    labels = formatter.format_ticks(values)
+    assert formatter._sublabels == {1}
+    assert labels == [formatter(x, i) for i, x in enumerate(values)]
+    assert labels[0] == ""
+
+    ax.set_xlim(1, -1)
+    with pltrs.rc_context({"axes.formatter.min_exponent": 2, "axes.unicode_minus": False,
+                           "axes.formatter.use_locale": True}):
+        labels = formatter.format_ticks(values)
+        assert formatter._sublabels == set(range(1, 11))
+        assert labels == [formatter(x, i) for i, x in enumerate(values)]
+        assert labels[0]
+        formatter.set_label_minor(True)
+        assert formatter.format_ticks(values)[0] == ""
+
+
+def test_log_tick_labels_keep_value_checks():
+    formatter = ticker.LogFormatterMathtext()
+    formatter.create_dummy_axis()
+    with pytest.raises(OverflowError, match="infinity"):
+        formatter.format_ticks(np.array([1., np.inf]))
+    with pytest.raises(ValueError, match="NaN"):
+        formatter.format_ticks(np.array([1., np.nan]))
+    with pytest.raises(ValueError, match="truth value of an array"):
+        formatter.format_ticks(np.ones((2, 2)))
+    with pytest.raises(TypeError, match="not supported"):
+        formatter.format_ticks(np.array(["1", "2"]))
+
+
+def test_log_tick_labels_use_overrides():
+    class Custom(ticker.LogFormatterMathtext):
+        def __call__(self, x, pos=None):
+            return f"{pos}: {x:g}"
+
+    formatter = Custom()
+    formatter.create_dummy_axis()
+    values = np.array([1., 2., 3.])
+    assert formatter.format_ticks(values) == ["0: 1", "1: 2", "2: 3"]
+
+    def label_twos(values):
+        formatter._sublabels = {2}
+
+    formatter = ticker.LogFormatter()
+    formatter.create_dummy_axis()
+    formatter.set_locs = label_twos
+    assert formatter.format_ticks(values) == ["", "2", ""]
+
+
 def test_logit_and_engineering_formatters():
     fig, ax = plt.subplots()
     ax.set_xscale("logit")

@@ -33,7 +33,7 @@ import string
 
 import numpy as np
 
-from . import (_api, _lazy_imports, _locators_as_matplotlib, _logit_reference,
+from . import (_api, _docstring, _lazy_imports, _locators_as_matplotlib, _logit_reference,
                _program_classes, _qualnames, _tick_helpers, _tick_state, cbook)
 from ._native import axis as _axis, register as _register, ticker as _ticker
 
@@ -1201,6 +1201,24 @@ class LogFormatter(Formatter):
         self._sublabels = (None if sublabels is None
                            else {1} if sublabels == [1.0]
                            else set(np.asarray(sublabels)))
+
+    @_qualnames.named_as("Formatter.format_ticks")
+    @_docstring.copy(Formatter.format_ticks)
+    def format_ticks(self, values):
+        # A custom formatter or axis can change the labels between ticks.
+        # Only finite float vectors can skip the checks in _log_label.
+        if (type(self) in (LogFormatter, LogFormatterExponent,
+                           LogFormatterMathtext, LogFormatterSciNotation)
+                and type(values) is np.ndarray and values.ndim == 1 and values.size > 1
+                and values.dtype.kind == "f" and values.itemsize <= 8
+                and not _program_classes.from_program(type(self).__call__)
+                and not _program_classes.from_program(self.set_locs)
+                and self.axis is not None and not _asks_program_view(self.axis)
+                and np.isfinite(values).all()):
+            self.set_locs(values)
+            labels, _ = _ticker.format_ticks(self._spec(), values, self._axis_info())
+            return labels
+        return super().format_ticks(values)
 
     #: matplotlib's first steps with the value (see `_first_steps`): it
     #: tests for zero (``x == 0.0``), then takes its absolute value.

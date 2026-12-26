@@ -1,9 +1,18 @@
 import numpy as np
 import pytest
 
+import pltrs
 from pltrs.backends.backend_agg import FigureCanvasAgg
 from pltrs.figure import Figure
 from pltrs.lines import Line2D
+
+
+@pytest.fixture(autouse=True)
+def matplotlib_defaults():
+    # The modern look turns the grid on and moves the layout between draws.
+    with pltrs.rc_context():
+        pltrs.rcdefaults()
+        yield
 
 
 def _pixels(fig):

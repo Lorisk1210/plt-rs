@@ -2,8 +2,17 @@
 
 import pytest
 
+import pltrs
 from pltrs.figure import Figure
 from pltrs.ticker import FixedLocator
+
+
+@pytest.fixture(autouse=True)
+def matplotlib_defaults():
+    # The modern look turns the grid on and moves the layout between draws.
+    with pltrs.rc_context():
+        pltrs.rcdefaults()
+        yield
 
 
 @pytest.mark.parametrize("level", ["major", "minor"])

@@ -267,9 +267,19 @@ class TightLayoutEngine(LayoutEngine):
         """
         # What matplotlib's computes with first (pltrs (Rust) measures with
         # the figure's renderer itself).
-        fig._get_renderer()
-        if _layout_checks.check_tight(fig, self._params):
+        renderer = fig._get_renderer()
+        if not _layout_checks.check_tight(fig, self._params):
+            return
+        rect = self._params["rect"]
+        if rect is not None and all(side is not None for side in rect):
             return self._execute_native(fig)
+        # Only the native parameter fitter accepts unspecified sides.
+        axes = fig.axes
+        params = get_tight_layout_figure(
+            fig, axes, get_subplotspec_list(axes), renderer,
+            **dict(self._params, rect=None if rect is None else tuple(rect)))
+        if params:
+            fig.subplots_adjust(**params)
 
     def _held_natively(self):
         return _layout_checks.holds_tight(self._params)

@@ -645,7 +645,7 @@ class FontProperties:
         """
         Return the name of the font that best matches the font properties.
         """
-        return fontManager._family_name(findfont(self))
+        return get_font(findfont(self)).family_name
 
     def get_style(self):
         """
@@ -1575,11 +1575,6 @@ class FontManager:
                 )
             )
         return fpaths
-
-    def _family_name(self, fpath):
-        """The family name of the font at *fpath*."""
-        return next((entry.name for entry in self.ttflist
-                     if entry.fname == fpath), Path(fpath).stem)
 
 
 # matplotlib looks its font list up in the cache directory as the module

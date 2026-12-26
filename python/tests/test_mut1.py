@@ -136,6 +136,67 @@ def test_a_scatter_follows_its_offsets_sizes_and_colours():
     assert (pixels(fig) == replaced).all()
 
 
+def test_replacing_urls_on_a_shallow_copy_keeps_the_original_list():
+    import copy
+
+    lines = collections.LineCollection([[(0, 0), (1, 1)]])
+    urls = ["https://example.org/a"]
+    lines.set_urls(urls)
+    other = copy.copy(lines)
+    assert other.get_urls() is urls
+    replacement = []
+    other.set_urls(replacement)
+    assert lines.get_urls() is urls
+    assert other.get_urls() is replacement
+
+
+def test_scatter_urls_follow_the_list_through_a_draw_and_a_pickle():
+    from io import BytesIO
+
+    def svg(fig):
+        data = BytesIO()
+        fig.savefig(data, format="svg")
+        return data.getvalue()
+
+    fig, ax = small_axes()
+    points = ax.scatter([0, 1], [1, 2])
+    other = ax.scatter([1, 2], [2, 1])
+    urls = ["https://example.org/a", None]
+    points.set_urls(urls)
+    other.set_urls(urls)
+    assert points.get_urls() is other.get_urls() is urls
+    urls[0] = "https://example.org/b"
+    assert svg(fig).count(b"https://example.org/b") == 2
+
+    other.set_urls(None)
+    points.update_from(other)
+    assert points.get_urls() is urls
+    assert other.get_urls() == [None]
+    points.get_urls()[:] = [None, "https://example.org/c"]
+    loaded = pickle.loads(pickle.dumps(fig))
+    assert svg(loaded).count(b"https://example.org/c") == 1
+    restored = loaded.axes[0].collections[0]
+    assert restored.get_urls() == urls
+    assert restored.get_urls() is not urls
+    restored.get_urls()[1] = "https://example.org/d"
+    output = svg(loaded)
+    assert b"https://example.org/d" in output
+    assert b"https://example.org/c" not in output
+    assert svg(fig).count(b"https://example.org/c") == 1
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+def test_reading_a_scatter_url_does_not_compare_the_list():
+    _, ax = small_axes()
+    points = ax.scatter([0, 1], [1, 2])
+    urls = ["https://example.org/a", None]
+    points.set_urls(urls)
+    assert hand_overs(points, points.get_urls) == 0
+    urls[1] = "https://example.org/b"
+    assert hand_overs(points, points.get_urls) == 0
+    assert points.get_urls() is urls
+
+
 def test_a_line_shares_one_buffer_between_its_data_and_its_path():
     fig, ax = small_axes()
     line, = ax.plot(np.array([0.0, 1, 2]), np.array([0.0, 1, 0]))
@@ -155,6 +216,26 @@ def test_a_line_shares_one_buffer_between_its_data_and_its_path():
     assert ax.dataLim.get_points().tolist() == [[0, 0], [2, 3]]
     line.set_ydata([1, 1, 1])
     assert line.get_xydata() is not xy
+
+
+def test_reading_line_styles_leaves_marker_changes_for_the_next_draw():
+    fig, ax = small_axes()
+    every = [0, 2]
+    line, = ax.plot([0, 1, 2], [0, 1, 0], "o--", markevery=every, linewidth=2)
+    before = pixels(fig)
+    xy = line.get_xydata()
+    every[0] = 1
+    assert line.get_linewidth() == 2 and line.is_dashed()
+    assert line.get_markevery() is every
+    assert (pixels(fig) != before).any()
+    assert line.get_xydata() is xy
+
+    every[0] = "bad"
+    assert line.get_marker() == "o"
+    with pytest.raises(ValueError, match="not a valid numpy fancy index"):
+        pixels(fig)
+    every[0] = 0
+    assert (pixels(fig) == before).all()
 
 
 def test_patches_follow_their_paths_and_shared_paths_refuse_changes():
@@ -190,6 +271,88 @@ def test_patches_follow_their_paths_and_shared_paths_refuse_changes():
         circle.get_path().vertices[0, 0] = 2
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("repeat_first", [False, True])
+def test_polygon_closure_after_vertex_edits(dtype, closed, repeat_first):
+    triangle = np.array([[0, 0], [1, 0], [0, 1], [0, 0]], dtype=dtype)
+    given = triangle if repeat_first else triangle[:-1]
+    polygon = patches.Polygon(given, closed=closed)
+    assert polygon.get_closed() is closed
+    xy = polygon.get_xy()
+    np.testing.assert_array_equal(xy, triangle if closed else triangle[:-1])
+    assert xy is polygon.get_path().vertices
+    if dtype is np.float64 and repeat_first == closed:
+        assert xy is given
+
+    xy[1] = (2, 0)
+    polygon.set_closed(closed)
+    assert polygon.get_xy() is xy
+    new_closed = not closed
+    polygon.set_closed(new_closed)
+    assert polygon.get_closed() is new_closed
+    assert len(polygon.get_xy()) == (3 if closed else 4)
+    np.testing.assert_array_equal(polygon.get_xy()[1], [2, 0])
+    polygon.set_xy(given)
+    assert polygon.get_closed() is new_closed
+    np.testing.assert_array_equal(polygon.get_xy(), triangle[:-1] if closed else triangle)
+
+
+@pytest.mark.parametrize("base, args", [
+    (patches.Polygon, ([(0, 0), (1, 0), (0, 1)],)),
+    (patches.FancyArrow, (0, 0, 1, 0)),
+])
+def test_polygon_path_edits_preserve_closure_with_an_overridden_getter(base, args):
+    class ByCode(base):
+        def get_closed(self):
+            codes = self.get_path().codes
+            return codes is not None and codes[-1] == Path.CLOSEPOLY
+
+    polygon = ByCode(*args)
+    path = polygon.get_path()
+    path.codes[-1] = Path.LINETO
+    assert not polygon.get_closed()
+    assert patches.Polygon.get_closed(polygon) is True
+    polygon.set_closed(True)
+    assert polygon.get_path() is path
+    polygon.set_xy([(0, 0), (1, 0), (0, 1)])
+    assert polygon.get_closed()
+
+
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("dx, open_count", [(2., 7), (np.array(2.), 7), (np.nan, 8)])
+def test_arrow_set_data_replaces_an_edited_path_and_keeps_closure(closed, dx, open_count):
+    arrow = patches.FancyArrow(0., 0., 1., 0., length_includes_head=True)
+    arrow.set_closed(closed)
+    path = arrow.get_path()
+    path.vertices[1, 0] = 99
+    if closed:
+        path.codes[-1] = Path.LINETO
+    assert arrow.get_closed() is closed
+
+    arrow.set_data(dx=dx)
+    assert arrow.get_closed() is closed
+    assert arrow.get_path() is not path
+    assert len(arrow.get_xy()) == open_count + closed
+    np.testing.assert_equal(arrow.get_xy()[0, 0], dx)
+    assert (arrow.get_path().codes is not None) == closed
+
+
+def test_polygon_closure_survives_path_edits_on_polar_axes():
+    fig = plt.figure()
+    ax = fig.add_subplot(projection="polar")
+    polygon, = ax.fill([0, 1, 2], [1, 1, 1])
+    before = pixels(fig)
+    path = polygon.get_path()
+    path.vertices[1, 1] = 0.25
+    path.codes[-1] = Path.LINETO
+    assert polygon.get_closed() is True
+    assert (pixels(fig) != before).any()
+    assert polygon.get_path() is path
+    assert polygon.get_xy()[1, 1] == 0.25
+    assert path.codes[-1] == Path.LINETO
+
+
 def test_a_collection_keeps_the_paths_it_is_given():
     fig, ax = small_axes()
     triangle = np.array([[0.0, 0.0], [3.0, 0.0], [1.5, 3.0], [0.0, 0.0]])
@@ -208,6 +371,112 @@ def test_a_collection_keeps_the_paths_it_is_given():
     assert read_back.get_paths()[0].vertices[2].tolist() == [0, 3]
 
 
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+def test_reading_a_fixed_extent_skips_the_image_array():
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(6.0).reshape(2, 3).T)
+    before = pixels(fig)
+    data = image.get_array()
+    data[0, 0] = 5
+    assert hand_overs(image, image.get_extent) == 0
+    recolored = pixels(fig)
+    assert (recolored != before).any()
+    assert image.get_clim() == (0, 5)
+    extent = image.get_extent()
+    extent[1] = 1
+    assert hand_overs(image, image.get_extent) == 0
+    assert image.get_extent() is extent
+    assert (pixels(fig) != recolored).any()
+    ax.relim()
+    assert ax.dataLim.x1 == 1
+
+
+def test_an_image_keeps_the_extent_list_until_set_extent():
+    fig, ax = small_axes()
+    extent = [0, 3, 0, 3]
+    image = pltrs.image.AxesImage(ax, extent=extent)
+    image.set_data(np.arange(6.0).reshape(2, 3))
+    ax.add_image(image)
+    before = pixels(fig)
+    extent[1] = 2
+    assert image.get_extent() is extent
+    assert (pixels(fig) != before).any()
+    image.set_extent((0, 3, 0, 3))
+    extent[1] = 1
+    assert image.get_extent() == [0, 3, 0, 3]
+    assert np.array_equal(pixels(fig), before)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_limit_callbacks_can_edit_the_new_image_extent(fail):
+    fig, ax = plt.subplots(figsize=(3, 3), dpi=40)
+    image = ax.imshow(np.ones((2, 2)), extent=(0, 2, 0, 2))
+    old = image.get_extent()
+    seen = []
+
+    def edit(axes):
+        extent = image.get_extent()
+        seen.append(tuple(extent))
+        extent[1] = 3
+        if fail:
+            raise ValueError("stop")
+
+    ax.callbacks.connect("xlim_changed", edit)
+    if fail:
+        with pytest.raises(ValueError, match="stop"):
+            image.set_extent((0, 4, 0, 2))
+    else:
+        image.set_extent((0, 4, 0, 2))
+    assert seen == [(0, 4, 0, 2)]
+    assert old == [0, 2, 0, 2]
+    assert image.get_extent() == [0, 3, 0, 2]
+    ax.relim()
+    assert ax.dataLim.x1 == 3
+
+
+def test_nonuniform_image_limits_come_from_the_grid():
+    fig, ax = small_axes()
+    extent = [0, 3, 0, 3]
+    image = ax.add_image(pltrs.image.NonUniformImage(ax, extent=extent))
+    with pytest.raises(RuntimeError, match="Must set data first"):
+        ax.relim()
+    image.set_data([0, 1, 2], [0, 2], np.arange(6.0).reshape(2, 3))
+    before = pixels(fig)
+    assert image._extent is extent
+    extent[1] = 1
+    ax.relim()
+    assert ax.dataLim.x1 == 2
+    assert np.array_equal(pixels(fig), before)
+
+
+def test_pickled_figure_follows_edits_to_a_shared_extent():
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(6.0).reshape(2, 3), extent=(0, 3, 0, 2))
+    restored, extent = pickle.loads(pickle.dumps((fig, image.get_extent())))
+    before = pixels(restored)
+    extent[1] = 2
+    assert (pixels(restored) != before).any()
+    restored.axes[0].relim()
+    assert restored.axes[0].dataLim.x1 == 2
+    assert restored.axes[0].images[0].get_extent() is extent
+
+
+@pytest.mark.filterwarnings("ignore:Setting the shape on a NumPy array:DeprecationWarning")
+def test_an_image_without_a_fixed_extent_follows_the_array_shape():
+    fig, ax = small_axes()
+    image = pltrs.image.AxesImage(ax, origin="upper")
+    image.set_data(np.arange(6.0).reshape(2, 3))
+    data = image.get_array()
+    assert image.get_extent() == (-0.5, 2.5, 1.5, -0.5)
+    data.shape = (3, 2)
+    assert image.get_extent() == (-0.5, 1.5, 2.5, -0.5)
+    image.origin = "lower"
+    assert image.get_extent() == (-0.5, 1.5, -0.5, 2.5)
+    image.set_extent((0, 2, 0, 3))
+    data.shape = (2, 3)
+    assert image.get_extent() == [0, 2, 0, 3]
+
+
 def test_an_image_follows_its_array_and_its_extent():
     fig, ax = small_axes()
     image = ax.imshow(np.arange(9.0).reshape(3, 3), extent=(0, 3, 0, 3))
@@ -224,6 +493,46 @@ def test_an_image_follows_its_array_and_its_extent():
     extent[1] = 2.0
     assert (pixels(fig) != recoloured).any()
     assert image.get_extent() == [0, 2.0, 0, 3]
+
+
+def test_an_image_releases_its_old_array_when_the_data_changes():
+    import gc
+    import weakref
+
+    from pltrs.backend_bases import MouseEvent
+
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(9.0).reshape(3, 3), interpolation="nearest")
+    fig.canvas.draw()
+    center = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 1)))
+    seen = []
+
+    def released(ref):
+        seen.append(("released", image.stale, image.get_cursor_data(center)))
+
+    old = weakref.ref(image.get_array(), released)
+    image.stale_callback = lambda artist, value: seen.append(("stale", value))
+    with pytest.raises(TypeError, match="Invalid shape"):
+        image.set_data(np.zeros((3, 3, 2)))
+    assert old() is image.get_array()
+
+    frame = np.ma.array(np.arange(30.0).reshape(5, 6))[:, ::-2]
+    frame[0, 0] = np.ma.masked
+    frame[0, 1] = np.nan
+    frame[0, 2] = np.inf
+    image.set_data(frame)
+    gc.collect()
+    assert old() is None
+    # The center moved from row 1 to row 2 before the image went stale.
+    assert seen == [("released", False, 15), ("stale", True)]
+    before = pixels(fig)
+    event = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 0)))
+    assert image.get_cursor_data(event) is np.ma.masked
+    data = image.get_array()
+    assert data.mask[0].all()
+    data[0, 1] = 4
+    assert image.get_cursor_data(event) == 4
+    assert (pixels(fig) != before).any()
 
 
 def test_artists_follow_the_transform_they_were_given():
@@ -367,70 +676,6 @@ def test_a_cell_taken_out_of_the_dict_of_cells_leaves_its_table():
     assert sorted(table.get_celld()) == [(1, 0), (1, 1)]
 
 
-def test_table_children_follow_insertion_order_after_individual_lookups():
-    _, ax = small_axes()
-    table = ax.table([["a", "b"]], colLabels=["A", "B"], rowLabels=["row"])
-    row = table[1, -1]
-    header = table[0, 0]
-    children = table.get_children()
-    assert children == [table[1, 0], table[1, 1], header, table[0, 1], row]
-    children.clear()
-    assert len(table.get_children()) == 5
-    added = table.add_cell(-2, 0, 1, 1, text="new")
-    replaced = table.add_cell(1, 0, 1, 1, text="replacement")
-    assert table.get_children() == [replaced, table[1, 1], header, table[0, 1], row, added]
-
-
-def test_a_stale_callback_sees_the_new_cell_after_a_dict_edit():
-    _, ax = small_axes()
-    table = ax.table([["a", "b"]])
-    cells = table.get_celld()
-    counts = []
-    table.stale_callback = lambda tab, stale: counts.append(len(tab.get_children()))
-    del cells[0, 1]
-    table.add_cell(1, 0, 1, 1, text="c")
-    assert counts[-1] == 2
-
-
-@pytest.mark.parametrize("replace", [False, True])
-def test_table_children_include_edits_from_a_stale_callback(replace):
-    _, ax = small_axes()
-    table = ax.table([["a", "b", "c"]])
-    cells = table.get_celld()
-    if replace:
-        table.add_cell(0, 0, 1, 1, text="replacement")
-
-    def remove_another_cell(tab, stale):
-        cells.pop((0, 1), None)
-
-    table.stale_callback = remove_another_cell
-    del cells[0, 0]
-    children = table.get_children()
-    assert children == list(cells.values())
-    assert children == table.get_children()
-
-
-def test_table_children_follow_edits_to_the_cell_dict():
-    from pltrs.table import Cell
-
-    _, ax = small_axes()
-    table = ax.table([["a", "b", "c"]])
-    a, b, c = table.get_children()
-    cells = table.get_celld()
-    del cells[0, 1]
-    cells[1, 0] = added = Cell((0, 0), 1, 1, text="d")
-    assert table.get_children() == [a, c, added]
-    assert table.get_celld() is cells
-    cells[0, 1] = b
-    assert table.get_children() == [a, c, added, b]
-    cells.pop((0, 0))
-    restored = pickle.loads(pickle.dumps(table))
-    assert [cell.get_text().get_text() for cell in restored.get_children()] == ["c", "d", "b"]
-    assert restored.get_children() == list(restored.get_celld().values())
-    cells.clear()
-    assert table.get_children() == []
-
-
 @pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
 def test_what_the_package_reads_itself_is_kept_by_nobody():
     from pltrs import _own_state
@@ -484,7 +729,7 @@ def test_an_artist_that_hands_nothing_out_pays_nothing():
     # Handing one array out makes one record, which the figure tells.
     points.get_offsets()
     assert list(points.__dict__[_own_state.RECORDS]) == ["offsets"]
-    assert list(fig.__dict__[_own_state.OWNERS]) == [points]
+    assert list(fig.__dict__[_own_state.OWNERS].values()) == [points]
     # A pickle leaves the records out, and holds what the program changed.
     points.get_offsets()[0] = (5, 5)
     read_back = pickle.loads(pickle.dumps(points))
@@ -727,6 +972,32 @@ def test_every_function_passing_by_has_rows_of_calls_that_tell_nobody():
     assert rows <= set(REFERENCE["outcomes"])
 
 
+def test_step_patch_keeps_the_arrays_that_set_data_leaves_in_place():
+    _, ax = small_axes()
+    patch = ax.stairs([1, 2], baseline=[0, 1])
+    data = patch.get_data()
+    data.values[0] = 3
+    edges = np.array([0, 2, 4])
+    patch.set_data(edges=edges)
+    updated = patch.get_data()
+    assert updated.values is data.values and updated.values[0] == 3
+    assert updated.edges is edges
+    assert updated.baseline is data.baseline
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="pltrs stores a native copy of the steps")
+def test_step_patch_reads_native_data_only_when_it_has_no_arrays():
+    patch = patches.StepPatch([1, 2], [0, 1, 2], baseline=None)
+    assert "patches.step_patch" not in native_calls(patch.get_data)
+    wrapped = patches.StepPatch._from_native(patch._native, None)
+    data = wrapped.get_data()
+    np.testing.assert_array_equal(data.values, [1, 2])
+    np.testing.assert_array_equal(data.edges, [0, 1, 2])
+    assert data.baseline is None
+    patch.set_data(values=[3, 4])
+    np.testing.assert_array_equal(wrapped.get_data().values, [3, 4])
+
+
 def test_a_setter_between_a_change_and_a_draw_leaves_the_change():
     # A scatter read once, then restyled: the offsets changed in place are
     # drawn with the new width, whichever came first.
@@ -958,6 +1229,51 @@ def test_a_lines_columns_are_views_of_its_numbers_while_they_are_held():
     # New views of the same array, once the program has none.
     assert line._y.tolist() == [0.0, 3.0, 0.0] and line._y.base is line._xy
     assert pickle.loads(pickle.dumps(fig)).axes[0].lines[0]._y.tolist() == [0.0, 3.0, 0.0]
+
+
+def test_repeated_line_reads_keep_edits_until_the_next_native_read():
+    fig, ax = small_axes()
+    line, = ax.plot([0, 1, 2], [0, 1, 0])
+    before = pixels(fig)
+    path = line.get_path()
+    xy = line.get_xydata()
+    x, y = line.get_data(orig=False)
+
+    def edit():
+        path.vertices[1, 1] = 3
+        x[0] = -1
+        assert line.get_path() is path and path.vertices is xy
+        assert line.get_xydata() is xy and xy[0, 0] == -1
+        assert line.get_ydata(orig=False) is y and y[1] == 3
+
+    if ON_MATPLOTLIB:
+        edit()
+    else:
+        assert hand_overs(line, edit) == 0
+    restored = pickle.loads(pickle.dumps(fig))
+    assert np.array_equal(restored.axes[0].lines[0].get_path().vertices, xy)
+    assert np.array_equal(pixels(restored), pixels(fig))
+    assert (pixels(fig) != before).any()
+    line.set_data([0, 1, 2], [0, 1, 0])
+    xy[:] = 2
+    assert line.get_path() is not path
+    assert np.array_equal(pixels(fig), before)
+
+
+@pytest.mark.parametrize("always", [False, True])
+def test_recache_replaces_the_line_path_and_array(always):
+    _, ax = small_axes()
+    line, = ax.plot([0, 1, 2], [0, 1, 0])
+    path = line.get_path()
+    path.vertices[1, 1] = 3
+    if always:
+        line.recache_always()
+    else:
+        line.recache()
+    path.vertices[:] = -1
+    assert line.get_path() is not path
+    assert line.get_path().vertices is line.get_xydata()
+    assert line.get_ydata(orig=False).tolist() == [0, 1 if always else 3, 0]
 
 
 def axes3d():

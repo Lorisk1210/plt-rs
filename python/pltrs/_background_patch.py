@@ -169,6 +169,57 @@ def axes_patch(axes):
     return patch
 
 
+# A program can replace a method on a class or on one patch.
+_RECTANGLE_METHODS = (
+    "contains_point", "get_path", "get_transform", "get_patch_transform",
+    "get_bbox", "convert_xunits", "convert_yunits",
+    "_process_radius", "get_picker", "get_linewidth",
+)
+# The native rectangle can differ from a value in units or one Rust cannot store.
+_CUSTOM_RECTANGLE = frozenset(_RECTANGLE_METHODS) | {
+    "_unit_geometry", "_unheld_values", "_aspect_ratio_correction",
+}
+
+
+def axes_at_point(axes_list, xy):
+    """The visible Axes under *xy*, in figure order for z-order ties."""
+    from numbers import Real
+    from ._native import path
+    from ._program_classes import from_program
+    from .axes import Axes
+    from .patches import Patch, Rectangle
+    from .path import Path
+    from .transforms import BboxTransformTo
+
+    if not axes_list:
+        return []
+    unit = Path.unit_rectangle()
+    # A point of no numbers fails in the test of the patch, as matplotlib's.
+    default_test = (isinstance(xy[0], Real) and isinstance(xy[1], Real)
+                    and not from_program(Patch.contains_point)
+                    and not from_program(unit.contains_point)
+                    and not any(from_program(getattr(Rectangle, name))
+                                for name in _RECTANGLE_METHODS))
+    hits = []
+    for axes in axes_list:
+        patch = axes.patch
+        # The patch keeps its transform even if a program replaces
+        # transAxes. Read its current matrix on every hit test.
+        if (default_test and isinstance(axes, Axes) and type(patch) is Rectangle
+                and type(patch.__dict__.get("_mirror")) is _AxesBackground
+                and _CUSTOM_RECTANGLE.isdisjoint(patch.__dict__)
+                and _patches.rectangle(patch._native) == (0, 0, 1, 1, 0, "xy")
+                and patch.get_picker() is None and patch.get_linewidth() == 0
+                and type(patch.__dict__.get("_given_transform")) is BboxTransformTo):
+            inside = path.point_in_path(xy[0], xy[1], 0, unit,
+                                        patch._given_transform.get_matrix())
+        else:
+            inside = patch.contains_point(xy)
+        if inside and axes.get_visible():
+            hits.append(axes)
+    return hits
+
+
 def axes_patch_shape(axes):
     """The patch of the background of *axes* as `axes_patch` gives it, for
     its shape and place alone (what clips to it), its style not read."""

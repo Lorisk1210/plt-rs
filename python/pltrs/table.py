@@ -129,8 +129,6 @@ class _Cells(dict):
     def __init__(self, table):
         super().__init__()
         self._table = table
-        self._ordered = False
-        self._adding = 0
 
     def __reduce__(self):
         # Made for its table again, which looks its cells up anew.
@@ -141,29 +139,17 @@ class _Cells(dict):
 
     def _keep(self, position, cell):
         """Keep *cell* as the object of the cell at *position*, which the
-        table holds."""
+        table holds, also in the dict `Table.get_celld` handed out."""
         super().__setitem__(position, cell)
-
-    def _put(self, row, col, cell):
-        # A stale callback can read the table before put_cell returns.
-        # It can also add another cell.
-        self._adding += 1
-        try:
-            _table.put_cell(self._table._native, int(row), int(col), cell._ref())
-        finally:
-            self._adding -= 1
-            self._ordered = False
+        celld = _own_state.kept(self._table, "celld")
+        if celld is not None:
+            celld[position] = cell
 
     def _complete(self):
         """Look every cell of the table up, in the table's order."""
-        # Apply edits to the dict from get_celld before checking the order.
-        _artist.touch(self._table._native)
-        if self._ordered and not self._adding:
-            return
         keys = _table.cell_keys(self._table._native)
         cells = {key: dict.get(self, key) for key in keys}
         if list(dict.keys(self))[:len(keys)] == keys and None not in cells.values():
-            self._ordered = True
             return
         for key, cell in cells.items():
             if cell is None:
@@ -174,7 +160,6 @@ class _Cells(dict):
         dict.clear(self)
         dict.update(self, cells)
         dict.update(self, others)
-        self._ordered = True
 
     def __iter__(self):
         self._complete()
@@ -222,6 +207,9 @@ class _Cells(dict):
                 _table.put_cell(holder._native, 0, 0, cell._ref())
                 cell._table, cell._key = holder, (0, 0)
             _table.remove_cell(table._native, int(row), int(col))
+        celld = _own_state.kept(table, "celld")
+        if celld is not None and celld.get(position) is cell:
+            del celld[position]
         table.stale = True
 
     def __delitem__(self, position):
@@ -370,7 +358,7 @@ substring of 'BRTL'
         draws it, checks what its cells keep where it draws them."""
         table = self._drawer()
         if table is not None:
-            table._watch_cells()
+            table._watch_cells(self)
 
     def set_sketch_params(self, scale=None, length=None, randomness=None):
         super().set_sketch_params(scale, length, randomness)
@@ -806,15 +794,18 @@ class Table(Artist):
         them."""
         return ["autoFontsize", "cells", "bbox", "cell parts"]
 
-    def _watch_cells(self):
+    def _watch_cells(self, changed):
         """Have the table fail as matplotlib's when drawn, while one of its
         cells keeps a value it fails on (`._unusable`): a size that is no
-        number where it aligns them, any other where it draws them."""
-        if self._kept_cells or not all(cell._sized() for cell in self._cells.values()):
+        number where it aligns them, any other where it draws them.
+        *changed* is the cell that was given a value."""
+        # A table that keeps nothing has no other cell that fails.
+        cells = self._cells.values() if self.__dict__.get("_unusable") else [changed]
+        if self._kept_cells or not all(cell._sized() for cell in cells):
             _unusable.keep(self, "cells", self._kept_cells, self._align_cells)
         else:
             _unusable.drop(self, "cells")
-        if any(_unusable.keeps(cell) for cell in self._cells.values()):
+        if any(_unusable.keeps(cell) for cell in cells):
             _unusable.keep(self, "cell parts", self, Table._check_cells)
         else:
             _unusable.drop(self, "cell parts")
@@ -994,7 +985,11 @@ class Table(Artist):
             _unusable.keep(self, "cells", self._kept_cells, self._align_cells)
             self.stale = True
             return
-        self._cells._put(row, col, cell)
+        # The program sees the cell in the dict of cells once the table is
+        # stale. What it changed in that dict before is taken first.
+        _artist.touch(self._native)
+        self._cells._keep((row, col), cell)
+        _table.put_cell(self._native, int(row), int(col), cell._ref())
         cell._table = self
         cell._key = (row, col)
         # The cell takes the table's transform, as matplotlib's
@@ -1002,7 +997,8 @@ class Table(Artist):
         cell.__dict__.pop("_cell_transform", None)
         if "_given_transform" in self.__dict__:
             cell._cell_transform = self._given_transform
-        self._cells._keep((row, col), cell)
+        _unusable.drop(cell, "transform")
+        self._watch_cells(cell)
         if takes_from_program(type(cell), "draw") or "draw" in vars(cell):
             # matplotlib's table draws each cell by its own draw.
             _python_drawing.paint(self)
@@ -1062,7 +1058,7 @@ class Table(Artist):
 
     def get_children(self):
         """Return the Artists contained by the table."""
-        return list(self._cells.values())
+        return list(_read_celld(self).values())
 
     def contains(self, mouseevent):
         # docstring inherited
@@ -1157,15 +1153,7 @@ class Table(Artist):
         # a cell a program takes out of it or puts in it leaves or joins
         # the table.
         celld = _own_state.kept(self, "celld")
-        if celld is None:
-            return _own_state.hand_out(self, _CELLD)
-        _artist.touch(self._native)
-        now = _read_celld(self)
-        if _celld_key(now) != _celld_key(celld):
-            celld.clear()
-            celld.update(now)
-            _own_state.keep(self, _CELLD, celld)
-        return celld
+        return _own_state.hand_out(self, _CELLD) if celld is None else celld
 
 
 def _labels(labels, colours, align, count):
@@ -1188,7 +1176,7 @@ def _read_celld(table):
 
 def _celld_key(celld):
     """Which cells *celld* holds, and where."""
-    return tuple(celld), tuple(map(id, celld.values()))
+    return tuple((position, id(cell)) for position, cell in celld.items())
 
 
 def _take_celld(table, celld):
@@ -1203,9 +1191,6 @@ def _take_celld(table, celld):
     for position, cell in celld.items():
         if dict.get(cells, position) is not cell:
             table[position] = cell
-    # A stale callback can edit celld again during a deletion. Read the
-    # native keys once more so the same get_children call sees both edits.
-    cells._ordered = False
 
 
 #: The dict of a table's cells (matplotlib's ``_cells``, which

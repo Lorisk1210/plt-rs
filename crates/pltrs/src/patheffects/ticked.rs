@@ -1,6 +1,7 @@
 //! Ticks drawn along a path (matplotlib's `TickedStroke`).
 
 use pltrs_core::path::PolygonOptions;
+use pltrs_core::path::convert::SimplifySettings;
 use pltrs_core::{Affine2D, Path, PathCode, Point, Rgba};
 use pltrs_render::{GraphicsContext, Renderer};
 
@@ -115,11 +116,12 @@ impl TickedStroke {
         };
         let to_display = back.then(placed);
         let spacing_px = renderer.points_to_pixels(self.spacing);
+        let display = path.transformed(affine);
         let options = PolygonOptions {
             closed_only: false,
+            simplify: SimplifySettings::default().for_path(&display),
             ..PolygonOptions::default()
         };
-        let display = path.transformed(affine);
         let mut left = MAX_TICKS;
         for polyline in display.to_polygons(&options) {
             if let Some(ticks) = self.ticks_within(&polyline, spacing_px, left) {

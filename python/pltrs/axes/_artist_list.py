@@ -6,6 +6,7 @@ sequences read from pltrs (Rust) whenever they are used (matplotlib
 """
 
 from collections.abc import Sequence
+import sys
 import types
 
 
@@ -43,6 +44,7 @@ class ArtistList(Sequence):
         """
         self._axes = axes
         self._prop_name = prop_name
+        self.__count = self.__item = None
 
         def type_check(artist):
             return ((not valid_types or isinstance(artist, valid_types)) and
@@ -52,26 +54,37 @@ class ArtistList(Sequence):
                                  if type_check(artist)]
 
     @classmethod
-    def _of(cls, prop_name, artists):
+    def _of(cls, prop_name, artists, *, count=None, item=None):
         """
         The sublist *prop_name* of the artists the callable *artists*
         returns (in the order they were added), read whenever it is used.
+        If given, *count* and *item* read the length and one artist
+        without building the list.
         """
         sublist = cls.__new__(cls)
         sublist._prop_name = prop_name
         sublist._artists = artists
+        sublist.__count = count
+        sublist.__item = item
         return sublist
 
     def __repr__(self):
         return f'<Axes.ArtistList of {len(self)} {self._prop_name}>'
 
     def __len__(self):
+        if self.__count is not None:
+            return self.__count()
         return len(self._artists())
 
     def __iter__(self):
         yield from self._artists()
 
     def __getitem__(self, key):
+        # A custom __index__ can change the Axes. Take the snapshot first
+        # for such keys, and let list handle slices and oversized integers.
+        if (self.__item is not None and type(key) is int
+                and -sys.maxsize - 1 <= key <= sys.maxsize):
+            return self.__item(key)
         return self._artists()[key]
 
     def __add__(self, other):

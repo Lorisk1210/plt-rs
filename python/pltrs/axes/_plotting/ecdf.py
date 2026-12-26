@@ -16,59 +16,18 @@ _composed_reference = _lazy_imports.module(globals(), "._composed_reference")
 
 
 def _plain(x, weights):
-    """Whether pltrs (Rust) takes *x* and *weights* as they are: values
-    (and weights, if any, as many) in a non-empty 1-D array of numbers,
-    without NaN; weights not masked, finite and not summing to zero (with
-    which numpy's arithmetic warns)."""
+    """Whether pltrs (Rust) computes the steps of *x* as matplotlib does:
+    nonempty vectors of doubles, with weights that numpy adds without a
+    warning. In other types, doubles can merge distinct integers."""
     def numbers(values):
         return (isinstance(values, np.ndarray) and values.ndim == 1
-                and values.dtype.kind in "biuf" and values.size > 0)
-    if not numbers(x) or np.isnan(x).any():
+                and values.dtype == np.float64 and values.size > 0)
+
+    if not numbers(x):
         return False
     return weights is None or (
         numbers(weights) and weights.shape == x.shape and not np.ma.isMaskedArray(weights)
         and bool(np.isfinite(weights).all()) and weights.sum() != 0)
-
-
-def _ecdf_as_matplotlib(axes, x, weights, complementary, orientation, compress, kwargs):
-    """
-    matplotlib's ``ecdf`` of the values and weights pltrs (Rust) does not
-    take as they are: its arithmetic (failing and warning as it does), then
-    its steps plotted (matplotlib 3.11's code).
-    """
-    x = np.asarray(x)
-    if np.isnan(x).any():
-        raise ValueError("ecdf() does not support NaNs")
-    argsort = np.argsort(x)
-    x = x[argsort]
-    if weights is None:
-        # Ensure that we end at exactly 1, avoiding floating point errors.
-        cum_weights = (1 + np.arange(len(x))) / len(x)
-    else:
-        weights = np.take(weights, argsort)  # Reorder weights like we reordered x.
-        cum_weights = np.cumsum(weights / np.sum(weights))
-    if compress:
-        # Get indices of unique x values.
-        compress_idxs = [0, *(x[:-1] != x[1:]).nonzero()[0] + 1]
-        x = x[compress_idxs]
-        cum_weights = cum_weights[compress_idxs]
-    if orientation == "vertical":
-        if not complementary:
-            line, = axes.plot([x[0], *x], [0, *cum_weights],
-                              drawstyle="steps-post", **kwargs)
-        else:
-            line, = axes.plot([*x, x[-1]], [1, *1 - cum_weights],
-                              drawstyle="steps-pre", **kwargs)
-        line.sticky_edges.y[:] = [0, 1]
-    else:  # orientation == "horizontal":
-        if not complementary:
-            line, = axes.plot([0, *cum_weights], [x[0], *x],
-                              drawstyle="steps-pre", **kwargs)
-        else:
-            line, = axes.plot([1, *1 - cum_weights], [*x, x[-1]],
-                              drawstyle="steps-post", **kwargs)
-        line.sticky_edges.x[:] = [0, 1]
-    return line
 
 
 class EcdfMixin:
@@ -137,8 +96,7 @@ class EcdfMixin:
         -inf or +inf (if they should be sorted at the beginning or the end of
         the array).
         """
-        if takes_any_from_program(type(self), ('plot',)):
-            # matplotlib's makes what it plots through it.
+        if takes_any_from_program(type(self), ('plot',)) or not _plain(x, weights):
             return _composed_reference.ecdf(self, x, weights, complementary=complementary,
                 orientation=orientation, compress=compress, **kwargs)
         _api.check_in_list(["horizontal", "vertical"], orientation=orientation)
@@ -146,14 +104,12 @@ class EcdfMixin:
             raise TypeError("Cannot pass 'drawstyle' or 'ds' to ecdf()")
         if np.ma.getmask(x).any():
             raise ValueError("ecdf() does not support masked entries")
-        if not _plain(x, weights):
-            return _ecdf_as_matplotlib(self, x, weights, complementary, orientation,
-                                       compress, kwargs)
+        if np.isnan(x).any():
+            raise ValueError("ecdf() does not support NaNs")
+        horizontal = orientation == "horizontal"
         native = _plotting.ecdf(
-            self._native, np.asarray(x, dtype=float),
-            # (matplotlib takes the weights from them flattened.)
-            None if weights is None else np.ravel(np.asarray(weights, dtype=float)),
-            (bool(complementary), orientation == "horizontal", bool(compress)),
+            self._native, np.asarray(x), weights,
+            (bool(complementary), horizontal, bool(compress)),
             mlines._native_kwargs(cbook.normalize_kwargs(kwargs, mlines.Line2D)))
         line = wrap(self, native, mlines.Line2D)
         # The sticky edges as matplotlib's list holds them.

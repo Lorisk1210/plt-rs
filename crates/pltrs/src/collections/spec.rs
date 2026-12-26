@@ -382,7 +382,15 @@ impl CollectionArtist {
             // A `fill_between` collection measures the points it fills
             // (matplotlib's `FillBetweenPolyCollection.get_datalim` gives
             // its `_bbox`), whatever its polygons are now.
-            return (geometry.filled, directions);
+            let filled = geometry.filled;
+            if let Some(to_data) = transform.to_data(axes).filter(|t| !t.is_identity()) {
+                let mut points = [filled.bbox.p0, filled.bbox.p1, filled.minpos];
+                to_data.transform_points(&mut points);
+                let mut limits = DataLimits::NULL;
+                limits.update_from_points(&points, true, true);
+                return (limits, directions);
+            }
+            return (filled, directions);
         }
         let offsets_usable = self
             .offset_transform

@@ -29,9 +29,23 @@ _COLLECTIONS = ("scatter", "line_collection")
 _ANY = ("scatter", "line")
 
 
+def _polygon_face(polygon):
+    # Exercise both native calls after an edit to the vertices or codes.
+    polygon.set_facecolor("red" if polygon.get_closed() else "none")
+
+
 def _on(subjects, **calls):
     """The calls *calls* (by name), each on every subject of *subjects*."""
     return [(subject, name, call) for name, call in calls.items() for subject in subjects]
+
+
+def _read_line_styles(line):
+    line.get_color()
+    line.get_linewidth()
+    line.get_linestyle()
+    line.is_dashed()
+    line.get_marker()
+    line.get_markersize()
 
 
 #: For each native function passed by (``module.name``), calls of the
@@ -88,6 +102,8 @@ CALLS = {
     "collections.set_offsets": _on(
         ("scatter", "scatter_plain"),
         set_offsets=lambda artist: artist.set_offsets([[0.5, 0.5], [2.5, 3.0]])),
+    "lines.get": _on(("line",), get_styles=_read_line_styles),
+    "lines.is_dashed": _on(("line",), get_styles=_read_line_styles),
     "lines.get_drawstyle": _on(
         ("line", "step_line"),
         set_drawstyle=lambda artist: artist.set_drawstyle("steps-mid")),
@@ -98,11 +114,13 @@ CALLS = {
         set_linestyle=lambda artist: artist.set_linestyle(":"),
         set_drawstyle=lambda artist: artist.set_drawstyle("steps-mid"),
         set_markevery=lambda artist: artist.set_markevery(2)),
-    "patches.update": _on(
-        ("polygon", "path_patch"),
-        set_facecolor=lambda artist: artist.set_facecolor("red"),
-        set_linewidth=lambda artist: artist.set_linewidth(5.0),
-        set_hatch=lambda artist: artist.set_hatch("//")),
+    "patches.get_closed": _on(("polygon",), set_facecolor=_polygon_face),
+    "patches.update": (
+        _on(("polygon",), set_facecolor=_polygon_face)
+        + _on(("path_patch",), set_facecolor=lambda artist: artist.set_facecolor("red"))
+        + _on(("polygon", "path_patch"),
+              set_linewidth=lambda artist: artist.set_linewidth(5.0),
+              set_hatch=lambda artist: artist.set_hatch("//"))),
 }
 
 

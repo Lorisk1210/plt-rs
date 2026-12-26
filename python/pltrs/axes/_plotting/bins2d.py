@@ -486,7 +486,9 @@ class Bins2dMixin:
             for bound, compare in ((cmin, np.less), (cmax, np.greater)):
                 if bound is not None:
                     compare(h, bound)
-        if np.ndim(bins) == 0 or (np.ndim(bins) == 1 and len(bins) != 2):
+        # A pair may contain two different edge counts, or a count and
+        # an edge array. NumPy cannot make one array from such a pair.
+        if not np.iterable(bins) or len(bins) != 2:
             bins = (bins, bins)
         xrange, yrange = (None, None) if range is None else range
         made, mapping = _mapping(kwargs.pop('cmap', None), kwargs.pop('norm', None),
@@ -504,4 +506,9 @@ class Bins2dMixin:
         mesh._made_with(cbook.normalize_kwargs(kwargs, mcoll.QuadMesh))
         # As matplotlib's QuadMesh constructor ends.
         mesh.set_mouseover(False)
+        # Explicit edges keep their dtype in NumPy's result.
+        if np.ndim(bins[0]):
+            xedges = np.asarray(bins[0])
+        if np.ndim(bins[1]):
+            yedges = np.asarray(bins[1])
         return h, xedges, yedges, mesh

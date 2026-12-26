@@ -244,7 +244,9 @@ impl Table {
 }
 
 /// A handle to one cell of a table (matplotlib's `Cell`): a rectangle,
-/// some of whose edges are drawn, with a text inside.
+/// some of whose edges are drawn, with a text inside. A cell taken out of
+/// the table ([`Table::remove_cell`]) keeps its properties, until another
+/// cell is put in its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableCell {
     table: Table,
@@ -262,15 +264,17 @@ impl TableCell {
             let (_, cell) = t
                 .cells
                 .iter()
+                .chain(&t.removed)
                 .find(|(key, _)| *key == self.key)
-                .expect("table cells are never removed");
+                .expect("a table keeps the cells taken out of it");
             f(cell)
         })
     }
 
     pub(super) fn update(&self, f: impl FnOnce(&mut Cell)) -> &Self {
         self.table.update(|t| {
-            if let Some((_, cell)) = t.cells.iter_mut().find(|(key, _)| *key == self.key) {
+            let mut cells = t.cells.iter_mut().chain(&mut t.removed);
+            if let Some((_, cell)) = cells.find(|(key, _)| *key == self.key) {
                 f(cell);
             }
         });
@@ -493,5 +497,33 @@ mod tests {
         assert_eq!(replaced.text(), "", "a fresh cell");
         assert_eq!(table.cell_keys(), [(0, 0), (0, 1), (-3, 5)]);
         assert_eq!(table.len(), 3);
+    }
+
+    #[test]
+    fn a_removed_cell_keeps_its_properties() {
+        let ax = Figure::new().subplot();
+        let table = ax
+            .table(TableOptions::with_text(vec![vec!["a".into(), "b".into()]]))
+            .expect("a valid table");
+        let cell = table.cell(0, 1).expect("a cell");
+        cell.set_text("kept").set_width(0.25);
+        assert!(table.remove_cell(0, 1));
+        assert!(!table.remove_cell(0, 1));
+        assert!(table.cell(0, 1).is_none());
+
+        assert_eq!((cell.text(), cell.width()), ("kept".to_owned(), 0.25));
+        cell.set_text("changed").set_fontsize(7.0);
+        assert_eq!((cell.text(), cell.fontsize()), ("changed".to_owned(), 7.0));
+        // A cell outside its table has no place to be measured in.
+        assert_eq!(cell.text_bounds().unwrap(), None);
+        assert_eq!(cell.required_width().unwrap(), None);
+        assert_eq!(cell.auto_set_font_size().unwrap(), 7.0);
+        ax.figure().to_png().expect("drawn without the cell");
+
+        let put = table.put_cell(2, 0, &cell);
+        assert_eq!((put.key(), put.text()), ((2, 0), "changed".to_owned()));
+        // The handle names a position, so a new cell there takes over.
+        table.add_cell(0, 1, 1.0, 1.0);
+        assert_eq!((cell.text(), cell.width()), (String::new(), 1.0));
     }
 }

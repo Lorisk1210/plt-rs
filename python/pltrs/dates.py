@@ -13,6 +13,7 @@ out here, with their time zones.
 """
 
 import datetime
+import re
 
 import numpy as np
 
@@ -390,17 +391,34 @@ def datestr2num(d, default=None):
     """
     import dateutil.parser
     if isinstance(d, str):
-        dt = dateutil.parser.parse(d, default=default)
+        dt = _parse_date(d, default)
         return date2num(dt)
     else:
         if default is not None:
-            d = [date2num(dateutil.parser.parse(s, default=default))
+            d = [date2num(_parse_date(s, default))
                  for s in d]
             return np.asarray(d)
         d = np.asarray(d)
         if not d.size:
             return d
-        return date2num(np.vectorize(dateutil.parser.parse)(d))
+        return date2num(np.vectorize(_parse_date)(d))
+
+
+#: A complete ISO date, alone or with a time and no time zone.
+_ISO_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[ T](?:[01][0-9]|2[0-3]):[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?)?")
+
+
+def _parse_date(s, default=None):
+    """The date `dateutil.parser.parse` reads from *s*. Python reads the
+    same from a complete ISO date, in a tenth of the time."""
+    if default is None and isinstance(s, str) and _ISO_DATE.fullmatch(s):
+        try:
+            return datetime.datetime.fromisoformat(s)
+        except ValueError:
+            pass  # No such date, which dateutil says in its own words.
+    return dateutil.parser.parse(s, default=default)
 
 
 def drange(dstart, dend, delta):
@@ -953,5 +971,4 @@ cbook._set_module(
 # import from it.
 import functools  # noqa: E402, F401
 import logging  # noqa: E402, F401
-import re  # noqa: E402, F401
 mpl = __import__(__name__.partition('.')[0])  # matplotlib's ``mpl``: the package

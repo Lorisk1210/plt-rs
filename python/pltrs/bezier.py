@@ -417,7 +417,10 @@ def split_path_inout(path, inside, tolerance=0.01, reorder_inout=False):
     False.
     """
     from .path import Path
-    if _plain(tolerance):
+    # The native split uses default simplification for paths of 128 or
+    # more vertices. Use the path's iterator when its settings can differ.
+    if (type(path) is Path and len(path) < 128 and not path.should_simplify
+            and _plain(tolerance)):
         # matplotlib takes the path's first segment first (none: a path of
         # no finite point stops the iteration).
         next(path.iter_segments())

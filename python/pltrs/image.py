@@ -282,6 +282,8 @@ class _ImageBase(mcolorizer.ColorizingArtist):
         """Take the image array *A* (None for none yet, which matplotlib's
         image fails on when it draws: ``get_array().size``, see
         `._unusable`)."""
+        if A is not self._mapped:
+            _own_state.drop(self, "array")
         self._mapped = A
         if A is None:
             _unusable.keep(self, "array", A, _array_size, measured=False)

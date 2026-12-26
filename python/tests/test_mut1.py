@@ -226,6 +226,36 @@ def test_an_image_follows_its_array_and_its_extent():
     assert image.get_extent() == [0, 2.0, 0, 3]
 
 
+def test_an_image_releases_its_old_array_when_the_data_changes():
+    import gc
+    import weakref
+
+    from pltrs.backend_bases import MouseEvent
+
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(9.0).reshape(3, 3), interpolation="nearest")
+    old = weakref.ref(image.get_array())
+    with pytest.raises(TypeError, match="Invalid shape"):
+        image.set_data(np.zeros((3, 3, 2)))
+    assert old() is image.get_array()
+
+    frame = np.ma.array(np.arange(18.0).reshape(3, 6))[:, ::-2]
+    frame[0, 0] = np.ma.masked
+    frame[0, 1] = np.nan
+    frame[0, 2] = np.inf
+    image.set_data(frame)
+    gc.collect()
+    assert old() is None
+    before = pixels(fig)
+    event = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 0)))
+    assert image.get_cursor_data(event) is np.ma.masked
+    data = image.get_array()
+    assert data.mask[0].all()
+    data[0, 1] = 4
+    assert image.get_cursor_data(event) == 4
+    assert (pixels(fig) != before).any()
+
+
 def test_artists_follow_the_transform_they_were_given():
     fig, ax = small_axes()
     turn = transforms.Affine2D()

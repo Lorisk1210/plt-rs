@@ -791,9 +791,12 @@ class Path:
             return self.make_compound_path(
                 *(p.interpolated(steps) for p in self._iter_connected_components()))
 
-        if not (isinstance(steps, Integral) and steps > 1):
+        if (not (isinstance(steps, Integral) and steps > 1)
+                or self.codes is not None and self.STOP in self.codes):
             # matplotlib's arithmetic, which fails as numpy's for a number
-            # of steps that is no count.
+            # of steps that is no count, and interpolates the vertices of a
+            # STOP and after it as any others: pltrs (Rust) reads a path
+            # up to its STOP.
             return self._interpolated_by_numpy(steps)
         if not isinstance(self.vertices, np.ndarray):
             # matplotlib interpolates the vertices as they were set, as an

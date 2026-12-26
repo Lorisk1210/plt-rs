@@ -425,6 +425,21 @@ impl LegendHandle {
             _ => None,
         }
     }
+
+    /// An artist id for indexing container handles within one figure.
+    /// Compare the handles to resolve ties, including containers without
+    /// artists. Other kinds of handles return `None`.
+    pub fn container_artist_id(&self) -> Option<ArtistId> {
+        match &self.0 {
+            Source::Container(ContainerIds::Bar { patches, .. }) => patches.first().copied(),
+            Source::Container(ContainerIds::Errorbar(errors)) => errors
+                .data_line
+                .or_else(|| errors.caplines.first().copied())
+                .or_else(|| errors.barlinecols.first().copied()),
+            Source::Container(ContainerIds::Stem { markerline, .. }) => Some(*markerline),
+            _ => None,
+        }
+    }
 }
 
 /// Whether `artist` is a part of a legend (a handle it draws, a text).

@@ -6,7 +6,7 @@
 //! follows the handle box (`"box"`, `"offsets"` or `"own"`), and come back
 //! as the artists the legend draws in each entry (`entry_artists`).
 
-use pltrs::artist::RawHandle;
+use pltrs::artist::{ArtistId, RawHandle};
 use pltrs::container::Container;
 use pltrs::legend::{Attach, Legend, LegendHandle};
 
@@ -35,14 +35,18 @@ pub(super) fn made_handle(artists: Vec<(RawHandle, String)>) -> PyResult<LegendH
 
 /// The handle a legend shows `container` with (matplotlib's containers
 /// are legend handles).
-fn container_entry(container: Container) -> PyResult<LegendHandle> {
-    Ok(LegendHandle::from(container))
+fn container_entry(container: Native<Container>) -> PyResult<LegendHandle> {
+    Ok(LegendHandle::from(&*container.borrow()))
 }
 
-/// Whether the legend handle `entry` shows `container`, as the handles of
-/// the containers an axes lists are.
-fn shows_container(entry: LegendHandle, container: Container) -> PyResult<bool> {
-    Ok(entry == LegendHandle::from(container))
+/// The artist id used to index the containers of one axes.
+fn container_key(entry: Native<LegendHandle>) -> PyResult<Option<u32>> {
+    Ok(entry.borrow().container_artist_id().map(ArtistId::index))
+}
+
+/// Whether two handles with the same key show the same container.
+fn same_entry(left: Native<LegendHandle>, right: Native<LegendHandle>) -> PyResult<bool> {
+    Ok(*left.borrow() == *right.borrow())
 }
 
 /// The artists drawing the handle of each entry of `legend`, in entry
@@ -54,6 +58,7 @@ fn entry_artists(legend: Legend) -> PyResult<Vec<Vec<RawHandle>>> {
 /// Registers the module's functions.
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("container_entry", container_entry)?;
-    module.add("shows_container", shows_container)?;
+    module.add("container_key", container_key)?;
+    module.add("same_entry", same_entry)?;
     module.add("entry_artists", entry_artists)
 }

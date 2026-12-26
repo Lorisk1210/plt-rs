@@ -1366,9 +1366,12 @@ def _get_legend_handles(axs, legend_handler_map=None):
                    **(legend_handler_map or {})}
     for ax in axs:
         listed = set()
+        containers = None
         for native, artist, label in _legend.candidates(ax._native):
             if artist is None:
-                yield _container(ax, native, label)
+                if containers is None:
+                    containers = _container_index(ax)
+                yield _container(containers, native, label)
                 continue
             raw, kind = artist
             listed.add(_artist.id(raw))
@@ -1387,12 +1390,22 @@ def _get_legend_handles(axs, legend_handler_map=None):
                 yield from _handled(collection, collection.get_label(), handler_map)
 
 
-def _container(ax, native, label):
-    """The container of *ax* the legend handle *native* shows (one standing
-    for it, labelled *label*, when the axes has no such container object)."""
+def _container_index(ax):
+    """Group the containers of *ax* by the id of a native artist."""
+    by_artist = {}
     for container in ax.containers:
-        if (getattr(container, "_native", None) is not None
-                and _legend.shows_container(native, container._native)):
+        if (native := getattr(container, "_native", None)) is not None:
+            entry = _legend.container_entry(native)
+            key = _legend.container_key(entry)
+            by_artist.setdefault(key, []).append((entry, container))
+    return by_artist
+
+
+def _container(containers, native, label):
+    """Return the first matching container, or a proxy for the native entry."""
+    # Empty containers share a key. Compare the full handles in axes order.
+    for entry, container in containers.get(_legend.container_key(native), ()):
+        if _legend.same_entry(native, entry):
             return container
     container = Container([], label=label)
     container._legend_entry = native

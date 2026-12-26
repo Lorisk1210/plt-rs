@@ -122,6 +122,105 @@ fn infinite_sketches_of_filled_paths_exceed_aggs_cell_limit() {
 }
 
 #[test]
+fn repeated_markers_keep_edge_pixels_and_cycle_colours_at_the_clip() {
+    let paths = [Path::unit_circle(), Path::unit_circle()];
+    let gc = GraphicsContext {
+        clip_rect: Some(Bbox::from_extents(8.4, 5.2, 40.2, 27.1)),
+        ..GraphicsContext::default()
+    };
+    let offsets = [
+        Point::new(-200.0, 10.0),
+        Point::new(1.0, 12.0),
+        Point::new(f64::NAN, 4.0),
+        Point::new(20.0, 31.0),
+        Point::new(44.0, 12.0),
+        Point::new(20.0, 0.0),
+        Point::new(10.0, 1e30),
+    ];
+    let collection = crate::PathCollection {
+        paths: &paths[..1],
+        master_transform: Affine2D::translation(1.0, -0.5),
+        path_transforms: &[Affine2D::scaling(5.0, 5.0)],
+        offsets: &offsets,
+        facecolors: &[Rgba::WHITE, Rgba::BLACK],
+        edgecolors: &[Rgba::BLACK, Rgba::WHITE],
+        linewidths: &[3.0],
+        ..crate::PathCollection::default()
+    };
+    let mut repeated = RasterRenderer::new(48.0, 32.0, 72.0).unwrap();
+    repeated.draw_path_collection(&gc, &collection);
+    // Two paths force the rasterizer to condition every item.
+    let mut all = RasterRenderer::new(48.0, 32.0, 72.0).unwrap();
+    all.draw_path_collection(
+        &gc,
+        &crate::PathCollection {
+            paths: &paths,
+            ..collection
+        },
+    );
+    assert!(
+        alpha_at(&repeated, 8, 20) > 0,
+        "only the stroke reaches the clip"
+    );
+    assert_eq!(repeated.pixmap(), all.pixmap());
+    assert_eq!(repeated.take_errors(), all.take_errors());
+}
+
+#[test]
+fn an_offscreen_marker_can_have_a_visible_miter() {
+    let gc = GraphicsContext {
+        join: crate::JoinStyle::Miter,
+        linewidth: 10.0,
+        ..GraphicsContext::default()
+    };
+    let tip = Path::polygon([
+        Point::new(0.0, -0.12),
+        Point::new(1.0, 0.0),
+        Point::new(0.0, 0.12),
+    ]);
+    let mut r = RasterRenderer::new(20.0, 20.0, 72.0).unwrap();
+    r.draw_path_collection(
+        &gc,
+        &crate::PathCollection {
+            paths: &[tip],
+            offsets: &[Point::new(-30.0, 10.0), Point::new(300.0, 10.0)],
+            facecolors: &[Rgba::WHITE],
+            edgecolors: &[Rgba::BLACK],
+            ..crate::PathCollection::default()
+        },
+    );
+    assert!(alpha_at(&r, 1, 10) > 0);
+    assert_eq!(r.take_errors(), []);
+}
+
+#[test]
+fn offscreen_markers_report_each_clip_mask_size_error() {
+    let mut r = RasterRenderer::new(10.0, 10.0, 72.0).unwrap();
+    let gc = GraphicsContext {
+        clip_path: Some(crate::ClipPath::new(
+            Path::unit_rectangle(),
+            Affine2D::IDENTITY,
+        )),
+        ..GraphicsContext::default()
+    };
+    let markers = crate::PathCollection {
+        paths: &[Path::unit_circle()],
+        offsets: &[Point::new(-200.0, 0.0), Point::new(500.0, 200.0)],
+        facecolors: &[Rgba::BLACK],
+        ..crate::PathCollection::default()
+    };
+    r.draw_path_collection(&gc, &markers);
+    assert_eq!(r.take_errors(), []);
+    *r.pixmap_mut() = Pixmap::new(12, 12).unwrap();
+    r.draw_path_collection(&gc, &markers);
+    let error = RasterError::MaskSize {
+        mask: (10, 10),
+        target: (12, 12),
+    };
+    assert_eq!(r.take_errors(), [error.clone(), error]);
+}
+
+#[test]
 fn clip_rect_and_clip_path_restrict_drawing() {
     let mut r = RasterRenderer::new(20.0, 20.0, 72.0).unwrap();
     let gc = GraphicsContext {

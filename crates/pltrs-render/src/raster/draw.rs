@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use pltrs_core::hatch;
 use pltrs_core::path::convert::{SnapMode as PathSnap, VertexSource};
-use pltrs_core::{Affine2D, Path, PathCode, Point, Rgba};
+use pltrs_core::{Affine2D, Bbox, Path, PathCode, Point, Rgba};
 use pltrs_raster::{Antialias, Clip, ClipBox, FillRule, Pixmap, RasterError, Rgba8};
 use pltrs_text::TextRun;
 use pltrs_text::tex::{TexError, TexText};
@@ -134,6 +134,86 @@ impl RasterRenderer {
             .flatten_curves(true)
             .collect_path()
     }
+
+    /// The clip box enlarged to include every offset where the marker can draw.
+    fn marker_region(
+        &self,
+        gc: &GraphicsContext,
+        batch: &PathCollection<'_>,
+        rect: ClipBox,
+    ) -> Option<Bbox> {
+        let [path] = batch.paths else {
+            return None;
+        };
+        if batch.offsets.len() < 2
+            || batch.path_transforms.len() > 1
+            || batch.linewidths.len() > 1
+            || batch.facecolors.is_empty()
+            || gc.clip_path.is_some()
+            || gc.sketch.is_some()
+            || gc.hatch.is_some()
+            || !gc.dashes.is_solid()
+            || !batch.dashes.iter().all(crate::Dashes::is_solid)
+        {
+            return None;
+        }
+        let own = batch.path_transforms.first().copied().unwrap_or_default();
+        let [a, b, c, d, _, _] = own.agg_then(batch.master_transform).values();
+        let linear = Affine2D::from_values(a, b, c, d, 0.0, 0.0);
+        let width = self.px(*batch.linewidths.first().unwrap_or(&gc.linewidth));
+        let reach = marker_reach(path, linear, gc, width)?;
+        Some(Bbox::from_extents(
+            f64::from(rect.x0()) - reach,
+            f64::from(rect.y0()) - reach,
+            f64::from(rect.x1()) + reach,
+            f64::from(rect.y1()) + reach,
+        ))
+    }
+}
+
+/// A bound in pixels for a small closed marker with a solid stroke.
+/// Leave complex shapes and extreme sizes to the rasterizer's cell limit checks.
+fn marker_reach(path: &Path, linear: Affine2D, gc: &GraphicsContext, width: f64) -> Option<f64> {
+    // Closures keep their untransformed coordinates. A truncated curve can
+    // read a point at the origin. Neither can supply a control point here.
+    let [PathCode::MoveTo, middle @ .., PathCode::ClosePoly] = path.codes()? else {
+        return None;
+    };
+    if path.len() > 64
+        || middle.contains(&PathCode::ClosePoly)
+        || path.segments().last() != Some(pltrs_core::Segment::Close)
+        || !(width == 0.0 || (1e-6..=16.0).contains(&width))
+    {
+        return None;
+    }
+    let mut radius = 0.0_f64;
+    for &vertex in path.vertices() {
+        let p = linear.agg_transform_point(vertex);
+        if !p.is_finite() {
+            return None;
+        }
+        radius = radius.max(p.x.abs()).max(p.y.abs());
+    }
+    if radius > 64.0 {
+        return None;
+    }
+    // At nearly straight round and bevel joins Agg intersects two offset
+    // lines without a miter limit. Only bound unsnapped circles in this case.
+    if width != 0.0 && gc.join != crate::JoinStyle::Miter {
+        let [a, _, _, d, _, _] = linear.values();
+        if gc.snap == crate::SnapMode::Always
+            || !linear.is_separable()
+            || !(0.5..=2.0).contains(&(a / d).abs())
+            || radius < 0.25
+            || path != &Path::circle(Point::ORIGIN, -path.vertices()[0].y)
+        {
+            return None;
+        }
+    }
+    // Snapping moves each coordinate by at most one pixel. Subdivision
+    // stays inside the control box. Allow its diagonal for inner joins
+    // and half the width times the miter limit (the width) for outer joins.
+    Some(4.0 * (radius + 1.0) + width.max(0.5 * width * width))
 }
 
 impl Renderer for RasterRenderer {
@@ -231,11 +311,23 @@ impl Renderer for RasterRenderer {
             return;
         }
         let rect = self.clip_box(gc);
-        let masked = self.prepare_clip_mask(gc, Some(rect.unwrap_or_else(|| self.full_box())));
+        let bounds = rect.unwrap_or_else(|| self.full_box());
+        let masked = self.prepare_clip_mask(gc, Some(bounds));
         let clip = collection.facecolors.is_empty() && gc.hatch.is_none();
+        let region = self.marker_region(gc, collection, bounds);
         let mut conditioned = std::mem::take(&mut self.conditioned);
         let mut flattened = std::mem::take(&mut self.flattened);
         for item in collection.items_cycled(gc, ItemCycle::Agg) {
+            let transform = self.to_device(&item.transform);
+            let center = transform.translation_part();
+            // Stay well inside Agg's fixed-point range.
+            if let Some(region) = region
+                && center.x.abs() <= 2e6
+                && center.y.abs() <= 2e6
+                && !region.contains(center)
+            {
+                continue;
+            }
             let conditioning = Conditioning {
                 has_codes: true,
                 clip,
@@ -244,7 +336,6 @@ impl Renderer for RasterRenderer {
                 simplify: None,
                 sketch: sketch_params(item.gc.sketch),
             };
-            let transform = self.to_device(&item.transform);
             self.condition_into(item.path, transform, &conditioning, &mut conditioned);
             // The fill and the stroke would each flatten the curves (of a
             // marker, say) the same way: flatten them once.

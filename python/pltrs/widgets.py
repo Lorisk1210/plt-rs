@@ -2287,7 +2287,34 @@ class MultiCursor(Widget):
                     continue
                 info["background"] = canvas.copy_from_bbox(canvas.figure.bbox)
 
+    def _skip_hit_tests(self, event):
+        # An override of contains() can change the cursor or the lock.
+        # Keep matplotlib's call order for custom axes, cursors and locks.
+        from .backend_bases import MouseEvent
+        if (type(self) is not MultiCursor or type(self.active) is not bool
+                or type(self.axes) not in (list, tuple, np.ndarray)
+                or type(event) is not MouseEvent
+                or type(event.x) is not int or type(event.y) is not int
+                or getattr(self.ignore, "__func__", None) is not Widget.ignore):
+            return False
+        if self.active:
+            lock = getattr(event.canvas, "widgetlock", None)
+            if (type(lock) is not LockDraw
+                    or lock.__dict__.keys() & {"available", "locked", "isowner"}
+                    or lock.available(self)):
+                return False
+        from .axes import Axes
+        from .axes._navigation import NavigationMixin
+        if Axes.contains is not NavigationMixin.contains:
+            return False
+        for ax in self.axes:
+            if type(ax) is not Axes or "contains" in ax.__dict__:
+                return False
+        return True
+
     def onmove(self, event):
+        if self._skip_hit_tests(event):
+            return
         axs = [ax for ax in self.axes if ax.contains(event)[0]]
         if self.ignore(event) or not axs or not event.canvas.widgetlock.available(self):
             return

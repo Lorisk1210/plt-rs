@@ -2407,6 +2407,7 @@ class CompositeGenericTransform(Transform):
     transformations.
     """
     pass_through = True
+    _affine_bytes = None
 
     def __init__(self, a, b, **kwargs):
         """
@@ -2508,7 +2509,10 @@ class CompositeGenericTransform(Transform):
         # docstring inherited
         if not self._b.is_affine:
             return self._b.get_affine()
-        if self._affine is None:
+        # A caller can edit the returned affine or its matrix in place.
+        # Those edits do not change either part of this composite.
+        if (self._affine is None or self._affine._invalid
+                or self._affine.get_matrix().tobytes() != self._affine_bytes):
             a = self._a.get_affine().get_matrix()
             b = self._b.get_affine().get_matrix()
             if _NOTED is not None:
@@ -2522,6 +2526,7 @@ class CompositeGenericTransform(Transform):
                 # matplotlib asks it.
                 return affine
             self._affine = affine
+            self._affine_bytes = affine.get_matrix().tobytes()
         return self._affine
 
     def inverted(self):

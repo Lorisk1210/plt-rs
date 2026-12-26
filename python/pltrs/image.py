@@ -1223,14 +1223,12 @@ def imsave(fname, arr, vmin=None, vmax=None, cmap=None, format=None,
     if vector:
         # matplotlib draws the image with figimage on a frameless,
         # transparent figure of its size; so does pltrs (Rust).
+        from . import _print_targets
+        _print_targets.check(format, fname)
         document = _native_image.imsave_vector(
             np.asarray(rgba, dtype=np.uint8), format, float(dpi),
             _vector_metadata(fname, format, metadata))
-        if hasattr(fname, "write"):
-            fname.write(document)
-        else:
-            with open(fname, "wb") as file:
-                file.write(document)
+        _print_targets.write(document, fname, format)
         return
     if pil_kwargs is None:
         pil_kwargs = {}

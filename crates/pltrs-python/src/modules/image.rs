@@ -91,17 +91,6 @@ fn pixels<T: Element, const N: usize>(array: &NdArray<T>) -> PyResult<Grid<[T; N
     Grid::from_vec(rows, cols, cells).map_err(|err| PyErr::value_error(err.to_string()))
 }
 
-/// The pixels of a 3-D array of single-precision data, which numpy
-/// widened to double precision, as a grid of `[f32; N]`.
-fn single_pixels<const N: usize>(array: &NdArray) -> PyResult<Grid<[f32; N]>> {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "single-precision data, widened by numpy, narrows back exactly"
-    )]
-    let narrow = |v: f64| v as f32;
-    Ok(pixels::<f64, N>(array)?.map(|pixel| pixel.map(narrow)))
-}
-
 /// Image data as Python hands it over (see the module documentation).
 pub(super) struct ImageArray(pub(super) ImageData);
 
@@ -118,15 +107,9 @@ impl FromPy<'_> for ImageArray {
         };
         let data = match kind.as_str() {
             "double" => scalars(ScalarField::new(grid(values.extract::<NdArray>()?)?))?,
-            "single" => {
-                let values = grid(values.extract::<NdArray>()?)?;
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "single-precision data, widened by numpy, narrows back exactly"
-                )]
-                let single = values.map(|&v| v as f32);
-                scalars(ScalarField::single(&single))?
-            }
+            "single" => scalars(ScalarField::single(&grid(
+                values.extract::<NdArray<f32>>()?,
+            )?))?,
             "integer" => scalars(ScalarField::integers(&grid(
                 values.extract::<NdArray<i64>>()?,
             )?))?,
@@ -144,8 +127,8 @@ impl FromPy<'_> for ImageArray {
             }
             "rgb" => ImageData::Rgb(pixels(&values.extract::<NdArray>()?)?),
             "rgba" => ImageData::Rgba(pixels(&values.extract::<NdArray>()?)?),
-            "rgb32" => ImageData::RgbF32(single_pixels(&values.extract::<NdArray>()?)?),
-            "rgba32" => ImageData::RgbaF32(single_pixels(&values.extract::<NdArray>()?)?),
+            "rgb32" => ImageData::RgbF32(pixels(&values.extract::<NdArray<f32>>()?)?),
+            "rgba32" => ImageData::RgbaF32(pixels(&values.extract::<NdArray<f32>>()?)?),
             "rgb8" => ImageData::RgbBytes(pixels(&values.extract::<NdArray<u8>>()?)?),
             "rgba8" => ImageData::RgbaBytes(pixels(&values.extract::<NdArray<u8>>()?)?),
             other => {
@@ -540,4 +523,46 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("make_image", make_image)?;
     module.add("imsave_vector", imsave_vector)?;
     figure::register(module)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binding::testing::{eval, with_python};
+
+    #[test]
+    fn single_precision_pixels_keep_their_bits_even_when_unaligned() {
+        with_python(|py| {
+            let data = eval(
+                py,
+                "import struct\n\
+                 raw = struct.pack('=x4I', 0x80000000, 1, 0x7f800000, 0x7fc00123)",
+                "('rgba32', memoryview(raw)[1:].cast('f', [1, 1, 4]), None)",
+            );
+            let ImageData::RgbaF32(pixels) = data.extract::<ImageArray>().unwrap().0 else {
+                panic!("expected single-precision RGBA pixels");
+            };
+            assert_eq!(
+                pixels[(0, 0)].map(f32::to_bits),
+                [0x8000_0000, 1, 0x7f80_0000, 0x7fc0_0123]
+            );
+        });
+    }
+
+    #[test]
+    fn single_precision_scalars_follow_strides_and_combine_masks() {
+        with_python(|py| {
+            let data = eval(
+                py,
+                "import array\n\
+                 values = array.array('f', [0.25, float('nan'), 0.5, float('inf')])\n\
+                 rows = memoryview(values).cast('B').cast('f', [2, 2])",
+                "('single', rows[::-1], [[True, False], [False, False]])",
+            );
+            let image = data.extract::<ImageArray>().unwrap().0;
+            let field = image.scalars().unwrap();
+            assert_eq!(field.values()[(0, 0)], 0.5);
+            assert_eq!(field.masked_values(), [None, None, Some(0.25), None]);
+        });
+    }
 }

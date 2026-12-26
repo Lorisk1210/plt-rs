@@ -1855,11 +1855,28 @@ class FigureCanvasBase:
                 axes.patch.contains_point(xy)
         axes_list = self.figure.get_axes()
         if any(axes.name == "3d" for axes in axes_list):
-            # The 3D Axes among the others, which pltrs (Rust) keeps apart:
-            # matplotlib's test of every Axes' patch.
-            axes_list = [a for a in axes_list
-                         if a.patch.contains_point(xy) and a.get_visible()]
-            return cbook._topmost_artist(axes_list) if axes_list else None
+            from ._native import navigation
+            from .axes import Axes
+            from .patches import Patch, Rectangle
+
+            # Rust lists 3D axes separately. Keep the figure's order for ties.
+            default_test = not (from_program(Rectangle.contains_point)
+                                or from_program(Patch.contains_point))
+            hits = []
+            for axes in axes_list:
+                # Once Python makes the patch, a program can change its
+                # shape or picker. Until then, test the default rectangle
+                # with the current transform, which Python can also change.
+                if (type(axes) is not Axes or "_patch" in axes.__dict__
+                        or not default_test or from_program(axes._gen_axes_patch)):
+                    inside = axes.patch.contains_point(xy)
+                elif "transAxes" in axes.__dict__:
+                    inside = Path.unit_rectangle().contains_point(xy, axes.transAxes)
+                else:
+                    inside = navigation.contains_point(axes._native, x, y)
+                if inside and axes.get_visible():
+                    hits.append(axes)
+            return cbook._topmost_artist(hits) if hits else None
         return self.figure._axes_at(x, y)
 
     def grab_mouse(self, ax):

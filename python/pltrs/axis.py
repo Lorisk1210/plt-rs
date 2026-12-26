@@ -996,8 +996,12 @@ class Axis(DrawnWith, Artist):
         _api.check_isinstance(mticker.Locator, locator=locator)
         locator.set_axis(self)
         _tick_helpers.install(self, "locator", minor, locator)
-        formatter = self.minor.formatter if minor else self.major.formatter
-        formatter._set_locator(locator)
+        self._locator_changed(minor)
+
+    def _locator_changed(self, minor):
+        """Tell the formatter which locator now supplies its ticks."""
+        level = self.minor if minor else self.major
+        level.formatter._set_locator(level.locator)
         self.stale = True
 
     def minorticks_on(self):
@@ -1017,10 +1021,12 @@ class Axis(DrawnWith, Artist):
         using `minorticks_off()` if drawing speed is a problem.
         """
         _axis.minorticks(*self._args(), True)
+        self._locator_changed(True)
 
     def minorticks_off(self):
         """Remove minor ticks from the Axis."""
         _axis.minorticks(*self._args(), False)
+        self._locator_changed(True)
 
     def get_remove_overlapping_locs(self):
         return _axis.get_remove_overlapping_locs(*self._args())
@@ -1877,6 +1883,7 @@ class Axis(DrawnWith, Artist):
             locator = FixedLocator(values)
             _tick_helpers.adopt(self, locator if minor else self._as_major_locator(locator),
                                 "locator", minor)
+        self._locator_changed(minor)
         if labels is not None:
             self.set_ticklabels(labels, minor=minor, **kwargs)
         get_ticks = self.get_minor_ticks if minor else self.get_major_ticks

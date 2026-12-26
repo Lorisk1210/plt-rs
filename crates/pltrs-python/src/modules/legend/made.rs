@@ -39,12 +39,6 @@ fn container_entry(container: Container) -> PyResult<LegendHandle> {
     Ok(LegendHandle::from(container))
 }
 
-/// Whether the legend handle `entry` shows `container`, as the handles of
-/// the containers an axes lists are.
-fn shows_container(entry: LegendHandle, container: Container) -> PyResult<bool> {
-    Ok(entry == LegendHandle::from(container))
-}
-
 /// The artists drawing the handle of each entry of `legend`, in entry
 /// order.
 fn entry_artists(legend: Legend) -> PyResult<Vec<Vec<RawHandle>>> {
@@ -54,6 +48,5 @@ fn entry_artists(legend: Legend) -> PyResult<Vec<Vec<RawHandle>>> {
 /// Registers the module's functions.
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("container_entry", container_entry)?;
-    module.add("shows_container", shows_container)?;
     module.add("entry_artists", entry_artists)
 }

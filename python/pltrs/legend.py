@@ -737,11 +737,8 @@ class Legend(Artist):
         return loc
 
     def _entry(self, handle, handler_map):
-        """The entry pltrs (Rust) draws for *handle*: its native handle,
-        the native handle the axes found it as, or a tuple entry."""
-        native = getattr(handle, "_legend_entry", None)
-        if native is not None:
-            return native
+        """The entry pltrs (Rust) draws for *handle*: its native handle, or
+        a tuple entry."""
         if isinstance(handle, Container):
             if getattr(handle, "_native", None) is not None:  # Of an axes.
                 return _legend.container_entry(handle._native)
@@ -1370,41 +1367,41 @@ def _get_legend_handles(axs, legend_handler_map=None):
                    **(legend_handler_map or {})}
     for ax in axs:
         listed = set()
-        # pltrs (Rust) lists the containers in this order: the next one is
-        # the first that is left.
-        containers = list(ax.containers)
-        for native, artist, label in _legend.candidates(ax._native):
+        # The containers of each Axes come after its artists, and pltrs
+        # (Rust) lists the artists of the parasites after those of *ax*.
+        hosted = [ax, *getattr(ax, "parasites", ())]
+        waiting = list(hosted)
+        for _, artist, label in _legend.candidates(ax._native):
             if artist is None:
-                yield _take_container(containers, native, label)
-                continue
+                continue  # A container, listed from `~.Axes.containers`.
             raw, kind = artist
             listed.add(_artist.id(raw))
-            yield from _handled(
-                _handles.wrap(raw, _ARTIST_CLASSES[kind], ax.figure), label,
-                handler_map)
-        # Texts are candidates too, which no default handler draws.
-        for raw in _text.axes_texts(ax._native):
-            text = _handles.wrap(raw, Text, ax.figure)
-            yield from _handled(text, text.get_label(), handler_map)
-        # The collections no default handler draws, which the candidates
-        # leave out, are warned of as the shown labels they cannot list.
-        for collection in ax.collections:
-            if (_artist.id(collection._native) not in listed
-                    and Legend.get_legend_handler(handler_map, collection) is None):
-                yield from _handled(collection, collection.get_label(), handler_map)
+            artist = _handles.wrap(raw, _ARTIST_CLASSES[kind], ax.figure)
+            while artist.axes in waiting[1:]:
+                yield from _container_handles(waiting.pop(0), handler_map)
+            yield from _handled(artist, label, handler_map)
+        for each in waiting:
+            yield from _container_handles(each, handler_map)
+        for each in hosted:
+            # Texts are candidates too, which no default handler draws.
+            for raw in _text.axes_texts(each._native):
+                text = _handles.wrap(raw, Text, ax.figure)
+                yield from _handled(text, text.get_label(), handler_map)
+            # The collections no default handler draws, which the candidates
+            # leave out, are warned of as the shown labels they cannot list.
+            for collection in each.collections:
+                if (_artist.id(collection._native) not in listed
+                        and Legend.get_legend_handler(handler_map, collection) is None):
+                    yield from _handled(collection, collection.get_label(), handler_map)
 
 
-def _take_container(containers, native, label):
-    """Take the container the legend handle *native* shows out of
-    *containers*, those of an Axes that are left (one standing for it,
-    labelled *label*, when the Axes has no such container object)."""
-    for index, container in enumerate(containers):
-        if (getattr(container, "_native", None) is not None
-                and _legend.shows_container(native, container._native)):
-            return containers.pop(index)
-    container = Container([], label=label)
-    container._legend_entry = native
-    return container
+def _container_handles(ax, handler_map):
+    """Yield the containers of *ax* that can be handles in a legend: those
+    in ``ax.containers`` now, which the program may change."""
+    for container in list(ax.containers):
+        label = container.get_label()
+        if label != '_nolegend_':
+            yield from _handled(container, label, handler_map)
 
 
 def _handled(handle, label, handler_map):

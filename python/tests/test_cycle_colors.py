@@ -1,12 +1,14 @@
 """Read the Python color that matches an artist's native RGBA value."""
 
+import gc
+
 from cycler import cycler
 import numpy as np
 import pytest
 
 import pltrs
 import pltrs.pyplot as plt
-from pltrs import colors
+from pltrs import _values, colors
 
 
 @pytest.fixture
@@ -38,13 +40,50 @@ def test_invalid_assignment_preserves_the_cycle(line):
     assert line.get_color() is original
 
 
-def test_replacing_the_cycle_validator_applies_to_the_next_read(line, monkeypatch):
+def test_replacing_rcparams_applies_to_the_next_read(line, monkeypatch):
+    params = pltrs.rcParams.copy()
+    params["axes.prop_cycle"] = cycler(color=["red"])
+    monkeypatch.setattr(pltrs, "rcParams", params)
+    assert line.get_color() == "red"
+
+
+@pytest.mark.parametrize("validators, key", [
+    (pltrs.rcParams.validate, "axes.prop_cycle"),
+    (pltrs.rcsetup._prop_validators, "color"),
+])
+def test_replaced_validators_run_on_the_next_read(line, monkeypatch, validators, key):
     def reject(cycle):
         raise ValueError("invalid cycle")
 
-    monkeypatch.setitem(pltrs.rcParams.validate, "axes.prop_cycle", reject)
+    monkeypatch.setitem(validators, key, reject)
     with pytest.raises(ValueError, match="invalid cycle"):
         line.get_color()
+
+
+def test_cycle_uses_the_current_color_converter(line, monkeypatch):
+    to_rgba = colors.to_rgba
+
+    def convert(color, alpha=None):
+        if color == (1, 0, 0):
+            raise ValueError("invalid red")
+        return to_rgba(color, alpha)
+
+    monkeypatch.setattr(colors, "to_rgba", convert)
+    with pytest.raises(ValueError, match="does not look like a color arg"):
+        line.get_color()
+
+
+def test_cycle_uses_the_current_by_key(line, monkeypatch):
+    cycle = pltrs.rcParams["axes.prop_cycle"]
+    monkeypatch.setattr(cycle, "by_key", cycler(color=["red"]).by_key)
+    assert line.get_color() == "red"
+
+
+def test_temporary_cycle_releases_its_index(line):
+    with pltrs.rc_context({"axes.prop_cycle": cycler(color=[(1, 0, 0, 1)])}):
+        assert line.get_color() == (1, 0, 0, 1)
+    gc.collect()
+    assert _values._rc_colors is None
 
 
 def test_cycle_key_changes_still_run_the_validator(line):

@@ -31,12 +31,16 @@ matplotlib answers:
   the property's own setter (`RegularPolygon.xy`).
 """
 
+import sys
 from typing import NamedTuple
+import weakref
 
 import numpy as np
 
 from . import colors, rcParams, rcsetup
 from ._native import rcsetup as _rcsetup
+
+_mpl = sys.modules[__package__]
 
 #: No value given (`given`'s default).
 NONE_GIVEN = object()
@@ -201,10 +205,34 @@ def prop_cycle(axes):
     """The property cycle of *axes*: the one set on it, else
     ``axes.prop_cycle``'s."""
     cycle = _axes_cycle(axes)
-    return rcParams['axes.prop_cycle'] if cycle is None else cycle
+    return _mpl.rcParams['axes.prop_cycle'] if cycle is None else cycle
 
 
 _rc_colors = None
+_cycle_validator = rcsetup.validate_cycler
+_color_validator = rcsetup._prop_validators["color"]
+_to_rgba = colors.to_rgba
+_by_key = rcsetup.Cycler.by_key
+
+
+def _plain_rc_cycle():
+    # A program can replace the settings or the functions that read them.
+    # In that case run the replacements on every read.
+    if (_mpl.rcParams is rcParams
+            and rcParams.validate.get("axes.prop_cycle") is _cycle_validator
+            and rcsetup._prop_validators.get("color") is _color_validator
+            and colors.to_rgba is _to_rgba):
+        cycle = rcParams._given.get("axes.prop_cycle", (None,))[0]
+        if (type(cycle) is rcsetup.Cycler and rcsetup.Cycler.by_key is _by_key
+                and "by_key" not in cycle.__dict__):
+            return cycle
+
+
+def _forget_palette(ref):
+    # Release the index when a temporary cycle goes out of scope.
+    global _rc_colors
+    if _rc_colors is not None and _rc_colors[1] is ref:
+        _rc_colors = None
 
 
 def _same_palette(cycle, palette):
@@ -228,14 +256,13 @@ def cycle_color(axes, native):
     default for none."""
     global _rc_colors
     generation = given = None
-    if (type(native) is tuple and len(native) == 4 and _axes_cycle(axes) is None
-            and rcParams.validate.get("axes.prop_cycle") is rcsetup.validate_cycler):
-        given = rcParams._given.get("axes.prop_cycle", (None,))[0]
-    if type(given) is rcsetup.Cycler:
+    if type(native) is tuple and len(native) == 4 and _axes_cycle(axes) is None:
+        given = _plain_rc_cycle()
+    if given is not None:
         generation = _rcsetup.generation()
         cached = _rc_colors
         if cached is not None and cached[0] == generation:
-            _, palette, lookup = cached
+            _, _, palette, lookup = cached
             if _same_palette(given, palette):
                 return lookup.get(native, NONE_GIVEN)
         _rc_colors = None
@@ -249,7 +276,7 @@ def cycle_color(axes, native):
         lookup = {}
         for color in palette:
             lookup.setdefault(colors.to_rgba(color), color)
-        _rc_colors = generation, palette, lookup
+        _rc_colors = generation, weakref.ref(cycle, _forget_palette), palette, lookup
         return lookup.get(native, NONE_GIVEN)
 
     for color in palette:

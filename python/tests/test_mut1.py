@@ -246,6 +246,46 @@ def test_an_image_follows_its_array_and_its_extent():
     assert image.get_extent() == [0, 2.0, 0, 3]
 
 
+def test_an_image_releases_its_old_array_when_the_data_changes():
+    import gc
+    import weakref
+
+    from pltrs.backend_bases import MouseEvent
+
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(9.0).reshape(3, 3), interpolation="nearest")
+    fig.canvas.draw()
+    center = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 1)))
+    seen = []
+
+    def released(ref):
+        seen.append(("released", image.stale, image.get_cursor_data(center)))
+
+    old = weakref.ref(image.get_array(), released)
+    image.stale_callback = lambda artist, value: seen.append(("stale", value))
+    with pytest.raises(TypeError, match="Invalid shape"):
+        image.set_data(np.zeros((3, 3, 2)))
+    assert old() is image.get_array()
+
+    frame = np.ma.array(np.arange(30.0).reshape(5, 6))[:, ::-2]
+    frame[0, 0] = np.ma.masked
+    frame[0, 1] = np.nan
+    frame[0, 2] = np.inf
+    image.set_data(frame)
+    gc.collect()
+    assert old() is None
+    # The center moved from row 1 to row 2 before the image went stale.
+    assert seen == [("released", False, 15), ("stale", True)]
+    before = pixels(fig)
+    event = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 0)))
+    assert image.get_cursor_data(event) is np.ma.masked
+    data = image.get_array()
+    assert data.mask[0].all()
+    data[0, 1] = 4
+    assert image.get_cursor_data(event) == 4
+    assert (pixels(fig) != before).any()
+
+
 def test_artists_follow_the_transform_they_were_given():
     fig, ax = small_axes()
     turn = transforms.Affine2D()
@@ -743,7 +783,12 @@ def test_a_setter_between_a_change_and_a_draw_leaves_the_change():
 
 @pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
 def test_setting_styles_of_a_scatter_whose_offsets_are_held_compares_nothing():
+    import gc
+
     from pltrs import _own_state
+
+    # Release figures with stale callbacks before counting native calls.
+    gc.collect()
 
     fig, ax = small_axes()
     points = ax.scatter(np.arange(50.0), np.arange(50.0))

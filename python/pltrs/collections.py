@@ -2338,6 +2338,10 @@ class LineCollection(Collection):
     get_colors = get_color  # for compatibility with old versions
 
 
+_GET_SEGMENTS = LineCollection.get_segments
+_GET_PATHS = Collection.get_paths
+
+
 class EventCollection(LineCollection):
     """
     A collection of locations along a single axis at which an "event" occurred.
@@ -2482,12 +2486,28 @@ class EventCollection(LineCollection):
         if is_horizontal != self.is_horizontal():
             self.switch_orientation()
 
+    def _event_segments(self):
+        """Return copies of the segments for the line offset and length checks."""
+        state = self.__dict__
+        if (type(self) is EventCollection
+                and EventCollection.get_segments is _GET_SEGMENTS
+                and EventCollection.get_paths is _GET_PATHS
+                and "get_segments" not in state and "get_paths" not in state
+                and "paths" not in state.get(_OWN, ())
+                and "paths" not in state.get("_given_values", ())):
+            # Path cleanup leaves two finite points without codes unchanged.
+            # Use the native copies without registering paths for edits.
+            paths = _collections.get_paths(self._native)
+            if all(codes is None and len(vertices) == 2 for vertices, codes in paths):
+                segments = [vertices for vertices, _ in paths]
+                if np.isfinite(segments).all():
+                    return segments
+        return self.get_segments()
+
     def _place_lines(self, lineoffset, linelength):
-        """Compute the ends of the event lines at *lineoffset* and of
-        *linelength*, as matplotlib does on each segment: failing as it does
-        on what is no number, or a segment of no two vertices."""
+        """Check the arithmetic and indexing before Rust moves the lines."""
         pos = 1 if self.is_horizontal() else 0
-        for segment in self.get_segments():
+        for segment in self._event_segments():
             segment[0, pos] = lineoffset + linelength / 2.
             segment[1, pos] = lineoffset - linelength / 2.
 

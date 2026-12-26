@@ -367,6 +367,52 @@ def test_a_cell_taken_out_of_the_dict_of_cells_leaves_its_table():
     assert sorted(table.get_celld()) == [(1, 0), (1, 1)]
 
 
+def test_table_children_follow_insertion_order_after_individual_lookups():
+    _, ax = small_axes()
+    table = ax.table([["a", "b"]], colLabels=["A", "B"], rowLabels=["row"])
+    row = table[1, -1]
+    header = table[0, 0]
+    children = table.get_children()
+    assert children == [table[1, 0], table[1, 1], header, table[0, 1], row]
+    children.clear()
+    assert len(table.get_children()) == 5
+    added = table.add_cell(-2, 0, 1, 1, text="new")
+    replaced = table.add_cell(1, 0, 1, 1, text="replacement")
+    assert table.get_children() == [replaced, table[1, 1], header, table[0, 1], row, added]
+
+
+def test_a_stale_callback_sees_the_new_cell_after_a_dict_edit():
+    _, ax = small_axes()
+    table = ax.table([["a", "b"]])
+    cells = table.get_celld()
+    counts = []
+    table.stale_callback = lambda tab, stale: counts.append(len(tab.get_children()))
+    del cells[0, 1]
+    table.add_cell(1, 0, 1, 1, text="c")
+    assert counts[-1] == 2
+
+
+def test_table_children_follow_edits_to_the_cell_dict():
+    from pltrs.table import Cell
+
+    _, ax = small_axes()
+    table = ax.table([["a", "b", "c"]])
+    a, b, c = table.get_children()
+    cells = table.get_celld()
+    del cells[0, 1]
+    cells[1, 0] = added = Cell((0, 0), 1, 1, text="d")
+    assert table.get_children() == [a, c, added]
+    assert table.get_celld() is cells
+    cells[0, 1] = b
+    assert table.get_children() == [a, c, added, b]
+    cells.pop((0, 0))
+    restored = pickle.loads(pickle.dumps(table))
+    assert [cell.get_text().get_text() for cell in restored.get_children()] == ["c", "d", "b"]
+    assert restored.get_children() == list(restored.get_celld().values())
+    cells.clear()
+    assert table.get_children() == []
+
+
 @pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
 def test_what_the_package_reads_itself_is_kept_by_nobody():
     from pltrs import _own_state

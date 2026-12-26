@@ -129,6 +129,8 @@ class _Cells(dict):
     def __init__(self, table):
         super().__init__()
         self._table = table
+        self._ordered = False
+        self._adding = 0
 
     def __reduce__(self):
         # Made for its table again, which looks its cells up anew.
@@ -142,11 +144,28 @@ class _Cells(dict):
         table holds."""
         super().__setitem__(position, cell)
 
+    def _put(self, row, col, cell):
+        # A stale callback can read the table before put_cell returns.
+        # It can also add another cell.
+        self._adding += 1
+        try:
+            _table.put_cell(self._table._native, int(row), int(col), cell._ref())
+        finally:
+            self._adding -= 1
+            self._ordered = False
+
     def _complete(self):
         """Look every cell of the table up, in the table's order."""
+        if self._ordered and not self._adding:
+            # Apply edits to the dict from get_celld. Deletions preserve
+            # order. Table.__setitem__ can add a native cell.
+            _artist.touch(self._table._native)
+            if self._ordered:
+                return
         keys = _table.cell_keys(self._table._native)
         cells = {key: dict.get(self, key) for key in keys}
         if list(dict.keys(self))[:len(keys)] == keys and None not in cells.values():
+            self._ordered = True
             return
         for key, cell in cells.items():
             if cell is None:
@@ -157,6 +176,7 @@ class _Cells(dict):
         dict.clear(self)
         dict.update(self, cells)
         dict.update(self, others)
+        self._ordered = True
 
     def __iter__(self):
         self._complete()
@@ -976,7 +996,7 @@ class Table(Artist):
             _unusable.keep(self, "cells", self._kept_cells, self._align_cells)
             self.stale = True
             return
-        _table.put_cell(self._native, int(row), int(col), cell._ref())
+        self._cells._put(row, col, cell)
         cell._table = self
         cell._key = (row, col)
         # The cell takes the table's transform, as matplotlib's
@@ -1044,7 +1064,7 @@ class Table(Artist):
 
     def get_children(self):
         """Return the Artists contained by the table."""
-        return list(_read_celld(self).values())
+        return list(self._cells.values())
 
     def contains(self, mouseevent):
         # docstring inherited
@@ -1170,7 +1190,7 @@ def _read_celld(table):
 
 def _celld_key(celld):
     """Which cells *celld* holds, and where."""
-    return tuple((position, id(cell)) for position, cell in celld.items())
+    return tuple(celld), tuple(map(id, celld.values()))
 
 
 def _take_celld(table, celld):

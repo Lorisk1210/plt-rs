@@ -93,8 +93,20 @@ class LabelsMixin:
         list of `.Annotation`
             A list of `.Annotation` instances for the labels.
         """
-        if takes_any_from_program(type(self), ('annotate',)):
-            # matplotlib's makes what it plots through it.
+        bars = len(container.patches)
+        values = container.datavalues
+        if labels is not None:
+            labels = list(labels)
+        # A None label calls the formatter for just that bar. Keep integer
+        # values outside the exact range of a double in their original dtype.
+        if (takes_any_from_program(type(self), ('annotate',))
+                or container._native is None
+                or not isinstance(values, np.ndarray) or values.shape != (bars,)
+                or values.dtype.kind not in "biuf"
+                or (values.dtype.kind in "iu" and values.itemsize == 8 and bars
+                    and (values.max() > 2**53 or values.min() < -2**53))
+                or (labels is not None and
+                    (len(labels) > bars or any(label is None for label in labels)))):
             return _composed_reference.bar_label(self, container, labels, fmt=fmt,
                 label_type=label_type, padding=padding, **kwargs)
         from ...text import Annotation
@@ -105,7 +117,6 @@ class LabelsMixin:
         _api.check_in_list(['edge', 'center'], label_type=label_type)
         if not isinstance(fmt, str) and not callable(fmt):
             raise TypeError("fmt must be a str or callable")
-        bars = len(container.patches)
         if np.iterable(padding):
             padding = np.asarray(padding)
             if len(padding) != bars:
@@ -118,14 +129,12 @@ class LabelsMixin:
                 _ = 1 * padding
             given = [padding]
         labels = [] if labels is None else [str(label) for label in labels]
-        if isinstance(container.datavalues, np.ndarray):
-            # matplotlib hands *fmt* the bars' values, items of their array.
-            fmt = _values.numpy_argument(fmt, container.datavalues.dtype)
+        fmt = _values.numpy_argument(fmt, values.dtype)
         vertical = container.orientation != "horizontal"
         annotations = []
         for native, pad in zip(
-                _plotting.bar_label(self._native, container._native, labels, fmt,
-                                    label_type, [float(p) for p in given]),
+                _plotting.bar_label(self._native, (container._native, np.asarray(values, float)),
+                                    labels, fmt, label_type, [float(p) for p in given]),
                 itertools.cycle(given)):
             annotation = wrap(self, native, Annotation)
             annotation._init_annotation(

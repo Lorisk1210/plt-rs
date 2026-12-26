@@ -11,6 +11,13 @@ onto the canvas for blitting (``Figure.draw_artist``).
 
 from . import _handles, cbook
 from ._native import figure as _figure
+from .axes import Axes
+
+
+def _current_axes(figure):
+    """Return the current Axes without creating a subplot."""
+    root = figure.get_figure(root=True)
+    return _handles.wrap(_figure.current_axes(root._native), Axes, root)
 
 
 class InteractionMixin:
@@ -36,11 +43,7 @@ class InteractionMixin:
 
     def sca(self, a):
         """Set the current Axes to be *a* and return *a*."""
-        root = self.get_figure(root=True)
-        if a not in root.axes:
-            # matplotlib's stack of the figure's Axes holds those added.
-            raise ValueError("Axes has not been added yet")
-        _figure.sca(root._native, a._native)
+        self._axstack.bubble(a)
         self._axes_changed()
         return a
 
@@ -54,9 +57,7 @@ class InteractionMixin:
         whether there is currently a Figure on the pyplot figure stack, check
         whether `.pyplot.get_fignums()` is empty.)
         """
-        from .axes import Axes
-        root = self.get_figure(root=True)
-        ax = _handles.wrap(_figure.current_axes(root._native), Axes, root)
+        ax = _current_axes(self)
         return ax if ax is not None else self.add_subplot()
 
     def _axes_removed(self, ax):

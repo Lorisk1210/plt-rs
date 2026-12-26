@@ -17,7 +17,7 @@ import weakref
 
 import numpy as np
 
-from . import _api, _gridspec_kept, _lazy_imports, _pylab_helpers, rcParams
+from . import _api, _gridspec_kept, _lazy_imports, _own_state, _pylab_helpers, rcParams
 from ._api import UNSET as _UNSET
 from ._native import figure_layout as _figure_layout, gridspec as _gridspec
 from ._program_classes import takes_from_program
@@ -115,6 +115,29 @@ class GridSpecBase:
         """Hold the native grid *native* (and register this grid)."""
         self._native = native
         _GRIDSPECS.add(self)
+        if self.__dict__.get("_shared_ratios"):
+            self._follow_ratios()
+
+    def _follow_ratios(self):
+        """Check sequences the caller can change before the next layout."""
+        self._shared_ratios = True
+        root = getattr(self.__dict__.get("figure"), "_figure", None)
+        if root is not None and "_native" in self.__dict__:
+            _own_state.follow(self, root)
+
+    def _take_changed_in_place(self):
+        """Give the native grid the current ratios, including its parent's."""
+        parent = self.__dict__.get("_subplot_spec")
+        if parent is not None:
+            parent.get_gridspec()._take_changed_in_place()
+        if not self.__dict__.get("_shared_ratios"):
+            return
+        widths, heights = _gridspec.ratios(self._native)
+        for values, old, setter in (
+                (self._col_width_ratios, widths, _gridspec.set_width_ratios),
+                (self._row_height_ratios, heights, _gridspec.set_height_ratios)):
+            if _gridspec_kept.holds_ratios(values) and list(values) != old:
+                setter(self._native, [float(value) for value in values])
 
     @property
     def _native(self):
@@ -213,6 +236,8 @@ class GridSpecBase:
         elif len(width_ratios) != self._ncols:
             raise ValueError('Expected the given number of width ratios to '
                              'match the number of columns of the grid')
+        elif not isinstance(width_ratios, tuple):
+            self._follow_ratios()
         self._col_width_ratios = width_ratios
         native = self.__dict__.get("_native")
         if native is not None and _gridspec_kept.holds_ratios(width_ratios):
@@ -233,6 +258,8 @@ class GridSpecBase:
         elif len(height_ratios) != self._nrows:
             raise ValueError('Expected the given number of height ratios to '
                              'match the number of rows of the grid')
+        elif not isinstance(height_ratios, tuple):
+            self._follow_ratios()
         self._row_height_ratios = height_ratios
         native = self.__dict__.get("_native")
         if native is not None and _gridspec_kept.holds_ratios(height_ratios):
@@ -244,6 +271,7 @@ class GridSpecBase:
 
         This is *None* if no width ratios have been set explicitly.
         """
+        self._follow_ratios()
         return self._col_width_ratios
 
     def get_height_ratios(self):
@@ -252,6 +280,7 @@ class GridSpecBase:
 
         This is *None* if no height ratios have been set explicitly.
         """
+        self._follow_ratios()
         return self._row_height_ratios
 
     def get_subplot_params(self, figure=None):
@@ -276,6 +305,7 @@ class GridSpecBase:
         """
         if _gridspec_kept.in_python(self, fig):
             return _gridspec_kept.grid_positions(self, fig)
+        self._take_changed_in_place()
         return _gridspec.grid_positions(self._native, self._params_of(fig))
 
     @staticmethod
@@ -523,18 +553,11 @@ class GridSpec(GridSpecBase):
         for key, value in given.items():
             if value is not _UNSET:
                 setattr(self, key, value)
-        overrides = _gridspec.overrides(self._native)
         for manager in _pylab_helpers.Gcf.figs.values():
-            figure = manager.canvas.figure
-            placed = [ax for ax in figure.axes
-                      if ax.get_subplotspec() is not None
-                      and ax.get_subplotspec().get_topmost_subplotspec()
-                      .get_gridspec() is self]
-            if placed:
-                # Placed again as matplotlib places them, which fails on
-                # the values pltrs (Rust) cannot hold.
-                _gridspec_kept.check_positions(placed)
-                _gridspec.update(self._native, figure._native, overrides)
+            for ax in manager.canvas.figure.axes:
+                spec = ax.get_subplotspec()
+                if spec is not None and spec.get_topmost_subplotspec().get_gridspec() == self:
+                    ax.set_subplotspec(spec)
 
     def get_subplot_params(self, figure=None):
         """
@@ -719,6 +742,7 @@ class SubplotSpec:
         columns between its two cells, whichever comes first, as
         matplotlib's `get_position` places it."""
         gridspec = self._gridspec
+        gridspec._take_changed_in_place()
         if takes_from_program(type(gridspec), "get_subplot_params"):
             # The margins and spacing the grid's class of the program's
             # gives now, which place what is added on the block as
@@ -993,11 +1017,17 @@ class SubplotParams:
                 kept.pop(key, None)
             else:
                 kept[key] = value
-        figure_native = _FIGURE_OF_PARAMS.get(self)
-        if figure_native is not None:
-            # The parameters of a figure, which pltrs (Rust) holds.
+        owner = _FIGURE_OF_PARAMS.get(self)
+        if owner is not None and (figure := owner()) is not None:
+            # Frames share the parameters. Only subplots_adjust moves axes.
             from ._native import figure as _figure
-            _figure.subplots_adjust(figure_native, _gridspec_kept.held(values))
+            overrides = _gridspec_kept.held(values)
+            pending = [figure]
+            while pending:
+                frame = pending.pop()
+                _figure.set_subplot_params(frame._native, overrides)
+                pending.extend(sub for sub in frame.subfigs
+                               if "_subplotpars" not in vars(sub))
 
     def reset(self):
         """Restore the subplot positioning parameters to the default rcParams values"""
@@ -1009,24 +1039,23 @@ class SubplotParams:
         return {key: getattr(self, key) for key in _KEYS}
 
 
-#: The figure (its native handle) of each `SubplotParams` a figure gives
-#: as its `.Figure.subplotpars`.
+#: The figure that owns each set of subplot parameters.
 _FIGURE_OF_PARAMS = weakref.WeakKeyDictionary()
 
 
-def _figure_subplotpars(figure_native, params=None):
+def _figure_subplotpars(figure, params=None):
     """
-    The `SubplotParams` of the figure *figure_native*: *params*, the
+    The `SubplotParams` of *figure*: *params*, the
     object the figure gave before or was made with (a new one for None),
     with the parameters pltrs (Rust) holds for the figure now. Its
     `~.SubplotParams.update` gives the figure its changes.
     """
     if params is None:
         params = SubplotParams.__new__(SubplotParams)
-    _FIGURE_OF_PARAMS[params] = figure_native
+    _FIGURE_OF_PARAMS[params] = weakref.ref(figure)
     given = params.__dict__.get("_given", {})
     unheld = params.__dict__.get("_kept", {})
-    for key, value in zip(_KEYS, _gridspec.figure_params(figure_native)):
+    for key, value in zip(_KEYS, _gridspec.figure_params(figure._native)):
         if key in unheld:
             # A value pltrs (Rust) cannot hold reads back as given.
             setattr(params, key, unheld[key])
@@ -1038,20 +1067,20 @@ def _figure_subplotpars(figure_native, params=None):
     return params
 
 
-def _assign_figure_subplotpars(figure_native, params, previous):
+def _assign_figure_subplotpars(figure, params, previous):
     """
-    *params* made the `SubplotParams` of the (sub)figure *figure_native*
+    *params* made the `SubplotParams` of the (sub)figure *figure*
     in place of *previous* (``fig.subplotpars = params``), as matplotlib's
     figure keeps the object: the subplots added after and the next
     `~.Figure.subplots_adjust` take its parameters, those placed so far
     stay where they are, and *previous* is the figure's no more.
     """
     from ._native import figure as _figure
-    _figure.set_subplot_params(figure_native, _gridspec_kept.held(
+    _figure.set_subplot_params(figure._native, _gridspec_kept.held(
         tuple(getattr(params, key) for key in _KEYS)))
     if previous is not None and previous is not params:
         _FIGURE_OF_PARAMS.pop(previous, None)
-    return _figure_subplotpars(figure_native, params)
+    return _figure_subplotpars(figure, params)
 
 
 # What matplotlib's module also has from its imports, which programs

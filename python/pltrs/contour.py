@@ -1414,8 +1414,9 @@ class ContourSet(ContourLabeler, mcoll.Collection):
             # maps the contour values again, which fails for limits the
             # norm cannot take.
             self.norm.autoscale_None(self.levels)
-            _contour.set_mapping(self._contour, self.cmap, self.norm,
-                                 self._norm_replaced())
+            # Draws fail for these limits too, so hand them on before the
+            # values are mapped.
+            self._mapping_changed()
             self._mapped = self._native_array()
             self.to_rgba(self._mapped)
             self._mapped_at_draw = _artist.draw_count(self._native)
@@ -1427,10 +1428,10 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         super(mcoll.Collection, self).changed()
 
     def _mapping_changed(self):
-        # docstring inherited: `changed` hands pltrs (Rust) the mapping of
-        # the contour set itself (``_contour.set_mapping``), the explicit
-        # colours' `.NoNorm` included, not that of a plain collection.
-        pass
+        # docstring inherited
+        if hasattr(self, "_contour"):
+            _contour.set_mapping(self._contour, self.cmap, self.norm,
+                                 self._norm_replaced())
 
     alpha = property(lambda self: self.get_alpha())
     linestyles = property(lambda self: self.__dict__.get("_orig_linestyles"))

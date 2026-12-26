@@ -158,8 +158,8 @@ def split_de_casteljau(beta, t):
         return left_beta, right_beta
     given, beta = beta, np.asarray(beta, float)
     left, right = _bezier.split_de_casteljau(beta.reshape((len(beta), -1)), t)
-    # Lists of control points, as matplotlib's.
-    return _as_given(given, left, right)
+    # Only the native call needs a flat row for each control point.
+    return _as_given(given, left.reshape(beta.shape), right.reshape(beta.shape))
 
 
 def _de_casteljau1(beta, t):
@@ -270,6 +270,15 @@ class BezierSegment:
         # extrema, and fail to expand it into a polynomial.
         self._native = _bezier.segment(self._floats) if self._N else None
 
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        del state["_native"]
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._native = _bezier.segment(self._floats) if self._N else None
+
     def __call__(self, t):
         """
         Evaluate the Bézier curve at point(s) *t* in [0, 1].
@@ -355,7 +364,9 @@ class BezierSegment:
             # numpy's error, which matplotlib's binomials meet first.
             raise ValueError('cannot call `vectorize` on size 0 inputs '
                              'unless `otypes` is set')
-        return _bezier.segment_coefficients(self._native)
+        # Evaluation keeps the original points. The polynomial and its
+        # extrema use the current control points.
+        return _bezier.segment_coefficients(_bezier.segment(self.control_points))
 
     def axis_aligned_extrema(self):
         """
@@ -375,7 +386,7 @@ class BezierSegment:
         """
         if self._native is None:
             return np.array([]), np.array([])
-        return _bezier.segment_extrema(self._native)
+        return _bezier.segment_extrema(_bezier.segment(self.control_points))
 
 
 def split_bezier_intersecting_with_closedpath(
@@ -417,7 +428,10 @@ def split_path_inout(path, inside, tolerance=0.01, reorder_inout=False):
     False.
     """
     from .path import Path
-    if _plain(tolerance):
+    # The native split uses default simplification for paths of 128 or
+    # more vertices. Use the path's iterator when its settings can differ.
+    if (type(path) is Path and len(path) < 128 and not path.should_simplify
+            and _plain(tolerance)):
         # matplotlib takes the path's first segment first (none: a path of
         # no finite point stops the iteration).
         next(path.iter_segments())

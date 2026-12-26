@@ -181,8 +181,8 @@ impl Axes {
     ///
     /// When x, y and the values differ in length, the grid size is zero or
     /// makes more than [`MAX_HEXAGONS`] hexagons, the extent is inverted,
-    /// log binning meets non-positive data, or the colormap options are
-    /// invalid.
+    /// log binning meets non-positive data, a minimum or maximum has no
+    /// values to reduce, or the colormap options are invalid.
     pub fn hexbin(
         &self,
         x: impl IntoIterator<Item: Number>,
@@ -217,12 +217,15 @@ impl Axes {
             weights.as_deref(),
             &options.reduce,
             options.mincnt,
-        );
+        )?;
         let (offsets, kept): (Vec<Point>, Vec<f64>) = (0..lattice.len())
             .filter(|&k| !accum[k].is_nan())
             .map(|k| (lattice.centre(k), accum[k]))
             .unzip();
 
+        if kept.is_empty() && matches!(options.bins, Some(HexBins::Count(_))) {
+            return Err(ImageError::EmptyHexbinRange);
+        }
         let (colorizer, accum) = binned(options.colorizer, options.bins, kept);
         let marginal_norm = colorizer.norm.clone();
         let mut mappable = colorizer.into_mappable(&crate::rc::params())?;
@@ -476,6 +479,39 @@ mod tests {
             ..HexbinOptions::default()
         };
         assert!(ax.hexbin(&[0.0], &[1.0], log).is_err());
+    }
+
+    #[test]
+    fn hexbin_rejects_extrema_of_empty_sets() {
+        let ax = Figure::new().subplot();
+        let draw = |reduce, mincnt, bins| {
+            ax.hexbin(
+                [1.0],
+                [2.0],
+                HexbinOptions {
+                    gridsize: HexGridSize::Count(2),
+                    values: Some(vec![1.0]),
+                    reduce,
+                    mincnt: Some(mincnt),
+                    bins,
+                    ..HexbinOptions::default()
+                },
+            )
+        };
+        assert_eq!(
+            draw(HexReduce::Max, 0, None).err(),
+            Some(ImageError::EmptyHexagon("maximum"))
+        );
+        assert_eq!(
+            draw(HexReduce::Min, 0, None).err(),
+            Some(ImageError::EmptyHexagon("minimum"))
+        );
+        assert_eq!(
+            draw(HexReduce::Mean, 2, Some(HexBins::Count(3))).err(),
+            Some(ImageError::EmptyHexbinRange)
+        );
+        assert_eq!(draw(HexReduce::Max, 1, None).unwrap().offsets().len(), 1);
+        assert_eq!(draw(HexReduce::Sum, 0, None).unwrap().offsets().len(), 8);
     }
 
     #[test]

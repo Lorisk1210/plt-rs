@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use pltrs_font::{Autohinter, Face, FontError, GlyphId, Hinting, KerningMode, Size, face_count};
 
+use crate::binding::new_dict;
 use crate::binding::prelude::*;
 use glyphs::LoadSize;
 
@@ -57,15 +58,6 @@ impl FaceData {
     }
 }
 
-/// A scan of the font catalogue can read one map per face. Keep a
-/// dictionary only if a caller reads the same map again.
-#[derive(Debug)]
-enum CharmapCache {
-    Unread,
-    ReadOnce,
-    Cached(Owned),
-}
-
 /// An `FT2Font`: a face, its fallbacks, the size and transform glyphs are
 /// loaded at, and the glyphs loaded so far.
 #[derive(Debug)]
@@ -76,7 +68,6 @@ pub(super) struct Ft2Font {
     /// The active character map (`set_charmap`); `None` is `FreeType`'s
     /// default choice.
     charmap: Option<usize>,
-    charmap_cache: CharmapCache,
     /// `set_size(ptsize, dpi)`; `None` before any call, while `FreeType`
     /// loads glyphs unscaled ("undefined scale means no scale"): in font
     /// units, unhinted.
@@ -102,12 +93,6 @@ fn ft_error(what: &str, err: &FontError) -> PyErr {
 }
 
 impl Ft2Font {
-    /// Activate a validated map and discard the previous map's dictionary.
-    fn set_charmap(&mut self, index: usize) {
-        self.charmap = Some(index);
-        self.charmap_cache = CharmapCache::Unread;
-    }
-
     /// The face with the active character map selected.
     fn face(&self) -> PyResult<Face<'_>> {
         let mut face = self.face.face()?;
@@ -213,7 +198,6 @@ fn open_face(data: Arc<[u8]>, face_index: i64, fallbacks: &[Native<Ft2Font>]) ->
             })
             .collect(),
         charmap: None,
-        charmap_cache: CharmapCache::Unread,
         size: None,
         transform: ([[0x10000, 0], [0, 0x10000]], [0, 0]),
         kerning_factor: 0,
@@ -341,7 +325,7 @@ fn set_charmap(font: Native<Ft2Font>, index: i64) -> PyResult<()> {
         .ok()
         .filter(|&index| index < count)
         .ok_or_else(|| PyErr::runtime_error("i exceeds the available number of char maps"))?;
-    font.set_charmap(index);
+    font.charmap = Some(index);
     Ok(())
 }
 
@@ -378,48 +362,19 @@ fn select_charmap(font: Native<Ft2Font>, encoding: u32) -> PyResult<()> {
             "FT_Select_Charmap (ft2font.cpp line 280) failed with error 0x06: invalid argument",
         )
     })?;
-    font.set_charmap(index);
+    font.charmap = Some(index);
     Ok(())
 }
 
-/// `get_charmap()`: every character code of the active map with its
-/// glyph.
-fn get_charmap(handle: Native<Ft2Font>) -> PyResult<Owned> {
-    // Keep less than 1 MiB per face on 64-bit CPython. A map such as
-    // Last Resort's can cover more than a million character codes.
-    const MAX_CACHED_ENTRIES: usize = 8192;
-
+/// `get_charmap()`: a dict of every character code of the active map with
+/// its glyph.
+fn get_charmap(font: Native<Ft2Font>) -> PyResult<Owned> {
+    let mappings = font.borrow().face()?.mappings();
     Python::with_gil(|py| {
-        let font = handle.borrow();
-        let repeated = match &font.charmap_cache {
-            CharmapCache::Unread => false,
-            CharmapCache::ReadOnce => true,
-            CharmapCache::Cached(dict) => {
-                let dict = dict.bind(py);
-                drop(font);
-                return Ok(dict.call_method("copy", &[])?.unbind());
-            }
-        };
-        let selected = font.charmap;
-        let mappings = font.face()?.mappings();
-        drop(font);
-
-        let dict = crate::binding::new_dict(py)?;
-        for &(code, glyph) in &mappings {
+        let dict = new_dict(py)?;
+        for (code, glyph) in mappings {
             if glyph != GlyphId::NOTDEF {
                 dict.set_item(code, glyph.0)?;
-            }
-        }
-        if mappings.len() <= MAX_CACHED_ENTRIES {
-            let cache = if repeated {
-                CharmapCache::Cached(dict.call_method("copy", &[])?.unbind())
-            } else {
-                CharmapCache::ReadOnce
-            };
-            // Python may have run a finalizer that selected another map.
-            let mut font = handle.borrow_mut();
-            if font.charmap == selected {
-                font.charmap_cache = cache;
             }
         }
         Ok(dict.unbind())
@@ -569,32 +524,4 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     glyphs::register(module)?;
     layout::register(module)?;
     bitmaps::register(module)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::binding::testing::{extension, with_python};
-
-    #[test]
-    fn only_a_second_read_keeps_the_charmap() {
-        with_python(|py| {
-            extension(py);
-            let data = pltrs_font::bundled_font_data("DejaVuSans.ttf").unwrap();
-            let font = open_face(data.into(), 0, &[]).unwrap().into_py(py).unwrap();
-            let handle = || font.extract::<Native<Ft2Font>>().unwrap();
-            let cached = || matches!(handle().borrow().charmap_cache, CharmapCache::Cached(_));
-
-            for index in [4, 2] {
-                set_charmap(handle(), index).unwrap();
-                assert!(!cached());
-                get_charmap(handle()).unwrap();
-                assert!(!cached());
-                get_charmap(handle()).unwrap();
-                assert!(cached());
-                assert!(select_charmap(handle(), 0).is_err());
-                assert!(cached());
-            }
-        });
-    }
 }

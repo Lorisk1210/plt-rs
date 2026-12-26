@@ -105,7 +105,7 @@ pub fn percentile(values: &[f64], p: f64) -> Result<f64, StatsError> {
     Ok(percentiles(values, &[p])?[0])
 }
 
-/// Several percentiles of the same data (sorting once).
+/// Several percentiles of the same data, in the order given.
 pub fn percentiles(values: &[f64], ps: &[f64]) -> Result<Vec<f64>, StatsError> {
     let qs = ps
         .iter()
@@ -204,14 +204,21 @@ fn ranked_without_nan(values: &[f64], ranks: &[usize]) -> Option<Vec<f64>> {
     ranks.sort_unstable();
     ranks.dedup();
     let mut ranked = values.to_vec();
-    // Each selection leaves the larger values after the rank, among which
-    // the next, larger rank is selected.
-    let mut start = 0;
-    for rank in ranks {
-        ranked[start..].select_nth_unstable_by(rank - start, f64::total_cmp);
-        start = rank + 1;
-    }
+    select_ranks(&mut ranked, &ranks, 0);
     Some(ranked)
+}
+
+/// Moves the values of the ascending `ranks` to their places in `values`,
+/// which holds the ranks from `start` on. The middle rank goes first: it
+/// leaves the smaller ranks among the values before it and the larger ones
+/// among those after it.
+fn select_ranks(values: &mut [f64], ranks: &[usize], start: usize) {
+    let middle = ranks.len() / 2;
+    if let Some(&rank) = ranks.get(middle) {
+        let (below, _, above) = values.select_nth_unstable_by(rank - start, f64::total_cmp);
+        select_ranks(below, &ranks[..middle], start);
+        select_ranks(above, &ranks[middle + 1..], rank + 1);
+    }
 }
 
 #[cfg(test)]
@@ -269,6 +276,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn many_percentiles_are_each_the_one_asked_alone() {
+        let values = [3.0, -0.0, 0.0, -2.0, 1.0, f64::INFINITY].repeat(41);
+        let mut ps: Vec<f64> = (0..=1000).rev().map(|i| f64::from(i) / 10.0).collect();
+        ps.extend([50.0, 30.0, 50.0]);
+        let together = percentiles(&values, &ps).unwrap();
+        assert_eq!(together.len(), ps.len());
+        for (value, p) in together.into_iter().zip(ps) {
+            let alone = percentile(&values, p).unwrap();
+            assert_eq!(value.to_bits(), alone.to_bits(), "percentile {p}");
+        }
+        assert_eq!(percentiles(&values, &[]), Ok(vec![]));
     }
 
     #[test]

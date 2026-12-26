@@ -16,6 +16,8 @@ use super::gil::Python;
 use super::object::{Bound, Owned};
 use crate::ffi;
 
+mod half;
+
 /// One number read from a buffer, before it becomes an [`Element`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Scalar {
@@ -43,6 +45,11 @@ pub(crate) trait Element: Copy + 'static {
     /// The value of its own little-endian bytes (`DTYPE`'s layout), as
     /// many as it takes.
     fn read_le(bytes: &[u8]) -> Self;
+    /// Reads a contiguous block of little-endian half floats if this type
+    /// has a bulk conversion for them.
+    fn read_halves(_bytes: &[[u8; 2]]) -> Option<Vec<Self>> {
+        None
+    }
     /// Where numpy's dtype object for [`Self::DTYPE`] is kept once made.
     fn dtype_cell() -> &'static OnceLock<Owned>;
 }
@@ -79,6 +86,10 @@ impl Element for f64 {
 
     fn read_le(bytes: &[u8]) -> Self {
         Self::from_le_bytes(bytes.try_into().expect("an item of eight bytes"))
+    }
+
+    fn read_halves(bytes: &[[u8; 2]]) -> Option<Vec<Self>> {
+        Some(half::widen(bytes))
     }
 
     dtype_cell!();
@@ -672,6 +683,12 @@ fn read_buffer<T: Element>(object: &Bound<'_>) -> PyResult<Option<NdArray<T>>> {
         let bytes = unsafe { std::slice::from_raw_parts(raw.buf.cast::<u8>(), count * size) };
         let data = if layout.dtype() == Some(T::DTYPE) {
             bytes.chunks_exact(size).map(T::read_le).collect()
+        } else if layout.kind == Kind::Float
+            && size == 2
+            && !layout.big_endian
+            && let Some(data) = T::read_halves(bytes.as_chunks().0)
+        {
+            data
         } else {
             bytes
                 .chunks_exact(size)
@@ -855,6 +872,25 @@ mod tests {
                 "0.5 is no integer"
             );
         });
+    }
+
+    #[test]
+    fn half_buffers_respect_the_strides_and_target_type() {
+        with_python(|py| {
+            let setup = "import struct\n\
+                         data = b'x' + struct.pack('9e', *range(9))\n\
+                         halves = memoryview(data)[1:].cast('e')";
+            let halves = eval(py, setup, "halves");
+            let values = halves.extract::<NdArray>().unwrap();
+            assert_eq!(values.data, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+            let integers = halves.extract::<NdArray<i64>>().unwrap();
+            assert_eq!(integers.data, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+            let reversed = eval(py, setup, "halves[::-2]");
+            let values = reversed.extract::<NdArray>().unwrap();
+            assert_eq!(values.data, [8.0, 6.0, 4.0, 2.0, 0.0]);
+        });
+        let swapped = Layout::parse(">e", 2).unwrap();
+        assert_eq!(swapped.decode(&[0x3e, 0]), Scalar::Float(1.5));
     }
 
     #[test]

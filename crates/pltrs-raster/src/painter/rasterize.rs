@@ -118,9 +118,12 @@ impl Painter {
                 let dst = &mut row[left as usize..right as usize];
                 let start = (left - span.x) as usize;
                 match (dst, aa, span.covers) {
-                    // Glyph edges often need only one byte. Skip the library call.
+                    // Store short glyph edges and narrow bars without a library call.
                     ([pixel], Antialias::Off, _) => *pixel = 255,
                     ([pixel], Antialias::On, _) => *pixel = span.cover_at(start),
+                    (two @ [_, _], Antialias::On, Covers::Varying(covers)) => {
+                        two.copy_from_slice(&covers[start..start + 2]);
+                    }
                     (dst, Antialias::Off, _) => dst.fill(255),
                     (dst, Antialias::On, Covers::Solid { cover, .. }) => dst.fill(cover),
                     (dst, Antialias::On, Covers::Varying(covers)) => {

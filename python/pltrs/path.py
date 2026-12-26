@@ -713,9 +713,11 @@ class Path:
             if len(xys):
                 return Bbox([xys.min(axis=0), xys.max(axis=0)])
             return Bbox.null()
-        if kwargs or self.should_simplify or type(self) is not Path:
+        cls = type(self)
+        if (kwargs or cls.iter_segments is not Path.iter_segments
+                or cls.iter_bezier is not Path.iter_bezier):
             # The native bounds use the original curves. Measure the segments
-            # that the cleanup options or a subclass give us instead.
+            # that the cleanup options or a program's iteration give instead.
             points = []
             for curve, _ in self.iter_bezier(**kwargs):
                 _, roots = curve.axis_aligned_extrema()

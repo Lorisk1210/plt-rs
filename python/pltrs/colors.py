@@ -816,9 +816,30 @@ def _track_colorizer(cmap, colorizer):
 
 
 def _changed_in_place(cmap):
-    """Have the colorizers drawing with *cmap* give its copy again."""
-    for colorizer in list(_colorizers_of.get(id(cmap), ())):
-        colorizer.changed()
+    """Update native copies of *cmap* without firing change callbacks."""
+    users = _colorizers_of.get(id(cmap))
+    if not users:
+        return
+    from ._native import artist as _artist, colorbar as _colorbar
+    # The colorbar's mesh shares the colormap. Leave its ticks and limits alone.
+    told = _colorbar.leave_untold(True)
+    try:
+        for colorizer in list(users):
+            if colorizer.cmap is cmap:
+                for artist in _mapped_artists(colorizer):
+                    _artist.unseen(artist._mapping_changed)
+    finally:
+        _colorbar.leave_untold(told)
+
+
+def _mapped_artists(colorizer):
+    """The artists that use *colorizer*, including copies without callbacks."""
+    from .colorizer import ColorizingArtist
+    artists = _listeners(colorizer.callbacks)
+    artists.extend(_unheard.get(id(colorizer), ()))
+    for artist in artists:
+        if isinstance(artist, ColorizingArtist) and artist.colorizer is colorizer:
+            yield artist
 
 
 #: Where the package's modules are.
@@ -1397,6 +1418,7 @@ class LinearSegmentedColormap(Colormap):
         """Set a new gamma value and regenerate colormap."""
         self._gamma = gamma
         self._init()
+        _changed_in_place(self)
 
     @staticmethod
     def from_list(name, colors, N=256, gamma=1.0, *, bad=None, under=None, over=None):

@@ -36,8 +36,7 @@ pub(super) fn nonpositive(name: &str) -> PyResult<NonPositive> {
 }
 
 /// The map of `kind` with `params`: `"log"` `(base, nonpositive)`,
-/// `"symlog"` `(base, linthresh, linscale)`, `"logit"` `(nonpositive,)`,
-/// `"asinh"` `(linear_width,)`.
+/// `"symlog"` `(base, linthresh, linscale)`, `"logit"` `(nonpositive,)`.
 fn map(kind: &str, params: &Bound<'_>) -> PyResult<Box<dyn AxisMap>> {
     Ok(match kind {
         "log" => {
@@ -51,10 +50,6 @@ fn map(kind: &str, params: &Bound<'_>) -> PyResult<Box<dyn AxisMap>> {
         "logit" => {
             let (clip,): (String,) = params.extract()?;
             Box::new(LogitTransform::new(nonpositive(&clip)?))
-        }
-        "asinh" => {
-            let (linear_width,): (f64,) = params.extract()?;
-            Box::new(AsinhTransform::new(linear_width)?)
         }
         _ => return Err(PyErr::value_error(format!("no scale map named {kind:?}"))),
     })
@@ -77,8 +72,30 @@ fn transform(kind: String, params: Owned, values: NdArray, inverse: bool) -> PyR
     NdArray::with_shape(mapped, values.shape)
 }
 
+/// Map a float64 array with numpy's rounding and floating-point errors.
+/// Division makes the output array. Even at unit width it can raise on a
+/// signaling NaN. Only the final multiplication can be skipped.
+fn asinh(values: Owned, linear_width: Owned, inverse: bool, numpy: Owned) -> PyResult<Owned> {
+    Python::with_gil(|py| {
+        let numpy = numpy.bind(py);
+        let width = linear_width.bind(py);
+        let transform = AsinhTransform::new(width.extract()?)?;
+        let out = numpy.call_method("divide", &[values.bind(py), width.clone()])?;
+        let function = if inverse { "sinh" } else { "arcsinh" };
+        numpy.call_method(function, &[out.clone(), out.clone()])?;
+        #[expect(clippy::float_cmp, reason = "only 1.0 is the identity")]
+        if transform.linear_width() == 1.0 {
+            return Ok(out.unbind());
+        }
+        numpy
+            .call_method("multiply", &[width, out.clone(), out])
+            .map(Bound::unbind)
+    })
+}
+
 /// Registers the module's functions.
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("transform", transform)?;
+    module.add("asinh", asinh)?;
     axis_scale::register(module)
 }

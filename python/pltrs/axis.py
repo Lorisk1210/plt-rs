@@ -2284,12 +2284,17 @@ class Axis(DrawnWith, Artist):
 
     def _set_ticks_position(self, position):
         """Put the ticks where *position* says (natively checked)."""
+        if self.__dict__.get("_switches_reset"):
+            # After a reset, set_tick_params records which sides were set.
+            return _held_axis.function(self, "set_ticks_position")(self, position)
         _axis.set_ticks_position(*self._args(), position)
         self._apply_to_held_ticks((False, True))
         self.stale = True
 
     def _tick_to(self, side):
         """Put the ticks and their labels (if shown) on *side*."""
+        if self.__dict__.get("_switches_reset"):
+            return _held_axis.function(self, f"tick_{side}")(self)
         _axis.tick_to(*self._args(), side)
         self._apply_to_held_ticks((False, True))
 

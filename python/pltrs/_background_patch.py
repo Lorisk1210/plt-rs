@@ -191,6 +191,8 @@ def axes_at_point(axes_list, xy):
     from .path import Path
     from .transforms import BboxTransformTo
 
+    if not axes_list:
+        return []
     unit = Path.unit_rectangle()
     # A point of no numbers fails in the test of the patch, as matplotlib's.
     default_test = (isinstance(xy[0], Real) and isinstance(xy[1], Real)

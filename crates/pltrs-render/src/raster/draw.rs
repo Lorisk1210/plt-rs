@@ -392,14 +392,15 @@ impl Renderer for RasterRenderer {
         self.draw_tex_text(gc, tex, origin, angle)
     }
 
-    /// Agg's quad mesh generator walks every cell down its first column
-    /// first. Colours given per cell (or one for all) are split with the
-    /// cells, which are then drawn a block at a time, so that their
-    /// outlines need not all exist at once.
+    /// Fill snapped rectangles directly. For other meshes, draw the
+    /// outlines in Agg order, one block at a time when colours permit.
     fn draw_quad_mesh(&mut self, gc: &GraphicsContext, mesh: &QuadMesh<'_>) {
+        let cells = mesh.cell_count();
+        if cells == 0 || self.draw_snapped_mesh(gc, mesh) {
+            return;
+        }
         let widths = [gc.linewidth];
         let flags = [mesh.antialiased];
-        let cells = mesh.cell_count();
         let splits = |colors: &[Rgba]| colors.len() <= 1 || colors.len() == cells;
         if !(splits(mesh.facecolors) && splits(mesh.edgecolors)) {
             let paths = mesh.agg_cell_paths();
@@ -447,6 +448,78 @@ fn block_colors<'a>(colors: &'a [Rgba], block: &Range<usize>) -> &'a [Rgba] {
 }
 
 impl RasterRenderer {
+    /// With no stroke, both Auto and Always snap the four sides of a
+    /// rectangle to pixel edges. Each pixel then has full or zero coverage
+    /// with either antialiasing setting.
+    fn draw_snapped_mesh(&mut self, gc: &GraphicsContext, mesh: &QuadMesh<'_>) -> bool {
+        if gc.snap == crate::gc::SnapMode::Never
+            || gc.clip_path.is_some()
+            || gc.hatch.is_some()
+            || gc.sketch.is_some()
+            || gc.alpha.is_some()
+            || !mesh.edgecolors.is_empty()
+            || mesh.facecolors.is_empty()
+            || !mesh.master_transform.is_separable()
+        {
+            return false;
+        }
+        let stride = mesh.columns + 1;
+        let first = &mesh.coordinates[..stride];
+        let rows = mesh.coordinates.chunks_exact(stride);
+        if !rows.clone().all(|row| {
+            row.iter()
+                .zip(first)
+                .all(|(&p, q)| p == Point::new(q.x, row[0].y))
+        }) {
+            return false;
+        }
+        if !mesh
+            .facecolors
+            .iter()
+            .take(mesh.cell_count())
+            .all(|c| c.a >= 1.0 || c.is_transparent())
+        {
+            return false;
+        }
+
+        let clip = self.clip_box(gc).unwrap_or_else(|| self.full_box());
+        let device = self.to_device(&mesh.master_transform);
+        let xs = first.iter().map(|&p| device.agg_transform_point(p).x);
+        let ys = rows.map(|row| device.agg_transform_point(row[0]).y);
+        let Some(mut columns) = mesh_spans(xs, clip.x0(), clip.x1(), self.width()) else {
+            return false;
+        };
+        let Some(rows) = mesh_spans(ys, clip.y0(), clip.y1(), self.height()) else {
+            return false;
+        };
+
+        // Reuse up to one block of visible columns across rows. Read any
+        // remaining columns in order, even when the grid folds back.
+        let mut cached = Vec::new();
+        if cached
+            .try_reserve_exact(mesh.columns.min(MESH_BLOCK))
+            .is_ok()
+        {
+            cached.extend(columns.by_ref().take(MESH_BLOCK));
+        }
+        let width = self.width() as usize;
+        let pixels = self.pixmap.data_mut().as_chunks_mut::<4>().0;
+        for (row, vertical) in rows {
+            for (col, horizontal) in cached.iter().cloned().chain(columns.clone()) {
+                let face = mesh.facecolors[(row * mesh.columns + col) % mesh.facecolors.len()];
+                if face.is_transparent() {
+                    continue;
+                }
+                let color = face.to_rgba8();
+                for y in vertical.clone() {
+                    let start = y * width;
+                    pixels[start + horizontal.start..start + horizontal.end].fill(color);
+                }
+            }
+        }
+        true
+    }
+
     /// Draws `path` in one piece (matplotlib's `_renderer.draw_path`).
     fn draw_whole_path(
         &mut self,
@@ -489,6 +562,35 @@ impl RasterRenderer {
         }
         self.conditioned = conditioned;
     }
+}
+
+/// Check every edge before drawing. Keep only the previous edge so a long
+/// row or column needs constant space even when most cells snap flat.
+fn mesh_spans(
+    values: impl Iterator<Item = f64> + Clone,
+    low: i32,
+    high: i32,
+    size: u32,
+) -> Option<impl Iterator<Item = (usize, Range<usize>)> + Clone> {
+    // Agg clamps the 8-bit subpixel coordinates at 2^30 - 1.
+    const MAX_EDGE: f64 = ((1 << 22) - 1) as f64;
+    let snapped = values.map(|v| (v + 0.5).floor());
+    if !snapped
+        .clone()
+        .all(|edge| (-MAX_EDGE..=MAX_EDGE).contains(&edge))
+    {
+        return None;
+    }
+    // The clip box can extend beyond the canvas.
+    let mut edges =
+        snapped.map(move |v| (v as i32).clamp(low, high).clamp(0, size as i32) as usize);
+    let mut previous = edges.next()?;
+    let spans = edges.map(move |edge| {
+        let span = previous.min(edge)..previous.max(edge);
+        previous = edge;
+        span
+    });
+    Some(spans.enumerate().filter(|(_, span)| !span.is_empty()))
 }
 
 /// The pieces matplotlib's `RendererAgg.draw_path` splits a long path into

@@ -4,7 +4,7 @@
 use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 
 use super::*;
-use crate::gc::GraphicsContext;
+use crate::gc::{GraphicsContext, SnapMode};
 use crate::quad_mesh::QuadMesh;
 use crate::renderer::Renderer;
 
@@ -356,4 +356,155 @@ fn large_quad_meshes_draw_as_one_collection_would() {
     let paths = mesh.agg_cell_paths();
     whole.draw_path_collection(&gc, &mesh.collection(&paths, &[0.3], &[true]));
     assert_eq!(blocks.pixmap(), whole.pixmap());
+}
+
+fn check_mesh_against_paths(gc: &GraphicsContext, mesh: QuadMesh<'_>) {
+    let mut actual = RasterRenderer::new(17.5, 11.5, 100.0).unwrap();
+    let mut expected = RasterRenderer::new(17.5, 11.5, 100.0).unwrap();
+    for r in [&mut actual, &mut expected] {
+        r.pixmap_mut().fill(Rgba8::new(10, 20, 30, 150));
+    }
+    actual.draw_quad_mesh(gc, &mesh);
+    let paths = mesh.agg_cell_paths();
+    let widths = [gc.linewidth];
+    let flags = [mesh.antialiased];
+    expected.draw_path_collection(gc, &mesh.collection(&paths, &widths, &flags));
+    assert_eq!(actual.take_errors(), expected.take_errors());
+    assert_eq!(actual.pixmap(), expected.pixmap(), "{mesh:?} {gc:?}");
+}
+
+#[test]
+fn snapped_mesh_matches_paths_at_pixel_edges() {
+    // The grid folds back, repeats edges and crosses both canvas bounds.
+    let xs = [-2.0, 3.5_f64.next_down(), 3.5, 3.6, 8.5, 7.0, 19.0];
+    let coords: Vec<_> = [-3.0, 2.5, 2.5, 9.5, 5.2, 15.0]
+        .into_iter()
+        .flat_map(|y| xs.map(|x| Point::new(x, y)))
+        .collect();
+    let faces: Vec<_> = (0..30)
+        .map(|n| {
+            if n % 5 == 0 {
+                Rgba::TRANSPARENT
+            } else {
+                Rgba::opaque(f64::from(n) / 30.0, 0.6, 0.9)
+            }
+        })
+        .collect();
+    for master_transform in [
+        Affine2D::IDENTITY,
+        Affine2D::scaling(-1.0, 1.0).translate(17.0, 0.0),
+        Affine2D::scaling(1.0, -1.0).translate(0.0, 11.0),
+        Affine2D::scaling(-0.9, -1.2).translate(16.7, 10.1),
+    ] {
+        let mut mesh = QuadMesh {
+            master_transform,
+            columns: xs.len() - 1,
+            coordinates: &coords,
+            facecolors: &faces,
+            edgecolors: &[],
+            antialiased: false,
+        };
+        let gc = GraphicsContext {
+            snap: SnapMode::Always,
+            clip_rect: Some(Bbox::from_extents(1.5, -8.0, 13.4, 9.5)),
+            ..GraphicsContext::default()
+        };
+        check_mesh_against_paths(&gc, mesh);
+        mesh.antialiased = true;
+        mesh.facecolors = &faces[..4];
+        check_mesh_against_paths(&GraphicsContext::default(), mesh);
+    }
+}
+
+#[test]
+fn thin_meshes_keep_face_indices_across_collapsed_and_overlapping_cells() {
+    // Straight grids leave a few visible cells. The folded grid draws
+    // more than one block of visible columns over the same pixels.
+    for (columns, rows, folded) in [(8193, 2, false), (2, 8193, false), (8193, 2, true)] {
+        let coords: Vec<_> = (0..=rows)
+            .flat_map(|r| {
+                (0..=columns).map(move |c| {
+                    let x = if folded { c % 2 * columns } else { c };
+                    Point::new(f64::from(x), f64::from(r))
+                })
+            })
+            .collect();
+        let mesh = QuadMesh {
+            master_transform: Affine2D::scaling(17.0 / f64::from(columns), 11.0 / f64::from(rows)),
+            columns: columns as usize,
+            coordinates: &coords,
+            facecolors: &[Rgba::WHITE, Rgba::TRANSPARENT, Rgba::BLACK],
+            edgecolors: &[],
+            antialiased: false,
+        };
+        check_mesh_against_paths(&GraphicsContext::default(), mesh);
+    }
+}
+
+#[test]
+fn mesh_matches_paths_for_partial_coverage_and_irregular_cells() {
+    let coords = [
+        Point::new(-1.0, 1.5),
+        Point::new(5.1, 1.5),
+        Point::new(16.7, 1.5),
+        Point::new(-1.0, 9.7),
+        Point::new(5.1, 9.7),
+        Point::new(16.7, 9.7),
+    ];
+    let mesh = QuadMesh {
+        master_transform: Affine2D::IDENTITY,
+        columns: 2,
+        coordinates: &coords,
+        facecolors: &[Rgba::WHITE, Rgba::BLACK],
+        edgecolors: &[],
+        antialiased: true,
+    };
+    let gc = GraphicsContext::default();
+    let circle = ClipPath::new(
+        Path::unit_circle(),
+        Affine2D::scaling(5.0, 5.0).translate(6.0, 5.0),
+    );
+    for setting in [
+        GraphicsContext {
+            snap: SnapMode::Never,
+            ..gc.clone()
+        },
+        GraphicsContext {
+            alpha: Some(0.5),
+            ..gc.clone()
+        },
+        GraphicsContext {
+            clip_path: Some(circle),
+            ..gc.clone()
+        },
+    ] {
+        check_mesh_against_paths(&setting, mesh);
+    }
+    let translucent = [Rgba::WHITE, Rgba::BLACK.with_alpha(0.4)];
+    for changed in [
+        QuadMesh {
+            facecolors: &translucent,
+            ..mesh
+        },
+        QuadMesh {
+            master_transform: Affine2D::rotation(0.3),
+            ..mesh
+        },
+        QuadMesh {
+            edgecolors: &[Rgba::BLACK],
+            ..mesh
+        },
+    ] {
+        check_mesh_against_paths(&gc, changed);
+    }
+    for (a, b) in [(5.1, 9.0), (5.1, f64::NAN), (f64::MAX, f64::MAX)] {
+        let mut points = coords;
+        points[1].x = a;
+        points[4].x = b;
+        let changed = QuadMesh {
+            coordinates: &points,
+            ..mesh
+        };
+        check_mesh_against_paths(&gc, changed);
+    }
 }

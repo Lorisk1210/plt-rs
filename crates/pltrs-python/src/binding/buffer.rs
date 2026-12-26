@@ -407,6 +407,13 @@ fn numpy_ndarray(py: Python<'_>) -> PyResult<Bound<'_>> {
     Ok(NDARRAY.get_or_init(|| class.unbind()).bind(py))
 }
 
+impl Bound<'_> {
+    /// Whether the object is a numpy array of exactly type `ndarray`.
+    pub(crate) fn is_plain_ndarray(&self) -> bool {
+        numpy_ndarray(self.py()).is_ok_and(|class| self.type_ptr() == class.as_ptr().cast())
+    }
+}
+
 /// A number Python receives as a `numpy.float64` scalar: what matplotlib
 /// hands the program's code where it read the number off an array (a
 /// tick location, a limit of its boxes).

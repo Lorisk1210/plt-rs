@@ -5,6 +5,8 @@
 //! `addGouraudTriangles`, `imageObject`, `markerObject`,
 //! `pathCollectionObject` and their `write*` counterparts).
 
+use std::collections::HashMap;
+
 use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 
 use super::object::Obj;
@@ -141,12 +143,19 @@ pub(super) struct ResourceIds {
 #[derive(Debug, Default)]
 pub(super) struct Resources {
     alpha_states: Vec<((f64, f64), String)>,
+    first_alpha_state: HashMap<(u64, u64), usize>,
     soft_masks: Vec<(u32, String, u32)>,
     hatches: Vec<(HatchStyle, String)>,
     shadings: Vec<Shading>,
     images: Vec<(RgbaImage, String, u32)>,
     markers: Vec<Marker>,
     paths: Vec<PathTemplate>,
+}
+
+/// Match float equality. Both signs of zero share a key and NaNs never match.
+fn alpha_key((stroke, fill): (f64, f64)) -> Option<(u64, u64)> {
+    let bits = |value: f64| if value == 0.0 { 0 } else { value.to_bits() };
+    (!stroke.is_nan() && !fill.is_nan()).then(|| (bits(stroke), bits(fill)))
 }
 
 /// The bounding box of `path` under `transform` (`Path.get_extents`).
@@ -157,8 +166,10 @@ pub(super) fn extents(path: &Path, transform: Affine2D) -> Bbox {
 impl Resources {
     /// `alphaState`: the graphics state setting stroke and fill alpha.
     pub(super) fn alpha_state(&mut self, alphas: (f64, f64)) -> String {
-        if let Some((_, name)) = self.alpha_states.iter().find(|(a, _)| *a == alphas) {
-            return name.clone();
+        if let Some(key) = alpha_key(alphas)
+            && let Some(&index) = self.first_alpha_state.get(&key)
+        {
+            return self.alpha_states[index].1.clone();
         }
         self.new_alpha_state(alphas)
     }
@@ -166,7 +177,11 @@ impl Resources {
     /// A new graphics state setting stroke and fill alpha, though another
     /// may set the same.
     pub(super) fn new_alpha_state(&mut self, alphas: (f64, f64)) -> String {
-        let name = format!("A{}", self.alpha_states.len() + 1);
+        let index = self.alpha_states.len();
+        if let Some(key) = alpha_key(alphas) {
+            self.first_alpha_state.entry(key).or_insert(index);
+        }
+        let name = format!("A{}", index + 1);
         self.alpha_states.push((alphas, name.clone()));
         name
     }

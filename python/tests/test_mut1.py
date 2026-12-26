@@ -891,6 +891,51 @@ def test_a_lines_columns_are_views_of_its_numbers_while_they_are_held():
     assert pickle.loads(pickle.dumps(fig)).axes[0].lines[0]._y.tolist() == [0.0, 3.0, 0.0]
 
 
+def test_repeated_line_reads_keep_edits_until_the_next_native_read():
+    fig, ax = small_axes()
+    line, = ax.plot([0, 1, 2], [0, 1, 0])
+    before = pixels(fig)
+    path = line.get_path()
+    xy = line.get_xydata()
+    x, y = line.get_data(orig=False)
+
+    def edit():
+        path.vertices[1, 1] = 3
+        x[0] = -1
+        assert line.get_path() is path and path.vertices is xy
+        assert line.get_xydata() is xy and xy[0, 0] == -1
+        assert line.get_ydata(orig=False) is y and y[1] == 3
+
+    if ON_MATPLOTLIB:
+        edit()
+    else:
+        assert hand_overs(line, edit) == 0
+    restored = pickle.loads(pickle.dumps(fig))
+    assert np.array_equal(restored.axes[0].lines[0].get_path().vertices, xy)
+    assert np.array_equal(pixels(restored), pixels(fig))
+    assert (pixels(fig) != before).any()
+    line.set_data([0, 1, 2], [0, 1, 0])
+    xy[:] = 2
+    assert line.get_path() is not path
+    assert np.array_equal(pixels(fig), before)
+
+
+@pytest.mark.parametrize("always", [False, True])
+def test_recache_replaces_the_line_path_and_array(always):
+    _, ax = small_axes()
+    line, = ax.plot([0, 1, 2], [0, 1, 0])
+    path = line.get_path()
+    path.vertices[1, 1] = 3
+    if always:
+        line.recache_always()
+    else:
+        line.recache()
+    path.vertices[:] = -1
+    assert line.get_path() is not path
+    assert line.get_path().vertices is line.get_xydata()
+    assert line.get_ydata(orig=False).tolist() == [0, 1 if always else 3, 0]
+
+
 def axes3d():
     """A small figure and its 3-D Axes, with a fixed view."""
     fig = plt.figure(figsize=(3, 3), dpi=40)

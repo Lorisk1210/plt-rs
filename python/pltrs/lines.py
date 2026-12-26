@@ -677,9 +677,24 @@ class Line2D(Artist):
     def get_xydata(self):
         """Return the *xy* data as a (N, 2) array."""
         _unusable.check(self, measuring=True)
-        # The line's own array, as matplotlib's ``_xy`` (`._own_state`):
-        # what a program changes in it is drawn and measured.
-        return _own_state.hand_out(self, _state.XY)
+        return self._drawn_state(_state.XY)
+
+    def _drawn_state(self, state):
+        # A plotted line keeps its array and path until a setter or a unit
+        # conversion replaces them. Native reads still check for edits.
+        # Tick mirrors, projections and stepped paths can change at draw time.
+        if (self.__dict__.get(_own_state.RECORDS)
+                and type(self) is Line2D and self._figure is not None
+                and "_xorig" in self.__dict__ and "_mirror" not in self.__dict__
+                and _lines.get_drawstyle(self._native) == "default"):
+            xy = _own_state.kept(self, "xy")
+            path = _own_state.kept(self, "path")
+            if xy is not None and (path is None or path.vertices is xy):
+                if state is _state.XY:
+                    return xy
+                if path is not None:
+                    return path
+        return _own_state.hand_out(self, state)
 
     # The numbers drawn, as matplotlib's ``recache`` keeps them (attributes
     # programs read: scikit-learn's tests read ``line._y``): the array, and
@@ -700,8 +715,7 @@ class Line2D(Artist):
         """Return the `~matplotlib.path.Path` associated with this line."""
         _unusable.check(self, measuring=True)
         self.__dict__["_path_made"] = True
-        # The line's own path, as matplotlib's ``_path`` (`._own_state`).
-        return _own_state.hand_out(self, _state.PATH)
+        return self._drawn_state(_state.PATH)
 
     def _get_transformed_path(self):
         """Return this line's `~matplotlib.transforms.TransformedPath`: its
@@ -823,6 +837,7 @@ class Line2D(Artist):
         if self.__dict__.pop("_unit_data", False):
             _lines.set_data(self._native, _floats(axes.convert_xunits(self._xorig)),
                             _floats(axes.convert_yunits(self._yorig)))
+            self._forget_drawn_data()
 
     def recache_always(self):
         # Convert the original data through the units of the line's axes
@@ -838,9 +853,14 @@ class Line2D(Artist):
         # (handing them over by the next native call), so without *always*
         # nothing is waiting to be converted.
         self._recached()
-        if not always or "_xorig" not in self.__dict__:
+        if always and "_xorig" in self.__dict__:
+            _lines.set_data(self._native, *self._numbers())
+        elif _own_state.kept(self, "xy") is not None:
+            # Keep edits to the current numbers before replacing the array.
+            _artist.touch(self._native)
+        else:
             return
-        _lines.set_data(self._native, *self._numbers())
+        self._forget_drawn_data()
 
     def _numbers(self):
         """The original data converted through the units of the line's

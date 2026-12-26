@@ -137,8 +137,13 @@ def test_uuid_converter_shape_of_pandas():
 def test_set_units_unitdata_replaces_the_categories():
     fig, ax = plt.subplots()
     line, = ax.plot(["a", "b", "c"], [1, 2, 3])
+    path = line.get_path()
+    xy = line.get_xydata()
     units = category.UnitData(["c", "b", "a"])
     ax.xaxis.set_units(units)
+    xy[:] = 0
+    assert line.get_path() is not path
+    assert line.get_path().vertices is line.get_xydata()
     fig.canvas.draw()
     assert [t.get_text() for t in ax.get_xticklabels()] == ["c", "b", "a"]
     assert line.get_xdata(orig=False).tolist() == [2.0, 1.0, 0.0]

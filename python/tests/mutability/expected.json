@@ -245,14 +245,6 @@
   "reread",
   "value"
  ],
- "given_arrow_patch_position": [
-  "draw",
-  "first_draw",
-  "first_value",
-  "measure",
-  "relim",
-  "value"
- ],
  "given_clip_patch_radius": [
   "draw",
   "first_draw"

@@ -1,7 +1,6 @@
 //! Text (`draw_text`, `draw_mathtext`): glyphs shown by name from the
 //! Type 3 font of their subset.
 
-use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 
 use pltrs_core::Point;
@@ -12,6 +11,10 @@ use super::PsRenderer;
 use crate::gc::GraphicsContext;
 use crate::vector::{POINTS_DPI, VectorError, general, glyph_chars, in_points, repr};
 
+// Keep at most one Type 3 subset's worth of names and 64 KiB of string data.
+const MAX_CACHED_GLYPHS: usize = 256;
+const MAX_NAME_PAIR_BYTES: usize = 256;
+
 impl PsRenderer {
     /// The subset font name and glyph name of a glyph of `run`, recording
     /// its use.
@@ -19,10 +22,9 @@ impl PsRenderer {
         let chars = glyph_chars(run, glyph);
         let (subset, _) = self.tracker.track(glyph.font, &chars, glyph.glyph);
         let key = (glyph.font, subset, glyph.glyph);
-        let entry = match self.glyph_name_cache.entry(key) {
-            Entry::Occupied(entry) => return entry.get().clone(),
-            Entry::Vacant(entry) => entry,
-        };
+        if let Some(names) = self.glyph_name_cache.get(&key) {
+            return names.clone();
+        }
         let names = self.fonts.get(glyph.font).map(|font| {
             let ps_name: String = font
                 .postscript_name()
@@ -31,10 +33,19 @@ impl PsRenderer {
                 .collect();
             (format!("{ps_name}-{subset}"), font.glyph_name(glyph.glyph))
         });
-        match self.problems.record(names.map_err(Into::into)) {
-            Some(names) => entry.insert(names).clone(),
-            None => (format!("UNAVAILABLE-{subset}"), ".notdef".to_owned()),
+        let Some(names) = self.problems.record(names.map_err(Into::into)) else {
+            return (format!("UNAVAILABLE-{subset}"), ".notdef".to_owned());
+        };
+        if names.0.len() + names.1.len() <= MAX_NAME_PAIR_BYTES {
+            // Clearing the whole cache would miss on every pass through 257 glyphs.
+            if self.glyph_name_cache.len() >= MAX_CACHED_GLYPHS
+                && let Some(&old_key) = self.glyph_name_cache.keys().next()
+            {
+                self.glyph_name_cache.remove(&old_key);
+            }
+            self.glyph_name_cache.insert(key, names.clone());
         }
+        names
     }
 
     /// `draw_text` for plain text laid out in points: one block per run of

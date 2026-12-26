@@ -392,6 +392,24 @@ def test_a_stale_callback_sees_the_new_cell_after_a_dict_edit():
     assert counts[-1] == 2
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_table_children_include_edits_from_a_stale_callback(replace):
+    _, ax = small_axes()
+    table = ax.table([["a", "b", "c"]])
+    cells = table.get_celld()
+    if replace:
+        table.add_cell(0, 0, 1, 1, text="replacement")
+
+    def remove_another_cell(tab, stale):
+        cells.pop((0, 1), None)
+
+    table.stale_callback = remove_another_cell
+    del cells[0, 0]
+    children = table.get_children()
+    assert children == list(cells.values())
+    assert children == table.get_children()
+
+
 def test_table_children_follow_edits_to_the_cell_dict():
     from pltrs.table import Cell
 

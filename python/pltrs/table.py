@@ -156,12 +156,10 @@ class _Cells(dict):
 
     def _complete(self):
         """Look every cell of the table up, in the table's order."""
+        # Apply edits to the dict from get_celld before checking the order.
+        _artist.touch(self._table._native)
         if self._ordered and not self._adding:
-            # Apply edits to the dict from get_celld. Deletions preserve
-            # order. Table.__setitem__ can add a native cell.
-            _artist.touch(self._table._native)
-            if self._ordered:
-                return
+            return
         keys = _table.cell_keys(self._table._native)
         cells = {key: dict.get(self, key) for key in keys}
         if list(dict.keys(self))[:len(keys)] == keys and None not in cells.values():
@@ -1205,6 +1203,9 @@ def _take_celld(table, celld):
     for position, cell in celld.items():
         if dict.get(cells, position) is not cell:
             table[position] = cell
+    # A stale callback can edit celld again during a deletion. Read the
+    # native keys once more so the same get_children call sees both edits.
+    cells._ordered = False
 
 
 #: The dict of a table's cells (matplotlib's ``_cells``, which

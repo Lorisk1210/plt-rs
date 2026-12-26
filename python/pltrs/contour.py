@@ -1360,6 +1360,40 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         return (level, np.int64(segment), np.int64(index), np.float64(xmin),
                 np.float64(ymin), np.float64(d2))
 
+    def _check_legend_styles(self):
+        from inspect import getattr_static
+        from ._program_classes import from_program
+
+        if self.filled:
+            count = len(self.get_paths())
+            getters = hooks = ("get_facecolor",)
+            # Hatched bands can call a custom color mapper on each read.
+            hatches = vars(self).get("_hatches_given")
+            repeat = type(hatches) not in (list, tuple) or self._bands_hatched()
+        else:
+            count = len(self.levels)
+            getters = ("get_edgecolor", "get_linewidths", "get_linestyles")
+            # The plural getters call the singular ones. Edges can use faces.
+            hooks = (*getters, "get_linewidth", "get_linestyle", "get_facecolor")
+            repeat = False
+
+        # A getter rebuilds the whole array. Read it once unless the
+        # program replaced a getter on the set or its base collection.
+        if count > 1 and not repeat:
+            repeat = any(from_program(getattr_static(owner, name, None))
+                         for name in hooks for owner in (self, mcoll.Collection))
+        # Index in matplotlib's order so a short array fails at the
+        # first missing style, before we ask for the next one.
+        styles = {}
+        for idx in range(count):
+            for name in getters:
+                if repeat:
+                    getattr(self, name)()[idx]
+                    continue
+                if idx == 0:
+                    styles[name] = getattr(self, name)()
+                styles[name][idx]
+
     def legend_elements(self, variable_name='x', str_format=str):
         """
         Return a list of artists and labels suitable for passing through
@@ -1384,15 +1418,7 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         """
         from .lines import Line2D
         from .patches import Rectangle
-        # matplotlib reads the style of each level off the collection's
-        # arrays, which fail where they hold fewer (one width set for all).
-        if self.filled:
-            for idx in range(len(self.get_paths())):
-                self.get_facecolor()[idx]
-        else:
-            for idx in range(len(self.levels)):
-                (self.get_edgecolor()[idx], self.get_linewidths()[idx],
-                 self.get_linestyles()[idx])
+        self._check_legend_styles()
         entries, labels = _contour.legend_elements(
             self._contour, str(variable_name), str_format)
         artists = []

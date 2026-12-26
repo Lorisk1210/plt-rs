@@ -272,7 +272,9 @@ class TightLayoutEngine(LayoutEngine):
             return self._execute_native(fig)
 
     def _held_natively(self):
-        return _layout_checks.holds_tight(self._params)
+        # A list or array can change between draws without a call to set().
+        return (isinstance(self._params["rect"], tuple)
+                and _layout_checks.holds_tight(self._params))
 
     def _native_spec(self):
         """The engine as pltrs (Rust) takes it."""
@@ -365,7 +367,8 @@ class ConstrainedLayoutEngine(LayoutEngine):
         return self._execute_native(fig)
 
     def _held_natively(self):
-        return _layout_checks.holds_constrained(self._params)
+        return (isinstance(self._params["rect"], tuple)
+                and _layout_checks.holds_constrained(self._params))
 
     def _lays_out_kept_grids(self, fig):
         return _layout_checks.grids_kept(fig)

@@ -16,10 +16,12 @@ _composed_reference = _lazy_imports.module(globals(), "._composed_reference")
 
 
 def _plain(x, weights):
-    """Are the inputs nonempty numeric vectors with usable weights?"""
+    """Whether pltrs (Rust) computes the steps of *x* as matplotlib does:
+    nonempty vectors of doubles, with weights that numpy adds without a
+    warning. In other types, doubles can merge distinct integers."""
     def numbers(values):
         return (isinstance(values, np.ndarray) and values.ndim == 1
-                and values.dtype.kind in "biuf" and values.size > 0)
+                and values.dtype == np.float64 and values.size > 0)
 
     if not numbers(x):
         return False
@@ -105,24 +107,11 @@ class EcdfMixin:
         if np.isnan(x).any():
             raise ValueError("ecdf() does not support NaNs")
         horizontal = orientation == "horizontal"
-        if x.dtype == np.float64 and (weights is None or weights.dtype == np.float64):
-            native = _plotting.ecdf(
-                self._native, np.asarray(x), weights,
-                (bool(complementary), horizontal, bool(compress)),
-                mlines._native_kwargs(cbook.normalize_kwargs(kwargs, mlines.Line2D)))
-            line = wrap(self, native, mlines.Line2D)
-        else:
-            # Converting to double before sorting can merge distinct integers.
-            values, cdf = _composed_reference.ecdf_values(np.asarray(x), weights, compress)
-            if complementary:
-                values = np.concatenate((values, values[-1:]))
-                cdf = np.concatenate(([1], 1 - cdf))
-            else:
-                values = np.concatenate((values[:1], values))
-                cdf = np.concatenate(([0], cdf))
-            coords = (cdf, values) if horizontal else (values, cdf)
-            style = "steps-pre" if horizontal != bool(complementary) else "steps-post"
-            line, = self.plot(*coords, drawstyle=style, **kwargs)
+        native = _plotting.ecdf(
+            self._native, np.asarray(x), weights,
+            (bool(complementary), horizontal, bool(compress)),
+            mlines._native_kwargs(cbook.normalize_kwargs(kwargs, mlines.Line2D)))
+        line = wrap(self, native, mlines.Line2D)
         # The sticky edges as matplotlib's list holds them.
         sticky = line.sticky_edges.y if orientation == "vertical" else line.sticky_edges.x
         sticky[:] = [0, 1]

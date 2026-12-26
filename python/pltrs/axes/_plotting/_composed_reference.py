@@ -693,8 +693,18 @@ def hist(axes, x, bins=None, range=None, density=False, weights=None,
         return tops, bins, cbook.silent_list(patch_type, patches)
 
 
-def ecdf_values(x, weights, compress):
-    """Sort observations and accumulate the weights in their original dtypes."""
+def ecdf(axes, x, weights=None, *, complementary=False,
+         orientation="vertical", compress=False, **kwargs):
+    """`~.Axes.ecdf` of *axes* as matplotlib makes it, through its
+    `~.Axes.plot`."""
+    _api.check_in_list(["horizontal", "vertical"], orientation=orientation)
+    if "drawstyle" in kwargs or "ds" in kwargs:
+        raise TypeError("Cannot pass 'drawstyle' or 'ds' to ecdf()")
+    if np.ma.getmask(x).any():
+        raise ValueError("ecdf() does not support masked entries")
+    x = np.asarray(x)
+    if np.isnan(x).any():
+        raise ValueError("ecdf() does not support NaNs")
     argsort = np.argsort(x)
     x = x[argsort]
     if weights is None:
@@ -708,22 +718,6 @@ def ecdf_values(x, weights, compress):
         compress_idxs = [0, *(x[:-1] != x[1:]).nonzero()[0] + 1]
         x = x[compress_idxs]
         cum_weights = cum_weights[compress_idxs]
-    return x, cum_weights
-
-
-def ecdf(axes, x, weights=None, *, complementary=False,
-         orientation="vertical", compress=False, **kwargs):
-    """`~.Axes.ecdf` of *axes* as matplotlib makes it, through its
-    `~.Axes.plot`."""
-    _api.check_in_list(["horizontal", "vertical"], orientation=orientation)
-    if "drawstyle" in kwargs or "ds" in kwargs:
-        raise TypeError("Cannot pass 'drawstyle' or 'ds' to ecdf()")
-    if np.ma.getmask(x).any():
-        raise ValueError("ecdf() does not support masked entries")
-    x = np.asarray(x)
-    if np.isnan(x).any():
-        raise ValueError("ecdf() does not support NaNs")
-    x, cum_weights = ecdf_values(x, weights, compress)
     if orientation == "vertical":
         if not complementary:
             line, = axes.plot([x[0], *x], [0, *cum_weights],

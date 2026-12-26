@@ -210,27 +210,30 @@ class TextToPath:
 
         if return_new_glyphs_only:
             glyph_map_new = OrderedDict()
+            # Keep the first occurrence in the map, but load each glyph
+            # at its last use so each font keeps its final glyph.
+            last = {(font, index): i
+                    for i, (font, _, _, index, _, _) in enumerate(glyphs)}
         else:
             glyph_map_new = glyph_map
 
-        xpositions = []
-        ypositions = []
-        glyph_reprs = []
-        sizes = []
-
-        for font, fontsize, ccode, glyph_index, ox, oy in glyphs:
-            glyph_repr = self._get_glyph_repr(font, glyph_index)
-            if glyph_repr not in glyph_map:
-                font.clear()
-                font.set_size(self.FONT_SCALE, self.DPI)
-                font.load_glyph(glyph_index, flags=LoadFlags.NO_HINTING)
-                glyph_map_new[glyph_repr] = font.get_path()
-
-            xpositions.append(ox)
-            ypositions.append(oy)
-            glyph_reprs.append(glyph_repr)
-            size = fontsize / self.FONT_SCALE
-            sizes.append(size)
+        names = {}
+        positions = []
+        for i, (font, fontsize, ccode, glyph_index, ox, oy) in enumerate(glyphs):
+            key = font, glyph_index
+            if key not in names:
+                names[key] = self._get_glyph_repr(font, glyph_index)
+            glyph_repr = names[key]
+            positions.append((glyph_repr, ox, oy, fontsize / self.FONT_SCALE))
+            if glyph_repr in glyph_map:
+                continue
+            if return_new_glyphs_only and last[key] != i:
+                glyph_map_new[glyph_repr] = None
+                continue
+            font.clear()
+            font.set_size(self.FONT_SCALE, self.DPI)
+            font.load_glyph(glyph_index, flags=LoadFlags.NO_HINTING)
+            glyph_map_new[glyph_repr] = font.get_path()
 
         myrects = []
         for ox, oy, w, h in rects:
@@ -241,8 +244,7 @@ class TextToPath:
                      Path.CLOSEPOLY]
             myrects.append((vert1, code1))
 
-        return (list(zip(glyph_reprs, xpositions, ypositions, sizes)),
-                glyph_map_new, myrects)
+        return positions, glyph_map_new, myrects
 
     def get_glyphs_tex(self, prop, s, glyph_map=None,
                        return_new_glyphs_only=False):

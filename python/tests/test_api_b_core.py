@@ -202,6 +202,47 @@ def test_text_to_path_measures_and_lays_out():
     assert (len(positions), len(glyph_map), len(rects)) == (1, 1, 0)
 
 
+def test_mathtext_loads_each_new_glyph_once(monkeypatch):
+    ttp = textpath.TextToPath()
+    prop = fm.FontProperties(size=ttp.FONT_SCALE)
+    text = r"$\frac{x^2+y^2}{x_1+x^2}+x=z$"
+    positions, paths, rects = ttp.get_glyphs_mathtext(prop, text)
+    glyphs = ttp.mathtext_parser.parse(text, ttp.DPI, prop).glyphs
+    known = {name: paths[name] for name, *_ in positions[-2:]}  # = and z
+    loads = []
+    load_glyph = ft2font.FT2Font.load_glyph
+
+    def record(font, index, **kwargs):
+        loads.append((font, index))
+        return load_glyph(font, index, **kwargs)
+
+    monkeypatch.setattr(ft2font.FT2Font, "load_glyph", record)
+    actual, new, boxes = ttp.get_glyphs_mathtext(
+        prop, text, known, return_new_glyphs_only=True)
+    assert actual == positions and boxes == rects
+    assert list(known) == list(paths)[-2:]
+    assert list(new) == list(paths)[:-2]
+    assert len(loads) == len(new)
+    for name in new:
+        np.testing.assert_equal(new[name], paths[name])
+    # The last new glyphs in the two fonts are the final plus and x.
+    for glyph, position in zip(glyphs[-4:-2], positions[-4:-2]):
+        font = glyph[0]
+        assert font.get_num_glyphs() == 1
+        np.testing.assert_equal(font.get_path(), paths[position[0]])
+
+
+def test_mathtext_reuses_the_missing_glyph(caplog):
+    ttp = textpath.TextToPath()
+    prop = fm.FontProperties()
+    positions, paths, _ = ttp.get_glyphs_mathtext(
+        prop, "$\u0378+\u0378$", return_new_glyphs_only=True)
+    assert "does not have a glyph" in caplog.text
+    assert positions[0][0] == positions[2][0]
+    assert len(paths) == 2
+    assert len(paths[positions[0][0]][0]) > 0
+
+
 def test_transforms_helpers():
     assert transforms.affine_transform(
         np.array([[1.0, 2.0]]),

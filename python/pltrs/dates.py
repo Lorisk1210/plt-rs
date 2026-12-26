@@ -327,6 +327,38 @@ _ISO_DATE = re.compile(
     r"(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,18})?)?)?", re.ASCII)
 
 
+def _parse_iso_dates(d):
+    """Parse complete ISO dates without a time zone if NumPy agrees with dateutil."""
+    import decimal
+    from dateutil import parser
+
+    # A program can replace the parser or its validation methods.
+    module = getattr(parser, "_parser", None)
+    default = getattr(module, "DEFAULTPARSER", None)
+    if (type(default) is not parser.parser or parser.parse is not module.parse
+            or type(default.info) is not parser.parserinfo
+            or any(map(callable, vars(default).values()))
+            or any(map(callable, vars(default.info).values()))):
+        return None
+    # With dayfirst, dateutil can read YYYY-MM-DD as YYYY-DD-MM.
+    # Its Decimal remainder for minutes can fail at one digit of precision.
+    if default.info.dayfirst or decimal.getcontext().prec < 2:
+        return None
+
+    strings = d.flat
+    first = next(strings)
+    if not _ISO_DATE.fullmatch(first):
+        return None
+    try:
+        # Like np.vectorize, reject a bad first date before scanning the rest.
+        np.datetime64(first, "us")
+        if all(map(_ISO_DATE.fullmatch, strings)):
+            return d.astype('datetime64[us]')
+    except ValueError:
+        pass  # Let dateutil report invalid dates.
+    return None
+
+
 def datestr2num(d, default=None):
     """
     Convert a date string to a datenum using `dateutil.parser.parse`.
@@ -351,15 +383,9 @@ def datestr2num(d, default=None):
         d = np.asarray(d)
         if not d.size:
             return d
-        # Parse complete ISO dates without a time zone in one NumPy call.
-        # With dayfirst, dateutil can read YYYY-MM-DD as YYYY-DD-MM.
-        if (d.dtype.kind == 'U' and not dateutil.parser.DEFAULTPARSER.info.dayfirst
-                and all(map(_ISO_DATE.fullmatch, d.flat))):
-            try:
-                parsed = d.astype('datetime64[us]')
-            except ValueError:
-                pass  # Let dateutil report invalid dates.
-            else:
+        if d.dtype.kind == 'U':
+            parsed = _parse_iso_dates(d)
+            if parsed is not None:
                 return date2num(parsed)
         return date2num(np.vectorize(dateutil.parser.parse)(d))
 

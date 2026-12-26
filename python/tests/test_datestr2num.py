@@ -1,6 +1,7 @@
 """Compare datestr2num on sequences with dateutil on each string."""
 
 import datetime
+import decimal
 
 import dateutil.parser
 import numpy as np
@@ -19,6 +20,26 @@ def test_iso_dates_keep_shape_and_microsecond_precision():
 def test_datestr2num_uses_dateutil_day_order(monkeypatch):
     monkeypatch.setattr(dateutil.parser.DEFAULTPARSER.info, "dayfirst", True)
     assert dates.datestr2num(["1970-02-01"])[0] == 1
+
+
+@pytest.mark.parametrize("replace_info", [True, False])
+def test_datestr2num_uses_custom_date_validation(monkeypatch, replace_info):
+    class Calendar(dateutil.parser.parserinfo):
+        def validate(self, result):
+            return result.year >= 2000 and super().validate(result)
+
+    parser = dateutil.parser.DEFAULTPARSER
+    if replace_info:
+        monkeypatch.setattr(parser, "info", Calendar())
+    else:
+        monkeypatch.setitem(vars(parser.info), "validate", Calendar().validate)
+    with pytest.raises(ValueError):
+        dates.datestr2num(["2000-01-01", "1999-12-31"])
+
+
+def test_datestr2num_keeps_dateutil_decimal_errors():
+    with decimal.localcontext(prec=1), pytest.raises(decimal.InvalidOperation):
+        dates.datestr2num(["1970-01-01", "1970-01-01T00:59"])
 
 
 @pytest.mark.filterwarnings("error")

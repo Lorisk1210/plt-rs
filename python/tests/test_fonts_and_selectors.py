@@ -12,6 +12,7 @@ import os
 import re
 
 import numpy as np
+import pytest
 
 import pltrs
 import pltrs.pyplot as plt
@@ -316,6 +317,29 @@ def test_afm_font_list():
 
 def test_findfont_afm():
     assert scenario_findfont_afm() == FINDFONT_AFM
+
+
+def test_findfont_matches_an_added_afm_font_beside_the_bundled_ones(tmp_path):
+    def find(family, **kwargs):
+        found = fontManager.findfont(FontProperties(family=[family]), fontext="afm", **kwargs)
+        return os.path.basename(found)
+
+    metrics = (_afm_dir("afm") / "phvr8a.afm").read_text("latin-1")
+    path = tmp_path / "gothic.afm"
+    path.write_text(metrics.replace("Helvetica", "Added Gothic"), "latin-1")
+    fonts = list(fontManager.afmlist)
+    bundled = find("Palatino")
+    try:
+        fontManager.addfont(path)
+        assert find("Added Gothic") == find("Added Gothic", directory=tmp_path) == "gothic.afm"
+        assert find("Palatino") == bundled
+        with pytest.raises(ValueError, match="Failed to find font"):
+            find("Added Gothic", directory=_afm_dir("afm"), fallback_to_default=False)
+        with pytest.raises(ValueError, match="Failed to find font"):
+            find("Palatino", directory=tmp_path, fallback_to_default=False)
+    finally:
+        fontManager.afmlist = fonts
+        fontManager._findfont_cached.cache_clear()
 
 
 def test_afm_metrics():

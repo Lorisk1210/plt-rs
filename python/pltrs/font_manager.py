@@ -1021,6 +1021,12 @@ def _entries(fontext):
             in _font_manager.font_list(fontext)]
 
 
+@cache
+def _bundled_afm_files():
+    """The files of the AFM fonts pltrs (Rust) bundles, as `_entries` names them."""
+    return frozenset(entry.fname for entry in _entries('afm'))
+
+
 def _native_entry(entry):
     """A `FontEntry` as `_native.font_manager` takes it."""
     return (entry.fname, entry.index, entry.name,
@@ -1502,8 +1508,11 @@ class FontManager:
         order, the bundled ones first, keeping the first best one.
         """
         bundled = Path(cbook._get_data_path('fonts')).resolve()
+        bundled_files = _bundled_afm_files()
         best_score = 1e64 if best is None else best[1]
         for font in self.afmlist:
+            if font.fname in bundled_files:
+                continue
             parents = Path(font.fname).resolve().parents
             if bundled in parents or (
                     directory is not None

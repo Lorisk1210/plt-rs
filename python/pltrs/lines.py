@@ -770,13 +770,11 @@ class Line2D(Artist):
             raise RuntimeError('y must be a sequence')
         self._xorig, self._yorig = _copied(x), _copied(y)
         self._recached()
-        if "_own_state" in self.__dict__:
-            # New arrays and a new path, as matplotlib's ``recache`` makes.
-            self._forget_drawn_data()
         if self.axes is None and not (units._is_natively_supported(x)
                                       and units._is_natively_supported(y)):
             # Values in units convert once the line joins an axes
             # (`_convert_units_for`), as for those it is made with.
+            self._forget_drawn_data()
             self._unit_data = True
             _unusable.drop(self, "data")
             self.stale = True
@@ -789,10 +787,13 @@ class Line2D(Artist):
         try:
             numbers = self._numbers()
         except (TypeError, ValueError):
+            self._forget_drawn_data()
             _unusable.keep(self, "data", None, lambda _: self._numbers())
             self.stale = True
             return
         _unusable.drop(self, "data")
+        if _own_state.RECORDS in self.__dict__:
+            self._forget_drawn_data()
         _deferred_data[self._native] = numbers
         if _artist_staleness.reporting:
             # The numbers reach pltrs (Rust) at once, which runs the
@@ -828,16 +829,18 @@ class Line2D(Artist):
             and _draws_marker(self.get_marker()) and self.get_markersize() > 0)
 
     def _forget_drawn_data(self):
-        """Forget the array of the numbers drawn and the path handed out
-        (`._own_state`): the data were set anew."""
+        """Discard the old array and path after conversion and before the
+        native setter. A converter can read the old path. A stale callback
+        must see the new one."""
         _own_state.drop(self, "xy")
         _own_state.drop(self, "path")
 
     def _convert_units_for(self, axes):
         if self.__dict__.pop("_unit_data", False):
-            _lines.set_data(self._native, _floats(axes.convert_xunits(self._xorig)),
-                            _floats(axes.convert_yunits(self._yorig)))
+            x = _floats(axes.convert_xunits(self._xorig))
+            y = _floats(axes.convert_yunits(self._yorig))
             self._forget_drawn_data()
+            _lines.set_data(self._native, x, y)
 
     def recache_always(self):
         # Convert the original data through the units of the line's axes
@@ -854,13 +857,13 @@ class Line2D(Artist):
         # nothing is waiting to be converted.
         self._recached()
         if always and "_xorig" in self.__dict__:
-            _lines.set_data(self._native, *self._numbers())
+            numbers = self._numbers()
+            self._forget_drawn_data()
+            _lines.set_data(self._native, *numbers)
         elif _own_state.kept(self, "xy") is not None:
             # Keep edits to the current numbers before replacing the array.
             _artist.touch(self._native)
-        else:
-            return
-        self._forget_drawn_data()
+            self._forget_drawn_data()
 
     def _numbers(self):
         """The original data converted through the units of the line's
@@ -1027,11 +1030,11 @@ class Line2D(Artist):
         """
         kept = _own_state.kept(self, "xy")
         y = None if kept is None else np.array(kept[:, 1], dtype=float)
-        self._forget_drawn_data()
         x = None
         if "_xorig" in self.__dict__:
             with contextlib.suppress(TypeError, ValueError):
                 x = _floats(self.convert_xunits(self._xorig))
+        self._forget_drawn_data()
         if x is None and y is None:
             return
         x = _lines.get_xdata(self._native) if x is None else x

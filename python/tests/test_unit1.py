@@ -134,13 +134,50 @@ def test_uuid_converter_shape_of_pandas():
     assert len(ax.xaxis.get_units()._mapping) == 3
 
 
+@pytest.mark.parametrize("setter", ["set_xdata", "set_drawstyle"])
+@pytest.mark.parametrize("new_x", [1, 5])
+def test_line_discards_the_array_read_by_a_unit_converter(setter, new_x):
+    class ReadingConverter(QConverter):
+        read = None
+
+        def convert(self, value, unit, axis):
+            if self.read is not None:
+                read, self.read = self.read, None
+                self.held = read()
+            return super().convert(value, unit, axis)
+
+    converter = munits.registry[Q] = ReadingConverter()
+    _, ax = plt.subplots()
+    line, = ax.plot([Q(0), Q(1)], [2, 3])
+    if setter == "set_xdata":
+        converter.read = lambda: line.get_path().vertices
+        line.set_xdata([Q(0), Q(new_x)])
+    else:
+        line.set_drawstyle("steps-mid")
+        line.get_xdata()[1].m = new_x
+        converter.read = line.get_xydata
+        line.set_drawstyle("default")
+
+    xy = line.get_xydata()
+    assert xy.tolist() == [[0, 2], [new_x, 3]]
+    assert line.get_path().vertices is xy
+    assert xy is not converter.held
+    converter.held[:] = -1
+    ax.relim()
+    assert ax.dataLim.intervalx.tolist() == [0, new_x]
+
+
 def test_set_units_unitdata_replaces_the_categories():
     fig, ax = plt.subplots()
     line, = ax.plot(["a", "b", "c"], [1, 2, 3])
     path = line.get_path()
     xy = line.get_xydata()
+    seen = []
+    line.stale_callback = lambda artist, stale: seen.append(artist.get_path())
     units = category.UnitData(["c", "b", "a"])
     ax.xaxis.set_units(units)
+    line.stale = True
+    assert seen and all(p is line.get_path() for p in seen)
     xy[:] = 0
     assert line.get_path() is not path
     assert line.get_path().vertices is line.get_xydata()

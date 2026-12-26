@@ -63,6 +63,7 @@ import numpy as np
 from . import _api, cbook, scale
 from ._native import colors as _colors
 from ._native import register as _register
+from ._program_classes import from_program as _from_program
 from ._color_data import BASE_COLORS, TABLEAU_COLORS, CSS4_COLORS, XKCD_COLORS
 
 
@@ -3358,6 +3359,8 @@ def _make_norm_from_scale(
             return value[0] if is_scalar else value
 
         def autoscale_None(self, A):
+            if _can_skip_autoscale(self, A):
+                return
             # i.e. A[np.isfinite(...)], but also for non-array A's
             in_trf_domain = np.extract(np.isfinite(self._trf.transform(A)), A)
             if in_trf_domain.size == 0:
@@ -3495,6 +3498,45 @@ class AsinhNorm(Normalize):
     @linear_width.setter
     def linear_width(self, value):
         self._scale.linear_width = value
+
+
+def _can_skip_autoscale(norm, A):
+    # With both limits set, Normalize ignores the transformed data. Only
+    # skip native maps that cannot warn, reject the input or call user code.
+    if type(norm) is not SymLogNorm and type(norm) is not AsinhNorm:
+        return False
+    if norm.vmin is None or norm.vmax is None:
+        return False
+    if type(A) is np.ma.MaskedArray:
+        if A._baseclass is not np.ndarray or not {"reshape", "ravel", "take"}.isdisjoint(vars(A)):
+            return False
+        mask = A._mask
+        if mask is not np.ma.nomask and (
+                type(mask) is not np.ndarray or mask.shape != A.shape or mask.dtype != bool):
+            return False
+    elif type(A) is not np.ndarray:
+        return False
+    if A.ndim not in (1, 2):
+        return False
+
+    trf = norm._trf
+    if type(trf) is scale.SymmetricalLogTransform:
+        kind, params = "symlog", (trf.base, trf.linthresh, trf.linscale)
+    elif type(trf) is scale.AsinhTransform:
+        kind, params = "asinh", (trf.linear_width,)
+    else:
+        return False
+    # Native maps convert the parameters to doubles. A custom number can
+    # run code here, and a large integer can raise OverflowError.
+    if not all((type(p) is float or type(p) is int) and p <= sys.float_info.max
+               for p in params):
+        return False
+    methods = ("transform", "transform_non_affine", "transform_affine", "get_affine")
+    return (scale._maps_natively(kind, params, A)
+            and type(trf.input_dims) is int and trf.input_dims == 1
+            and not _from_program(Normalize.autoscale_None)
+            and all(name not in vars(trf) and not _from_program(getattr(type(trf), name))
+                    for name in methods))
 
 
 class PowerNorm(Normalize):

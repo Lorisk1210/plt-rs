@@ -315,6 +315,20 @@ mod tests {
     }
 
     #[test]
+    fn crop_keeps_the_outermost_pixels_of_the_blur() {
+        // A solid edge gives nonzero coverage at the full radius of the
+        // sampled kernel, the even boxes and the odd boxes.
+        let mask = square(64, 24, 40);
+        for (sigma, radius, coverage) in [(1.99, 6, 1), (2.0, 5, 3), (2.5, 6, 2)] {
+            let blurred = mask.blurred(sigma);
+            for edge in [24 - radius, 39 + radius] {
+                assert_eq!(blurred.get(edge, 32), Some(coverage), "σ = {sigma}");
+                assert_eq!(blurred.get(32, edge), Some(coverage), "σ = {sigma}");
+            }
+        }
+    }
+
+    #[test]
     fn cropped_blur_matches_the_full_mask() {
         for (x, y) in [(0, 0), (89, 0), (41, 32), (0, 60), (89, 60)] {
             let mut mask = Mask::new(97, 65).unwrap();

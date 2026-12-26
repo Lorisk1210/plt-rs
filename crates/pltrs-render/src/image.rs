@@ -97,19 +97,46 @@ impl RgbaImage {
     /// are (matplotlib's `cbook._get_nonzero_slices` of the alpha
     /// channel).
     pub fn opaque_bounds(&self) -> Option<(usize, usize, usize, usize)> {
-        let alpha = |x: usize, y: usize| self.data[(y * self.width + x) * 4 + 3];
-        let rows: Vec<usize> = (0..self.height)
-            .filter(|&y| (0..self.width).any(|x| alpha(x, y) != 0))
-            .collect();
-        let columns: Vec<usize> = (0..self.width)
-            .filter(|&x| (0..self.height).any(|y| alpha(x, y) != 0))
-            .collect();
-        Some((
-            *columns.first()?,
-            *rows.first()?,
-            *columns.last()? + 1,
-            *rows.last()? + 1,
-        ))
+        const BLOCK: usize = 32;
+        // A bitwise OR of packed pixels combines the alpha bytes independently of RGB.
+        let has_alpha = |pixels: &[[u8; 4]]| {
+            let rgba = pixels
+                .iter()
+                .fold(0, |bits, &p| bits | u32::from_ne_bytes(p));
+            rgba.to_ne_bytes()[3] != 0
+        };
+        let visible = |p: &[u8; 4]| p[3] != 0;
+
+        // Skip transparent blocks, then find the first and last visible pixels.
+        let (pixels, _) = self.data.as_chunks::<4>();
+        let (front, _) = pixels.as_chunks::<BLOCK>();
+        let (_, back) = pixels.as_rchunks::<BLOCK>();
+        let clear = |&block: &&[_; BLOCK]| !has_alpha(block);
+        let head = front.iter().take_while(clear).count() * BLOCK;
+        let first = head + pixels[head..].iter().position(visible)?;
+        let tail = back.iter().rev().take_while(clear).count() * BLOCK;
+        let last = pixels[..pixels.len() - tail].iter().rposition(visible)?;
+
+        let width = self.width;
+        let top = first / width;
+        let bottom = last / width + 1;
+        let (first_x, last_x) = (first % width, last % width);
+        let mut left = first_x.min(last_x);
+        let mut right = first_x.max(last_x) + 1;
+
+        // Only pixels outside the known column bounds can widen the box.
+        for row in pixels[top * width..bottom * width].chunks_exact(width) {
+            if left == 0 && right == width {
+                break;
+            }
+            if has_alpha(&row[..left]) {
+                left = row.iter().position(visible)?;
+            }
+            if has_alpha(&row[right..]) {
+                right = row.iter().rposition(visible)? + 1;
+            }
+        }
+        Some((left, top, right, bottom))
     }
 
     /// The part `(left, top, right, bottom)` (ends exclusive) of the
@@ -150,6 +177,36 @@ mod tests {
         assert_eq!(image.opaque_bounds(), Some((2, 1, 3, 2)));
         assert_eq!(image.crop((2, 1, 3, 2)).data(), &[0, 0, 0, 255]);
         assert_eq!(RgbaImage::transparent(2, 2).opaque_bounds(), None);
+    }
+
+    #[test]
+    fn empty_dimensions_have_no_bounds() {
+        for (width, height) in [(0, 0), (0, usize::MAX), (usize::MAX, 0)] {
+            assert_eq!(RgbaImage::transparent(width, height).opaque_bounds(), None);
+        }
+    }
+
+    #[test]
+    fn bounds_use_only_alpha_at_each_pixel() {
+        for width in [1, 3, 31, 32, 33, 65] {
+            let mut image = RgbaImage::new(width, 5, [255, 128, 1, 0].repeat(width * 5)).unwrap();
+            assert_eq!(image.opaque_bounds(), None);
+            for i in 0..width * 5 {
+                let (x, y) = (i % width, i / width);
+                image.data_mut()[i * 4 + 3] = 1;
+                assert_eq!(image.opaque_bounds(), Some((x, y, x + 1, y + 1)));
+                image.data_mut()[i * 4 + 3] = 0;
+            }
+        }
+    }
+
+    #[test]
+    fn middle_rows_can_widen_both_sides_of_the_box() {
+        let mut image = RgbaImage::transparent(129, 7);
+        for (x, y) in [(80, 1), (48, 5), (32, 2), (96, 2), (3, 4), (126, 4)] {
+            image.data_mut()[(y * 129 + x) * 4 + 3] = 128;
+        }
+        assert_eq!(image.opaque_bounds(), Some((3, 1, 127, 6)));
     }
 
     #[test]

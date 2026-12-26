@@ -34,6 +34,15 @@ def test_markevery_empty_mask_and_index_overflow():
         line.set_markevery(np.array([0, 2**63], dtype=np.uint64))
 
 
+@pytest.mark.skipif(np.lib.NumpyVersion(np.__version__) < "2.0.0",
+                    reason="NumPy 2 added StringDType")
+def test_markevery_rejects_strings_after_a_boolean_missing_value():
+    dtype = np.dtypes.StringDType(na_object=True)
+    every = np.array([True, "left", "", "right"], dtype=dtype)
+    with pytest.raises(ValueError, match="not a recognized value"):
+        _native.lines.markevery_indices(every, np.zeros((4, 2)), None)
+
+
 @pytest.mark.parametrize("every, message", [
     (np.array([0., 2.]), "not a valid numpy fancy index"),
     (np.array([0, 2.], dtype=object), "not a valid numpy fancy index"),

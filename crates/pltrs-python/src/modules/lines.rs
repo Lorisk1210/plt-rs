@@ -204,8 +204,15 @@ fn array_markevery(object: &Bound<'_>) -> Option<MarkEvery> {
     if !object.is_plain_ndarray() || object.getattr("ndim").ok()?.extract::<usize>().ok()? != 1 {
         return None;
     }
+    // A StringDType array can start with a boolean missing value.
+    // NdArray would then convert each string to its truth value.
+    let dtype = object.getattr("dtype").ok()?;
+    let kind: String = dtype.getattr("kind").ok()?.extract().ok()?;
+    if !matches!(kind.as_str(), "b" | "i" | "u") {
+        return None;
+    }
     let first = object.try_iter().ok()?.next()?.ok()?;
-    if first.type_name().starts_with("bool") {
+    if kind == "b" {
         Some(MarkEvery::Mask(
             object.extract::<NdArray<bool>>().ok()?.data,
         ))

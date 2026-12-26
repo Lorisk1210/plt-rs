@@ -63,7 +63,6 @@ import numpy as np
 from . import _api, cbook, scale
 from ._native import colors as _colors
 from ._native import register as _register
-from ._program_classes import from_program as _from_program
 from ._color_data import BASE_COLORS, TABLEAU_COLORS, CSS4_COLORS, XKCD_COLORS
 
 
@@ -3500,43 +3499,84 @@ class AsinhNorm(Normalize):
         self._scale.linear_width = value
 
 
+def _class_member(cls, name):
+    # Read a method or property without calling a replacement descriptor.
+    for base in cls.__mro__:
+        namespace = vars(base)
+        if name in namespace:
+            return namespace[name]
+    return None
+
+
+# A replacement can come from another pltrs class or be a callable
+# without a Python code object. Compare the methods themselves.
+_TRANSFORM_METHODS = ("transform", "transform_non_affine", "transform_affine",
+                      "get_affine")
+_AUTOSCALE_DEFAULTS = {
+    cls: {name: _class_member(cls, name) for name in names}
+    for cls, names in (
+        (SymLogNorm, ("vmin", "vmax")),
+        (AsinhNorm, ("vmin", "vmax")),
+        (np.ma.MaskedArray, ("reshape", "ravel", "take")),
+        (scale.SymmetricalLogTransform, _TRANSFORM_METHODS),
+        (scale.AsinhTransform, _TRANSFORM_METHODS),
+    )
+}
+_AUTOSCALE_NONE = Normalize.autoscale_None
+_IDENTITY_TRANSFORM = scale.IdentityTransform.transform
+
+
+def _uses_autoscale_defaults(obj):
+    cls = type(obj)
+    defaults = _AUTOSCALE_DEFAULTS.get(cls)
+    return (defaults is not None and defaults.keys().isdisjoint(vars(obj))
+            and all(_class_member(cls, name) is original
+                    for name, original in defaults.items()))
+
+
 def _can_skip_autoscale(norm, A):
     # With both limits set, Normalize ignores the transformed data. Only
     # skip native maps that cannot warn, reject the input or call user code.
-    if type(norm) is not SymLogNorm and type(norm) is not AsinhNorm:
+    if type(norm) is SymLogNorm:
+        transform = scale.SymmetricalLogTransform
+    elif type(norm) is AsinhNorm:
+        transform = scale.AsinhTransform
+    else:
         return False
-    if norm.vmin is None or norm.vmax is None:
+    if norm._vmin is None or norm._vmax is None:
+        return False
+    if type(A) is not np.ndarray and type(A) is not np.ma.MaskedArray:
+        return False
+    if A.ndim not in (1, 2) or A.dtype != np.float64:
         return False
     if type(A) is np.ma.MaskedArray:
-        if A._baseclass is not np.ndarray or not {"reshape", "ravel", "take"}.isdisjoint(vars(A)):
+        if A._baseclass is not np.ndarray or not _uses_autoscale_defaults(A):
             return False
         mask = A._mask
         if mask is not np.ma.nomask and (
                 type(mask) is not np.ndarray or mask.shape != A.shape or mask.dtype != bool):
             return False
-    elif type(A) is not np.ndarray:
-        return False
-    if A.ndim not in (1, 2):
-        return False
 
     trf = norm._trf
+    if type(trf) is not transform or not _uses_autoscale_defaults(trf):
+        return False
+    # The generated norm delegates to its base class. The affine part
+    # of each transform delegates to IdentityTransform.
+    if (not _uses_autoscale_defaults(norm)
+            or _class_member(type(norm).__base__, "autoscale_None") is not _AUTOSCALE_NONE
+            or _class_member(scale.IdentityTransform, "transform") is not _IDENTITY_TRANSFORM):
+        return False
     if type(trf) is scale.SymmetricalLogTransform:
         kind, params = "symlog", (trf.base, trf.linthresh, trf.linscale)
-    elif type(trf) is scale.AsinhTransform:
-        kind, params = "asinh", (trf.linear_width,)
     else:
-        return False
+        kind, params = "asinh", (trf.linear_width,)
     # Native maps convert the parameters to doubles. A custom number can
     # run code here, and a large integer can raise OverflowError.
     if not all((type(p) is float or type(p) is int) and p <= sys.float_info.max
                for p in params):
         return False
-    methods = ("transform", "transform_non_affine", "transform_affine", "get_affine")
     return (scale._maps_natively(kind, params, A)
-            and type(trf.input_dims) is int and trf.input_dims == 1
-            and not _from_program(Normalize.autoscale_None)
-            and all(name not in vars(trf) and not _from_program(getattr(type(trf), name))
-                    for name in methods))
+            and type(trf.input_dims) is int and trf.input_dims == 1)
 
 
 class PowerNorm(Normalize):

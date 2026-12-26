@@ -1,5 +1,7 @@
 """Autoscaling a color norm with fixed limits."""
 
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 
@@ -55,6 +57,47 @@ def test_fixed_limits_still_call_program_transforms():
     norm.autoscale_None(np.ones(3))
     colors.FuncNorm((forward, np.exp), vmin=-1, vmax=1).autoscale_None(np.ones(4))
     assert shapes == [(3, 1), (4, 1)]
+
+
+def test_fixed_limits_call_a_transform_spy(monkeypatch):
+    norm = colors.AsinhNorm(vmin=-1, vmax=1)
+    spy = Mock(spec=scale.AsinhTransform.transform_non_affine,
+               wraps=norm._trf.transform_non_affine)
+    monkeypatch.setattr(scale.AsinhTransform, "transform_non_affine", spy)
+    norm.autoscale_None(np.ones(3))
+    spy.assert_called_once()
+    assert spy.call_args.args[0].shape == (3, 1)
+
+
+@pytest.mark.parametrize("cls, name", [
+    (scale.IdentityTransform, "transform"),
+    (np.ma.MaskedArray, "reshape"),
+])
+def test_fixed_limits_still_call_class_overrides(cls, name, monkeypatch):
+    def replaced(*args, **kwargs):
+        raise ValueError("from override")
+
+    norm = colors.SymLogNorm(1, vmin=-1, vmax=1)
+    values = np.ma.array([1., 2.], mask=[0, 1])
+    monkeypatch.setattr(cls, name, replaced)
+    with pytest.raises(ValueError, match="from override"):
+        norm.autoscale_None(values)
+
+
+def test_fixed_limits_read_the_limits_after_validation(monkeypatch):
+    norm = colors.SymLogNorm(1, vmin=-1, vmax=1)
+    reads = []
+
+    def read_limit(self):
+        reads.append(self._vmin)
+        return self._vmin
+
+    monkeypatch.setattr(colors.Normalize, "vmin", property(read_limit))
+    with pytest.raises(ValueError, match="Input values must have shape"):
+        norm.autoscale_None(np.ones((2, 2, 2)))
+    assert not reads
+    norm.autoscale_None(np.ones(2))
+    assert reads == [-1]
 
 
 def test_fixed_limits_still_call_array_and_parameter_overrides():

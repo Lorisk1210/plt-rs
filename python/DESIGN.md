@@ -1084,11 +1084,10 @@ copy of each changed object. The cost is per call so that `contains`, a
 measure and a getter see the change at once. Three rules keep it small:
 
 * *Native functions that read none of this state tell nobody.* They are
-  listed in `binding::own_state::PASSING_BY`. The list has 35 functions,
-  each with a line that says what it reads or writes. The hand-over waits
-  for the next call that reads the artist. Thus a setter and a change in
-  place are two writes in either order, as in matplotlib. Follow these
-  rules for the list:
+  listed in `binding::own_state::PASSING_BY`, each with a line that says
+  what it reads or writes. The hand-over waits for the next call that
+  reads the artist. Thus a setter and a change in place are two writes
+  in either order, as in matplotlib. Follow these rules for the list:
   * Add a function only after you read its Rust code. An unlisted
     function tells, which is slower but never wrong.
   * If a listed function writes recorded state, only setters that forget

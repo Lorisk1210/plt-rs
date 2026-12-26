@@ -1704,10 +1704,6 @@ class Polygon(Patch):
         """Get the `.Path` of the polygon."""
         return self._native_path()
 
-    def _outline(self):
-        """The vertices and the closedness of the polygon."""
-        return _patches.polygon(self._native)
-
     def _set_outline(self, xy, closed):
         self._take_outline(xy, closed)
         if "_own_state" in self.__dict__:
@@ -1741,7 +1737,7 @@ class Polygon(Patch):
 
     def get_closed(self):
         """Return whether the polygon is closed."""
-        return self._outline()[1]
+        return _patches.get_closed(self._native)
 
     def set_closed(self, closed):
         """
@@ -2247,9 +2243,6 @@ class FancyArrow(Polygon):
         # Read back, and made anew by `set_data`, as matplotlib's
         # ``_make_verts``; its polygon is the one set then.
         _values.assign(self, "verts", verts)
-
-    def _outline(self):
-        return _patches.fancy_arrow_outline(self._native)
 
     def _take_outline(self, xy, closed):
         _patches.set_fancy_arrow_outline(self._native, xy, closed)

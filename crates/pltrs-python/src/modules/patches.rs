@@ -20,7 +20,7 @@ use pltrs_core::{Affine2D, Path, Point};
 
 use super::lines::{PyLineStyle, cap_style, join_style};
 use super::path::{PathArrays, PyPath, path_arrays};
-use super::transforms::{affine, matrix, points, points_array};
+use super::transforms::{affine, matrix, points};
 use crate::binding::dict_items;
 use crate::binding::prelude::*;
 
@@ -488,15 +488,15 @@ fn set_circle(
     Ok(())
 }
 
-/// The vertices (`(N, 2)`, closed polygons repeating the first) and
-/// whether the polygon is closed.
-fn polygon(patch: Patch<Polygon>) -> PyResult<(NdArray, bool)> {
-    let shape = patch.shape();
-    let vertices = shape.vertices();
-    Ok((
-        points_array(vertices, vec![vertices.len(), 2])?,
-        shape.is_closed(),
-    ))
+/// Whether a polygon or a fancy arrow is closed (`Polygon.get_closed`).
+fn get_closed(patch: RawHandle) -> PyResult<bool> {
+    if let Some(polygon) = patch.downcast::<Patch<Polygon>>() {
+        return Ok(polygon.is_closed());
+    }
+    if let Some(arrow) = patch.downcast::<Patch<FancyArrow>>() {
+        return Ok(arrow.is_closed());
+    }
+    Err(PyErr::type_error("expected a polygon or a fancy arrow"))
 }
 
 /// Sets a polygon's vertices and closedness.
@@ -704,7 +704,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("update_style_from", update_style_from)?;
     module.add("circle", circle)?;
     module.add("set_circle", set_circle)?;
-    module.add("polygon", polygon)?;
+    module.add("get_closed", get_closed)?;
     module.add("set_polygon", set_polygon)?;
     module.add("wedge", wedge)?;
     module.add("set_wedge", set_wedge)?;

@@ -44,14 +44,14 @@ class _FigureState:
         self._native = _archive.new_figure() if native is None else native
         self._restored = native is not None
         self._pending = []
-        self._figures = weakref.WeakValueDictionary()
+        # The root figure to tell before another pickler makes the archive
+        # again (`._own_state.pickling`).
+        self.figure = None
 
     def __reduce__(self):
-        # Any artist's handle can reach this archive first. A shallow
-        # copy of a figure shares the archive with the original.
-        from . import _own_state
-        for figure in list(self._figures.values()):
-            _own_state.tell_figure(figure)
+        if self.figure is not None:
+            from . import _own_state
+            _own_state.tell_figure(self.figure)
         return (_FigureState, (), _archive.archive_figure(self._native))
 
     def __setstate__(self, state):
@@ -85,16 +85,23 @@ def state_of(native):
     return state
 
 
-def follow(figure):
-    """Check the mutable objects of *figure* before each archive."""
-    state = state_of(figure._native)
-    # A previous pickle can still hold this state through an artist.
-    # Keep the root handle so the state cannot retain a removed artist.
-    state._native = figure._native
-    # A shallow copy can compare equal to the original and own other artists.
-    state._figures[id(figure)] = figure
-    # The registry keeps the state alive but omits it from its pickle.
-    figure._artists._pickle_state = state
+def made_state_of(native):
+    """The `_FigureState` that `state_of` made for the figure of *native*,
+    while a pickler holds it, else None."""
+    return _STATES.get(_archive.figure_key(native))
+
+
+def when_readable(artist, callback):
+    """Call *callback* once pltrs (Rust) can read *artist*, read back from a
+    pickle: at once, or once the native state of its root figure is read
+    back (a figure reached from inside an artist's state is read later)."""
+    figure = artist.__dict__.get("_figure")
+    figure = getattr(figure, "__dict__", {}).get("_figure", figure)
+    state = None if figure is None else vars(figure).get("_unpickling_state")
+    if state is None:
+        callback()
+    else:
+        state.when_restored(callback)
 
 
 def _handle(state, artist_id):

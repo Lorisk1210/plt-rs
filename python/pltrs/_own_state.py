@@ -67,7 +67,7 @@ from .path import Path
 RECORDS = "_own_state"
 
 #: The attribute of a root figure holding its artists with records,
-#: weakly.
+#: weakly, by id: two artists of the program's can compare equal.
 OWNERS = "_own_state_artists"
 #: The attribute of a root figure holding what it asks besides (`follow`).
 FOLLOWED = "_own_state_followed"
@@ -305,17 +305,6 @@ def _record(artist, state, obj, seen, native):
         state.own(artist, obj)
 
 
-def _watch(figure, name):
-    """Track objects to check before a layout or a pickle."""
-    from . import _pickling
-    from .axes import _program_locators
-    # Distinct artists that compare equal can have different arrays.
-    objects = figure.__dict__[name] = weakref.WeakValueDictionary()
-    _program_locators.follow_own_state(figure)
-    _pickling.follow(figure)
-    return objects
-
-
 def tell(artist):
     """Have *artist*, which has records, told before every native call
     taking its native object (again once it has another: `._handles.adopt`),
@@ -325,7 +314,9 @@ def tell(artist):
     if figure is not None:
         owners = figure.__dict__.get(OWNERS)
         if owners is None:
-            owners = _watch(figure, OWNERS)
+            owners = figure.__dict__[OWNERS] = weakref.WeakValueDictionary()
+            from .axes import _program_locators
+            _program_locators.follow_own_state(figure)
         owners[id(artist)] = artist
 
 
@@ -464,7 +455,9 @@ def follow(obj, figure):
     """
     followed = figure.__dict__.get(FOLLOWED)
     if followed is None:
-        followed = _watch(figure, FOLLOWED)
+        followed = figure.__dict__[FOLLOWED] = weakref.WeakValueDictionary()
+        from .axes import _program_locators
+        _program_locators.follow_own_state(figure)
     followed[id(obj)] = obj
 
 
@@ -525,8 +518,9 @@ def sync(artist):
         _mirrors.push(artist._mirror, artist)
 
 
-def _watched(figure, name):
-    """Take a snapshot before a callback can change the collection."""
+def _listed(figure, name):
+    """The live objects the root *figure* lists as *name* (`OWNERS`,
+    `FOLLOWED`), copied: telling one can add others."""
     objects = figure.__dict__.get(name)
     return list(objects.values()) if objects else ()
 
@@ -534,10 +528,10 @@ def _watched(figure, name):
 def sync_figure(figure):
     """`sync` every artist with records of the root *figure* that is in
     it, while pltrs (Rust) lays the figure out to draw it."""
-    for artist in _watched(figure, OWNERS):
+    for artist in _listed(figure, OWNERS):
         if artist._figure is figure and not artist.__dict__.get("_decoupled"):
             sync(artist)
-    for followed in _watched(figure, FOLLOWED):
+    for followed in _listed(figure, FOLLOWED):
         followed._take_changed_in_place()
 
 
@@ -547,9 +541,9 @@ def tell_figure(figure):
     figure's artists (to measure them, to recompute data limits, to
     pickle them)."""
     figure = getattr(figure, "_figure", figure)
-    for artist in _watched(figure, OWNERS):
+    for artist in _listed(figure, OWNERS):
         _artist.touch(artist._native)
-    for followed in _watched(figure, FOLLOWED):
+    for followed in _listed(figure, FOLLOWED):
         followed._take_changed_in_place()
 
 
@@ -582,6 +576,30 @@ CLIP_BOX = State("clip_box", lambda artist: artist._clipbox,
 #: in it until then clip.
 CLIP_PATH = State("clip_path", lambda artist: None,
                   lambda artist, path: artist._take_clip_path(path), until_drawn=True)
+
+
+def pickling(artist, state, figure):
+    """Before *artist* is pickled as *state* (its ``__dict__``, copied):
+    tell it and the artists of its root *figure* (None outside any), so
+    that the pickle holds what the program changed, and leave the records
+    out of *state* (the artist read back hands out objects of its own).
+
+    A pickler archives the figure once, at the first artist it reaches, so
+    the artists it reaches later need not tell the others. If the archive
+    is of another pickler that still lives, its `._pickling._FigureState`
+    tells them before it is made again. The figure itself always tells
+    them: a shallow copy of it makes no archive."""
+    if state.pop(RECORDS, None) is not None:
+        _artist.touch(artist._native)
+    if figure is not None:
+        state.pop(OWNERS, None)
+        state.pop(FOLLOWED, None)
+        from . import _pickling
+        archived = _pickling.made_state_of(artist._native)
+        if archived is None or artist is figure:
+            tell_figure(figure)
+        else:
+            archived.figure = figure
 
 
 #: The attribute of an artist holding the lists of artists it handed out
@@ -663,7 +681,7 @@ def _digest(vertices, codes):
 
 
 #: The attribute of a path holding the artists that keep it as their own,
-#: weakly; copies and pickles of the path, paths of their own, leave it
+#: weakly, by id; copies and pickles of the path, paths of their own, leave it
 #: out (`.Path.__getstate__`).
 PATH_OWNERS = "_owned_by"
 
@@ -680,8 +698,8 @@ def note_paths(artist, paths):
         _paths_by_content[_digest(path.vertices, path.codes)] = path
         owners = path.__dict__.get(PATH_OWNERS)
         if owners is None:
-            owners = path.__dict__[PATH_OWNERS] = weakref.WeakSet()
-        owners.add(artist)
+            owners = path.__dict__[PATH_OWNERS] = weakref.WeakValueDictionary()
+        owners[id(artist)] = artist
 
 
 def path_assigned(path):
@@ -694,7 +712,7 @@ def path_assigned(path):
     move the outline their Axes clips to as they are drawn), where no
     artist is told.
     """
-    for artist in list(path.__dict__[PATH_OWNERS]):
+    for artist in list(path.__dict__[PATH_OWNERS].values()):
         if "_native" in artist.__dict__:
             sync(artist)
 

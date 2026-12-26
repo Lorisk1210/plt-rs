@@ -1,8 +1,6 @@
 """
-matplotlib's `~.Axes.stackplot`, for an Axes class of the program's that
-overrides `~.Axes.fill_between`, which matplotlib's draws each layer
-with and pltrs (Rust) makes itself otherwise (matplotlib 3.11's code, as
-it is, under the Matplotlib License).
+matplotlib's `~.Axes.stackplot` for custom `~.Axes.fill_between` methods
+and integer weights (matplotlib 3.11, under the Matplotlib License).
 """
 
 import numpy as np
@@ -10,13 +8,10 @@ import numpy as np
 from . import _api, _style_helpers, cbook, collections
 
 
-def stackplot(axes, x, *args,
+def stackplot(axes, x, y, *,
               labels=(), colors=None, baseline='zero',
               **kwargs):
-    """`stackplot` as matplotlib makes it: each layer through
-    *axes*' `~.Axes.fill_between`, which a class of the program's overrides."""
-
-    y = np.vstack(args)
+    """Stack the rows of *y* and draw each layer with `~.Axes.fill_between`."""
 
     labels = iter(labels)
     if colors is None:

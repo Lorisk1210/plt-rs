@@ -9,6 +9,8 @@ matplotlib through the alias of ``python/tests/leaks/alias``.
 """
 
 import datetime
+import sys
+import types
 import uuid
 
 import numpy as np
@@ -89,6 +91,44 @@ def extent(artist, fig):
     return np.round(artist.get_window_extent(fig.canvas.get_renderer()).bounds, 1).tolist()
 
 
+def test_plot_missing_float_values():
+    _, ax = plt.subplots()
+    data = np.ma.array([[np.nan, np.nan], [1., np.nan], [2., np.nan]],
+                       mask=[[False, False], [True, False], [False, False]])
+    first, second = ax.plot(data)
+    assert ax.yaxis.get_converter() is None
+    np.testing.assert_array_equal(first.get_ydata(orig=False), [np.nan, np.nan, 2.])
+    np.testing.assert_array_equal(second.get_ydata(orig=False), [np.nan] * 3)
+
+
+def test_float_array_converter_after_leading_nans():
+    scalar = munits.ConversionInterface()
+    array = munits.ConversionInterface()
+    registry = munits.Registry({np.float32: scalar})
+    data = np.array([[np.nan, np.inf], [np.nan, 2.]], dtype=np.float32)
+    assert registry.get_converter(data) is scalar
+    assert registry.get_converter(data[:, 0]) is scalar
+    registry[np.ndarray] = array
+    assert registry.get_converter(data) is array
+
+
+def test_object_array_converter_after_nan():
+    registry = munits.Registry({Q: QConverter()})
+    assert registry.get_converter(np.array([np.nan, Q(1)], object)) is registry[Q]
+
+
+def test_registry_subclass_gets_first_finite_float():
+    converter = munits.ConversionInterface()
+
+    class ByValue(munits.Registry):
+        def get_converter(self, x):
+            if isinstance(x, np.floating):
+                return converter if x == 1 else None
+            return super().get_converter(x)
+
+    assert ByValue().get_converter(np.array([np.nan, 1.])) is converter
+
+
 def test_errorbar_timedelta_ends_as_matplotlib_adds_them():
     # ``date + timedelta(hours=-12)`` is the day before; matplotlib adds
     # the negated error, so the lower end of the first bar is June 30.
@@ -134,11 +174,53 @@ def test_uuid_converter_shape_of_pandas():
     assert len(ax.xaxis.get_units()._mapping) == 3
 
 
+@pytest.mark.parametrize("setter", ["set_xdata", "set_drawstyle"])
+@pytest.mark.parametrize("new_x", [1, 5])
+def test_line_discards_the_array_read_by_a_unit_converter(setter, new_x):
+    class ReadingConverter(QConverter):
+        read = None
+
+        def convert(self, value, unit, axis):
+            if self.read is not None:
+                read, self.read = self.read, None
+                self.held = read()
+            return super().convert(value, unit, axis)
+
+    converter = munits.registry[Q] = ReadingConverter()
+    _, ax = plt.subplots()
+    line, = ax.plot([Q(0), Q(1)], [2, 3])
+    if setter == "set_xdata":
+        converter.read = lambda: line.get_path().vertices
+        line.set_xdata([Q(0), Q(new_x)])
+    else:
+        line.set_drawstyle("steps-mid")
+        line.get_xdata()[1].m = new_x
+        converter.read = line.get_xydata
+        line.set_drawstyle("default")
+
+    xy = line.get_xydata()
+    assert xy.tolist() == [[0, 2], [new_x, 3]]
+    assert line.get_path().vertices is xy
+    assert xy is not converter.held
+    converter.held[:] = -1
+    ax.relim()
+    assert ax.dataLim.intervalx.tolist() == [0, new_x]
+
+
 def test_set_units_unitdata_replaces_the_categories():
     fig, ax = plt.subplots()
     line, = ax.plot(["a", "b", "c"], [1, 2, 3])
+    path = line.get_path()
+    xy = line.get_xydata()
+    seen = []
+    line.stale_callback = lambda artist, stale: seen.append(artist.get_path())
     units = category.UnitData(["c", "b", "a"])
     ax.xaxis.set_units(units)
+    line.stale = True
+    assert seen and all(p is line.get_path() for p in seen)
+    xy[:] = 0
+    assert line.get_path() is not path
+    assert line.get_path().vertices is line.get_xydata()
     fig.canvas.draw()
     assert [t.get_text() for t in ax.get_xticklabels()] == ["c", "b", "a"]
     assert line.get_xdata(orig=False).tolist() == [2.0, 1.0, 0.0]
@@ -166,6 +248,44 @@ def test_unitdata_of_bytes():
     assert dict(ax.xaxis.get_units()._mapping) == {b"b": 0, b"a": 1}
 
 
+@pytest.mark.parametrize("names, positions", [
+    (np.array("west"), 1.),
+    (np.array([], dtype=str), []),
+    (np.array(["東", "west", "北", "west"], dtype=">U4")[::-1], [1., 2., 1., 3.]),
+    (np.array([b"south", b"north", b"south"]), [2., 3., 2.]),
+    (np.array(["east", b"north"], dtype=object), [0., 2.]),
+    (np.ma.array(["west", "north"], mask=[False, True]), [1., 2.]),
+])
+def test_category_array_positions(names, positions):
+    _, ax = plt.subplots()
+    ax.xaxis.update_units(np.array(["east", "west"]))
+    result = ax.xaxis.convert_units(names)
+    assert result.dtype == np.float64
+    assert result.shape == names.shape
+    np.testing.assert_array_equal(result, positions)
+
+
+def test_category_array_follows_shared_units():
+    _, (a, b) = plt.subplots(1, 2, sharex=True)
+    a.xaxis.update_units(np.array(["a", "b", "a"]))
+    units = a.xaxis.get_units()
+    assert b.xaxis.get_units() is units
+    units.update(["c"])
+    b.xaxis.update_units(np.array(["d", "a"]))
+    names = np.array(["d", "c", "b", "a"])
+    np.testing.assert_array_equal(a.xaxis.convert_units(names), [3, 2, 1, 0])
+    a.xaxis.set_units(category.UnitData(["d", "b", "a"]))
+    np.testing.assert_array_equal(b.xaxis.convert_units(names), [0, 3, 1, 2])
+
+
+def test_category_array_rejects_mixed_numbers():
+    _, ax = plt.subplots()
+    ax.xaxis.update_units(np.array(["east", "west"]))
+    with pytest.raises(munits.ConversionError) as error:
+        ax.xaxis.convert_units(np.array(["east", 1], dtype=object))
+    assert isinstance(error.value.__cause__, TypeError)
+
+
 def test_masked_dates_plot_and_date2num():
     masked = np.ma.masked_array([datetime.datetime(2024, 1, k) for k in (1, 2, 3)],
                                 mask=[0, 1, 0])
@@ -190,6 +310,72 @@ def test_bar_of_masked_dates_fails_as_matplotlib():
                        r"1970-01-01T00:00:00\), but Matplotlib dates must be between "
                        r"year 0001 and 9999\.$"):
         fig.canvas.draw()
+
+
+def test_date_axis_uses_datetime64_without_an_object_array():
+    class Dates:
+        def to_numpy(self):
+            return np.array(["NaT", "1970-01-02T12:00"], dtype="datetime64[us]")
+
+        def __array__(self, dtype=None, copy=None):
+            raise AssertionError("Use the datetime64 array from to_numpy()")
+
+    _, ax = plt.subplots()
+    ax.xaxis.update_units([D0])
+    np.testing.assert_array_equal(ax.convert_xunits(Dates()), [np.nan, 1.5])
+
+
+def test_date_axis_converts_pandas_dates_and_keeps_numbers():
+    pd = pytest.importorskip("pandas")
+    _, ax = plt.subplots()
+    ax.xaxis.update_units([D0])
+    index = pd.DatetimeIndex([pd.NaT, "1970-01-02 12:00"])
+    for values in (index, pd.Series(index)):
+        np.testing.assert_array_equal(ax.convert_xunits(values), [np.nan, 1.5])
+        assert ax.convert_xunits(values[:0]).shape == (0,)
+    numbers = pd.Series([0., 1.5])
+    assert ax.convert_xunits(numbers) is numbers
+
+
+def test_numeric_units_leave_lazy_pandas_unloaded(monkeypatch):
+    class LazyPandas(types.ModuleType):
+        def __getattribute__(self, name):
+            raise AssertionError(f"Unexpected access to pandas.{name}")
+
+    _, ax = plt.subplots()
+    monkeypatch.setitem(sys.modules, "pandas", LazyPandas("pandas"))
+    numbers = range(2)
+    assert ax.convert_xunits(numbers) is numbers
+
+
+@pytest.mark.parametrize("setup", ["update_units", "convert_units"])
+def test_date_axis_keeps_its_converter_when_the_registry_changes(setup):
+    class Hours(mdates.DateConverter):
+        @staticmethod
+        def convert(value, unit, axis):
+            return 24 * mdates.date2num(value)
+
+    _, ax = plt.subplots()
+    values = np.array(["1970-01-02T12:00"], dtype="datetime64[us]")
+    getattr(ax.xaxis, setup)(values)
+    munits.registry[np.datetime64] = Hours()
+    ax.yaxis.update_units(values)
+    np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
+    np.testing.assert_array_equal(ax.convert_yunits(values), [36])
+
+
+def test_cleared_date_axis_waits_for_a_new_converter():
+    _, ax = plt.subplots()
+    values = np.array(["1970-01-02T12:00"], dtype="datetime64[us]")
+    ax.xaxis.update_units(values)
+    with pytest.warns(pltrs.MatplotlibDeprecationWarning):
+        ax.xaxis.converter = None
+    converter = munits.registry.pop(np.datetime64)
+    assert ax.convert_xunits(values) is values
+    assert ax.xaxis.get_converter() is None
+    munits.registry[np.datetime64] = converter
+    np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
+    assert ax.xaxis.get_converter() is converter
 
 
 def test_stairs_take_masked_data():

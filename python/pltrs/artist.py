@@ -214,12 +214,14 @@ class Artist(SubclassingMixin, CallbacksMixin, ClippingMixin, PickingMixin,
         if "_leaf_watchers" in state:
             # The boxes of its trees the program changed in their arrays.
             _own_state.take_leaves(self)
-        # A shallow copy and a loose artist need their own changes.
-        # _FigureState checks the whole figure once per archive.
-        if state.pop(_own_state.RECORDS, None) is not None:
-            _artist.touch(self._native)
-        state.pop(_own_state.OWNERS, None)
-        state.pop(_own_state.FOLLOWED, None)
+        # What the program changed in place of the state kept as objects
+        # (`._own_state`) is pltrs (Rust)'s before its figure is archived;
+        # the pickle holds no such object.
+        figure = getattr(state.get("_figure"), "_figure", None)
+        if "_own_state" in state or (figure is not None and (
+                "_own_state_artists" in figure.__dict__
+                or "_own_state_followed" in figure.__dict__)):
+            _own_state.pickling(self, state, figure)
         return _pickling.referring_to_trees(self, state)
 
     def __setstate__(self, state):

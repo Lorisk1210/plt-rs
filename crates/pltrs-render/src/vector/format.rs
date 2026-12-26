@@ -60,14 +60,15 @@ pub(crate) fn repr_str(text: &str) -> String {
     out
 }
 
-/// Lowercase hexadecimal digits of `bytes` (Python's `bytes.hex()`).
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-            let _ = write!(out, "{b:02x}");
-            out
-        })
+/// Appends the lowercase hexadecimal digits of `bytes` (Python's
+/// `bytes.hex()`) to `out`.
+pub(crate) fn push_hex(out: &mut String, bytes: &[u8]) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    out.extend(
+        bytes
+            .iter()
+            .flat_map(|b| [b >> 4, b & 15].map(|digit| char::from(DIGITS[usize::from(digit)]))),
+    );
 }
 
 /// Python's `repr(bytes)`: `b'…'` with printable ASCII kept and other

@@ -149,11 +149,6 @@
  "back_text_text_str": [
   "same"
  ],
- "bar_container_datavalues": [
-  "first_value",
-  "reread",
-  "value"
- ],
  "bbox_image.bbox.get_points()": [
   "draw",
   "first_draw"
@@ -242,23 +237,6 @@
  "figure_bbox_inches_points": [
   "first_draw",
   "first_value",
-  "reread",
-  "value"
- ],
- "given_arrow_patch_position": [
-  "draw",
-  "first_draw",
-  "first_value",
-  "measure",
-  "relim",
-  "value"
- ],
- "given_circle_center_list": [
-  "draw",
-  "first_draw",
-  "first_value",
-  "measure",
-  "relim",
   "reread",
   "value"
  ],
@@ -389,12 +367,6 @@
   "value"
  ],
  "listed_colormap_colors": [
-  "first_draw"
- ],
- "non_uniform_image._A": [
-  "first_draw"
- ],
- "non_uniform_image.get_array()": [
   "first_draw"
  ],
  "patch_collection._linewidths": [

@@ -188,21 +188,20 @@ def _weekdays(values):
             else (value.weekday, value.n) for value in values]
 
 
-def _rule(construct, started):
+def _rule(construct, started, wkst):
     """The native description of the rule of dateutil's keywords, starting
     at *started* when they give no start."""
     dtstart = construct.get('dtstart')
     if dtstart is None:
         dtstart = started
     until = construct.get('until')
-    wkst = construct.get('wkst')
     return {
         'freq': int(construct['freq']),
         'interval': int(construct.get('interval', 1)),
         'dtstart': _parts(dtstart),
         'until': None if until is None else _parts(until),
         'count': construct.get('count'),
-        'wkst': 0 if wkst is None else int(getattr(wkst, 'weekday', wkst)),
+        'wkst': int(wkst),
         'byweekday': _weekdays(construct.get('byweekday')),
         **{key: _int_list(construct.get(key))
            for key in ('bysetpos', 'bymonth', 'bymonthday', 'byyearday',
@@ -301,7 +300,9 @@ class rrulewrapper:
         it uses them)."""
         rule = self.__dict__.get('_native_rule')
         if rule is None:
-            rule = self.__dict__['_native_rule'] = _rule(self._construct, self._started)
+            # dateutil reads calendar.firstweekday() when it creates the rule.
+            rule = self.__dict__['_native_rule'] = _rule(
+                self._construct, self._started, self._rrule._wkst)
         return rule
 
     @property
@@ -596,6 +597,10 @@ class AutoDateLocator(DateLocator):
     # The frequency the locator picked last, which a locator pltrs (Rust)
     # ticks an axis with natively picks again from the axis' ticks.
     _freq = _tick_state.ticked(YEARLY)
+    intervald = _tick_state.editable(mutable=True)
+    maxticks = _tick_state.editable(mutable=True)
+    minticks = _tick_state.editable()
+    interval_multiples = _tick_state.editable()
 
     def __init__(self, tz=None, minticks=5, maxticks=None,
                  interval_multiples=True):

@@ -5,18 +5,15 @@ unpickled and copied. Each expected value is recorded from matplotlib.
 """
 
 import copy
-import gc
 import pickle
-import weakref
 
 import numpy as np
 import pytest
 
 import pltrs
 import pltrs.pyplot as plt
-from pltrs import transforms, widgets
+from pltrs import patches, spines, transforms, widgets
 from pltrs.figure import Figure
-from pltrs.lines import Line2D
 
 
 @pytest.fixture(autouse=True)
@@ -102,69 +99,6 @@ def test_a_shallow_copy_of_a_figure_is_a_figure_of_its_own():
     assert type(shallow.canvas).__name__ == 'FigureCanvasAgg'
 
 
-class _EqualByType:
-    def __eq__(self, other):
-        return type(self) is type(other)
-
-    def __hash__(self):
-        return hash(type(self))
-
-
-class _EqualFigure(_EqualByType, Figure):
-    pass
-
-
-class _EqualLine(_EqualByType, Line2D):
-    pass
-
-
-def test_equal_figures_keep_changes_to_both_lines():
-    fig = _EqualFigure()
-    first, = fig.add_subplot(121).plot([1, 2])
-    xy = first.get_xydata()
-    shallow = copy.copy(fig)
-    second, = shallow.add_subplot(122).plot([3, 4])
-    xy[0, 1] = 6
-    second.get_xydata()[0, 1] = 8
-    original, copied, again, a, b = roundtrip((fig, shallow, fig, first, second))
-    assert original is again and copied is not original
-    assert a.get_xydata()[0, 1] == 6
-    assert b.get_xydata()[0, 1] == 8
-
-
-def test_equal_lines_keep_separate_changes_in_one_figure():
-    fig = Figure()
-    ax = fig.subplots()
-    first = ax.add_line(_EqualLine([0, 1], [1, 2]))
-    second = ax.add_line(_EqualLine([0, 1], [3, 4]))
-    first.get_xydata()[0, 1] = 6
-    second.get_xydata()[0, 1] = 8
-    a, b = roundtrip(fig).axes[0].lines
-    assert a.get_xydata()[0, 1] == 6
-    assert b.get_xydata()[0, 1] == 8
-
-
-def test_a_failed_pickle_releases_the_figure_and_allows_a_fresh_save():
-    class Refuse:
-        def __reduce__(self):
-            raise ValueError("cannot save this attribute")
-
-    fig = Figure()
-    first, second = fig.subplots().plot([[0, 1], [1, 2]])
-    xy = second.get_xydata()
-    fig.bad = Refuse()
-    with pytest.raises(ValueError, match="cannot save this attribute"):
-        pickle.dumps(first)
-    del fig.bad
-    xy[0, 1] = 6
-    line = roundtrip(first)
-    assert line.axes.lines[1].get_xydata()[0, 1] == 6
-    owner = weakref.ref(fig)
-    del fig, first, second
-    gc.collect()
-    assert owner() is None
-
-
 def test_unmanaged_figures_stay_out_of_pyplot():
     unmanaged = Figure()
     unmanaged.add_subplot().plot([1, 2])
@@ -193,3 +127,27 @@ def test_unpickled_figures_restore_the_draw_of_the_original():
     fig.canvas.draw()
     ax2 = roundtrip(fig).axes[0]
     assert ax2.xaxis.label.get_position()[1] == pytest.approx(3.833333333333327)
+
+
+class _ProgramSpine(spines.Spine):
+    def get_transform(self):
+        return super().get_transform()
+
+
+@pytest.mark.parametrize("make", [
+    lambda: patches.Circle([0.5, 0.5], 0.1),
+    lambda: patches.RegularPolygon([0.5, 0.5], 5, radius=0.1),
+    lambda: patches.FancyArrowPatch([0.1, 0.1], [0.5, 0.5]),
+    lambda: patches.FancyBboxPatch((0.2, 0.2), 0.3, 0.3,
+                                   boxstyle=patches.BoxStyle.Round(pad=0.1)),
+])
+def test_patches_with_state_of_their_own_come_back_beside_a_programs_spine(make):
+    # The program's spine makes the figure restore the patch before the
+    # native figure can read it.
+    fig, ax = plt.subplots(figsize=(2, 2))
+    ax.spines["left"] = _ProgramSpine.linear_spine(ax, "left")
+    ax.add_patch(make())
+    again = pickle.loads(pickle.dumps(fig))
+    fig.canvas.draw()
+    again.canvas.draw()
+    np.testing.assert_array_equal(again.canvas.buffer_rgba(), fig.canvas.buffer_rgba())

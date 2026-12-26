@@ -512,6 +512,10 @@ class ConciseDateFormatter(ticker.Formatter):
         "3.11", alternative="get_offset()"
     )
     _offset_string = _tick_state.ticked('')
+    formats = _tick_state.editable(mutable=True)
+    zero_formats = _tick_state.editable(mutable=True)
+    offset_formats = _tick_state.editable(mutable=True)
+    show_offset = _tick_state.editable()
 
     def __init__(self, locator, tz=None, formats=None, offset_formats=None,
                  zero_formats=None, show_offset=True, *, usetex=None):
@@ -713,6 +717,8 @@ class AutoDateFormatter(ticker.Formatter):
     """
 
     _formatter = _tick_state.ticked()
+    scaled = _tick_state.editable(mutable=True)
+    defaultfmt = _tick_state.editable()
 
     def __init__(self, locator, tz=None, defaultfmt='%Y-%m-%d', *,
                  usetex=None):

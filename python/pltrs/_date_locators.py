@@ -597,6 +597,10 @@ class AutoDateLocator(DateLocator):
     # The frequency the locator picked last, which a locator pltrs (Rust)
     # ticks an axis with natively picks again from the axis' ticks.
     _freq = _tick_state.ticked(YEARLY)
+    intervald = _tick_state.editable(mutable=True)
+    maxticks = _tick_state.editable(mutable=True)
+    minticks = _tick_state.editable()
+    interval_multiples = _tick_state.editable()
 
     def __init__(self, tz=None, minticks=5, maxticks=None,
                  interval_multiples=True):

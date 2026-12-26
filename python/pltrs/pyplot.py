@@ -395,26 +395,26 @@ default: None
     `~matplotlib.rcParams` defines the default values, which can be modified
     in the matplotlibrc file.
     """
-    allnums = get_fignums()
-    next_num = max(allnums) + 1 if allnums else 1
+    figures = _pylab_helpers.Gcf.figs
+    num_figures = len(figures)
+    has_properties = num is not None and (
+        figsize is not None or dpi is not None or facecolor is not None
+        or edgecolor is not None or not frameon or kwargs
+    )
 
     if isinstance(num, FigureBase):
-        has_figure_property_parameters = (
-            any(param is not None for param in [figsize, dpi, facecolor, edgecolor])
-            or not frameon or kwargs
-        )
-
         root_fig = num.get_figure(root=True)
         if root_fig.canvas.manager is None:
-            if has_figure_property_parameters:
+            if has_properties:
                 raise ValueError(
                     "You cannot pass figure properties when calling figure() with "
                     "an existing Figure instance")
+            next_num = max(figures, default=0) + 1
             backend = _get_backend_mod()
             manager = backend.new_figure_manager_given_figure(next_num, root_fig)
             _pylab_helpers.Gcf._set_new_active_manager(manager)
             return manager.canvas.figure
-        elif has_figure_property_parameters and root_fig.canvas.manager.num in allnums:
+        elif has_properties and root_fig.canvas.manager.num in figures:
             _api.warn_external(
                 "Ignoring specified arguments in this call because figure "
                 f"with num: {root_fig.canvas.manager.num} already exists")
@@ -423,20 +423,26 @@ default: None
 
     fig_label = ''
     if num is None:
-        num = next_num
+        num = max(figures, default=0) + 1
     else:
-        if (any(param is not None for param in [figsize, dpi, facecolor, edgecolor])
-              or not frameon or kwargs) and num in allnums:
+        # Labels follow figure number order. For the warning, matplotlib
+        # compares the original argument, which can be unhashable.
+        is_label = isinstance(num, str)
+        if is_label or (has_properties and type(num) is not int):
+            allnums = get_fignums()
+        else:
+            allnums = figures
+        if has_properties and num in allnums:
             _api.warn_external(
                 "Ignoring specified arguments in this call "
                 f"because figure with num: {num} already exists")
-        if isinstance(num, str):
+        if is_label:
             fig_label = num
             all_labels = get_figlabels()
             if fig_label not in all_labels:
                 if fig_label == 'all':
                     _api.warn_external("close('all') closes all existing figures.")
-                num = next_num
+                num = allnums[-1] + 1 if allnums else 1
             else:
                 inum = all_labels.index(fig_label)
                 num = allnums[inum]
@@ -446,7 +452,7 @@ default: None
     manager = _pylab_helpers.Gcf.get_fig_manager(num)
     if manager is None:
         max_open_warning = rcParams['figure.max_open_warning']
-        if len(allnums) == max_open_warning >= 1:
+        if num_figures == max_open_warning >= 1:
             _api.warn_external(
                 f"More than {max_open_warning} figures have been opened. "
                 f"Figures created through the pyplot interface "

@@ -112,6 +112,33 @@ def test_figure_numbers_and_closing():
     assert plt.get_fignums() == []
 
 
+def test_select_numbered_figure_without_listing_open_figures(monkeypatch):
+    fig = plt.figure(7)
+    fig.add_subplot()
+    other = plt.figure(2)
+    monkeypatch.setattr(plt, "get_fignums", lambda: pytest.fail("listed figures"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with pytest.raises(UserWarning, match="num: 7 already exists"):
+            plt.figure(7, dpi=50)
+    assert plt.gcf() is other
+    assert plt.figure(7, clear=True) is fig
+    assert plt.gcf() is fig and not fig.axes
+    plt.close()
+    assert plt.gcf() is other
+
+
+def test_figure_compares_the_number_before_converting_it():
+    fig = plt.figure(3)
+    with pytest.warns(UserWarning, match="num: 3 already exists"):
+        assert plt.figure(np.array(3), dpi=50) is fig
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert plt.figure(3.5, dpi=50) is fig
+    with pytest.raises(TypeError, match="int"):
+        plt.figure([], dpi=50)
+
+
 def test_rcparams_validate_through_pltrs():
     pltrs.rcParams["lines.linewidth"] = 4
     assert pltrs.rcParams["lines.linewidth"] == 4.0

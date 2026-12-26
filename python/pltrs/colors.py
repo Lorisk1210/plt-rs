@@ -1011,10 +1011,16 @@ class Colormap:
         xa[mask_bad] = self._i_bad
 
         lut = self._lut
-        if bytes:
+        # Select first if the float rows need less space than the byte table.
+        convert_rows = (bytes and xa.size * lut.itemsize < self.N
+                        and self._can_skip_lut_rows(lut))
+        if bytes and not convert_rows:
             lut = (lut * 255).astype(np.uint8)
 
         rgba = lut.take(xa, axis=0, mode='clip')
+        if convert_rows:
+            rgba *= 255
+            rgba = rgba.astype(np.uint8)
 
         if alpha is not None:
             alpha = np.clip(alpha, 0, 1)
@@ -1025,8 +1031,11 @@ class Colormap:
                     f"alpha is array-like but its shape {alpha.shape} does "
                     f"not match that of X {xa.shape}")
             rgba[..., -1] = alpha
-            # If the "bad" color is all zeros, then ignore alpha input.
-            if (lut[-1] == 0).all():
+            # Test the bad color at the output precision.
+            bad = lut[-1]
+            if convert_rows:
+                bad = (bad * 255).astype(np.uint8)
+            if (bad == 0).all():
                 rgba[mask_bad] = (0, 0, 0, 0)
 
         return rgba, mask_bad
@@ -1127,6 +1136,8 @@ class Colormap:
 
     def _update_lut_extremes(self):
         """Ensure than an existing lookup table has the correct extreme values."""
+        if self._skip_unused_rows:
+            self._skip_unused_rows = None
         if self._rgba_under:
             self._lut[self._i_under] = self._rgba_under
         else:
@@ -1179,12 +1190,24 @@ class Colormap:
         # the table itself, not a change.
         if (id(self) not in _luts_read and state.get("_isinit")
                 and not sys._getframe(1).f_code.co_filename.startswith(_PACKAGE)):
+            self._skip_unused_rows = False
             _LutWatch(self)
         return lut
 
     @_lut.setter
     def _lut(self, lut):
         self.__dict__["_lut"] = lut
+        internal = sys._getframe(1).f_code.co_filename.startswith(_PACKAGE)
+        self._skip_unused_rows = None if internal and id(self) not in _luts_read else False
+
+    _skip_unused_rows = False
+
+    def _can_skip_lut_rows(self, lut):
+        # Even an unused color can warn or raise when cast to bytes.
+        # Check once, and use the whole table if a program can edit it.
+        if self._skip_unused_rows is None:
+            self._skip_unused_rows = lut.min() >= 0 and lut.max() <= 1
+        return self._skip_unused_rows
 
     def _init(self):
         """Generate the lookup table, ``self._lut``."""

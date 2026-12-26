@@ -160,6 +160,18 @@ def test_rectangle_reads_other_fields_without_converting_the_width():
     assert not calls
 
 
+@pytest.mark.parametrize("name", ["_field", "_fields"])
+def test_rectangle_does_not_call_a_subclass_data_attribute(name):
+    class Bar(mpatches.Rectangle):
+        pass
+
+    setattr(Bar, name, "quantity")
+    bar = Bar((1, 2), 3, 4)
+    assert bar.get_height() == 4
+    assert bar.get_xy() == (1, 2)
+    assert bar.get_bbox().bounds == (1, 2, 3, 4)
+
+
 def test_children_are_labelled_as_matplotlib_labels_them():
     fig, ax = plt.subplots()
     scatter = ax.scatter([1, 2], [3, 4])

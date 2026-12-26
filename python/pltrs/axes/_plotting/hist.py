@@ -443,9 +443,9 @@ such objects
                 for bar in bars:
                     # matplotlib's bars are made of the float arrays of the
                     # histogram: their geometry is numpy floats.
-                    _values.remember_all(bar, dict(zip(
-                        ("x", "y", "width", "height"),
-                        np.float64(bar._fields()[:4]))), ("x", "y", "width", "height"))
+                    fields = np.float64(mpatches._rectangle_fields(bar, 4))
+                    for name, value in zip(bar._UNIT_FIELDS, fields):
+                        _values.remember(bar, name, value)
                 container = BarContainer(
                     bars,
                     datavalues=np.asarray(values),

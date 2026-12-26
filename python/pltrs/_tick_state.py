@@ -79,6 +79,10 @@ class editable(ticked):
             return
         from . import _tick_helpers
         axis, helper_id = followed
+        # A copy of the helper keeps `_ticked_on`, but the axis does not use it.
+        entry = _tick_helpers._axis_registry(axis).get(helper_id)
+        if entry is None or entry[1] is not helper:
+            return
         kind = "locator" if _tick_helpers._is_locator(helper) else "formatter"
         # Shared axes can have separate native defaults for one Python helper.
         defaults = {}

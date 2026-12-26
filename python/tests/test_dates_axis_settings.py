@@ -1,5 +1,6 @@
 """Edits to default date locators and formatters affect the next draw."""
 
+import copy
 from datetime import datetime
 import pickle
 
@@ -67,3 +68,15 @@ def test_edits_to_shared_date_ticks_survive_pickle():
         restored.draw_without_rendering()
         labels = restored.axes[1].get_xticklabels()
         assert [t.get_text() for t in labels] == ["01!", "08!", "15!", "22!", "01!"]
+
+
+def test_an_edited_copy_of_a_locator_leaves_the_axis_alone():
+    with rc_context({"date.converter": "auto"}):
+        ax = date_axes()
+        ax.figure.draw_without_rendering()
+        before = [t.get_text() for t in ax.get_xticklabels()]
+        locator = ax.xaxis.get_major_locator()
+        copy.copy(locator).interval_multiples = False
+        ax.figure.draw_without_rendering()
+        assert ax.xaxis.get_major_locator() is locator
+        assert [t.get_text() for t in ax.get_xticklabels()] == before

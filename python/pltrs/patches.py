@@ -1914,18 +1914,14 @@ class Wedge(Patch):
 
     @property
     def _path(self):
-        # matplotlib's field, which its `_recompute_path` makes (a class of
-        # the program's recomputing it assigns its own: dna_features_viewer's
-        # ``ArrowWedge``) and `get_path` returns.
+        # A subclass may inspect the cached path inside _recompute_path.
+        if self._makes_own_path:
+            return self.__dict__.get("_assigned_path")
         return self.get_path()
 
     @_path.setter
     def _path(self, path):
         self.__dict__["_assigned_path"] = path
-
-    def _recompute_path(self):
-        """Make the path anew from the wedge's fields (matplotlib's)."""
-        self.__dict__.pop("_assigned_path", None)
 
     def _fields(self):
         """``(x, y, r, theta1, theta2, width)``."""
@@ -1991,7 +1987,7 @@ class Wedge(Patch):
             v = np.concatenate([arc.vertices, [(0, 0), (0, 0)]])
             c = [*arc.codes, connector, Path.CLOSEPOLY]
         # Shift and scale the wedge to the final location.
-        return Path(v * self.r + self.center, c)
+        self._path = Path(v * self.r + self.center, c)
 
     def _given(self, name, index):
         """Field *name* (at *index* of `_fields`) as assigned or given."""

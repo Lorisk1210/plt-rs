@@ -42,7 +42,9 @@ __all__ = ('datestr2num', 'date2num', 'num2date', 'num2timedelta', 'drange',
            'HOURLY', 'MINUTELY', 'SECONDLY', 'MICROSECONDLY',
            'DateConverter', 'ConciseDateConverter', 'rrulewrapper', 'UTC')
 
-EPOCH_OFFSET = float(datetime.datetime(1970, 1, 1).toordinal())
+_UNIX_EPOCH = datetime.datetime(1970, 1, 1)
+_UNIX_ORDINAL = _UNIX_EPOCH.toordinal()
+EPOCH_OFFSET = float(_UNIX_ORDINAL)
 # EPOCH_OFFSET is not used by matplotlib
 
 MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = (
@@ -50,6 +52,7 @@ MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = (
 WEEKDAYS = (MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY)
 
 UTC = datetime.timezone.utc
+_UNIX_EPOCH_UTC = _UNIX_EPOCH.replace(tzinfo=UTC)
 
 
 def _rc(key):
@@ -164,6 +167,19 @@ def date2num(d):
     The Gregorian calendar is assumed; this is not universal practice.
     For details see the module docstring.
     """
+    # Pass whole Unix seconds and nanoseconds separately, as in
+    # _dt64_to_ordinalf. Rust subtracts the configured epoch.
+    if type(d) is datetime.date:
+        days = d.toordinal() - _UNIX_ORDINAL
+        return np.float64(_dates.instant_to_num(days * 86_400, 0))
+    if type(d) is datetime.datetime:
+        if d.tzinfo is None:
+            delta = d - _UNIX_EPOCH
+        else:
+            delta = d.astimezone(UTC) - _UNIX_EPOCH_UTC
+        seconds = delta.days * 86_400 + delta.seconds
+        return np.float64(_dates.instant_to_num(seconds, delta.microseconds * 1000))
+
     # Unpack in case of e.g. Pandas or xarray object
     d = cbook._unpack_to_numpy(d)
 

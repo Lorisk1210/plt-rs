@@ -228,6 +228,35 @@ def test_dateutil_offsets_without_names():
                            18262.958333333332, 18263.208333333332]
 
 
+@pytest.mark.parametrize("value", [
+    datetime.date.min,
+    datetime.datetime.max,
+    datetime.datetime(1969, 12, 31, 23, 59, 59, 999999),
+    datetime.datetime(2020, 10, 25, 2, 30, 0, 1, tzinfo=BERLIN, fold=0),
+    datetime.datetime(2020, 10, 25, 2, 30, 0, 1, tzinfo=BERLIN, fold=1),
+])
+def test_date2num_scalar_matches_array(value):
+    number = mdates.date2num(value)
+    assert type(number) is np.float64
+    assert number == mdates.date2num([value])[0]
+
+
+def test_date2num_scalar_locks_the_epoch_after_conversion():
+    mdates._reset_epoch_test_example()
+    try:
+        east = datetime.timezone(datetime.timedelta(hours=1))
+        with pytest.raises(OverflowError):
+            mdates.date2num(datetime.datetime.min.replace(tzinfo=east))
+        pltrs.rcParams["date.epoch"] = "2000-01-01T12:00:00"
+        assert mdates.date2num(datetime.date(2000, 1, 1)) == -0.5
+        with pytest.raises(RuntimeError):
+            mdates.set_epoch("1970-01-01")
+        pltrs.rcParams["date.epoch"] = "1970-01-01"
+        assert mdates.date2num(datetime.datetime(2000, 1, 1, 12)) == 0
+    finally:
+        mdates._reset_epoch_test_example()
+
+
 def test_date2num_reads_the_zone_of_the_first_date():
     with pytest.raises(AttributeError, match="no attribute 'astimezone'"):
         mdates.date2num([datetime.datetime(2020, 1, 1, tzinfo=UTC), datetime.date(2020, 1, 2)])

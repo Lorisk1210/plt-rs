@@ -44,8 +44,14 @@ class _FigureState:
         self._native = _archive.new_figure() if native is None else native
         self._restored = native is not None
         self._pending = []
+        # The root figure to tell before another pickler makes the archive
+        # again (`._own_state.pickling`).
+        self.figure = None
 
     def __reduce__(self):
+        if self.figure is not None:
+            from . import _own_state
+            _own_state.tell_figure(self.figure)
         return (_FigureState, (), _archive.archive_figure(self._native))
 
     def __setstate__(self, state):
@@ -77,6 +83,12 @@ def state_of(native):
     if state is None:
         state = _STATES[key] = _FigureState(native)
     return state
+
+
+def made_state_of(native):
+    """The `_FigureState` that `state_of` made for the figure of *native*,
+    while a pickler holds it, else None."""
+    return _STATES.get(_archive.figure_key(native))
 
 
 def when_readable(artist, callback):

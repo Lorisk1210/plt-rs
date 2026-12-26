@@ -582,13 +582,24 @@ def pickling(artist, state, figure):
     """Before *artist* is pickled as *state* (its ``__dict__``, copied):
     tell it and the artists of its root *figure* (None outside any), so
     that the pickle holds what the program changed, and leave the records
-    out of *state* (the artist read back hands out objects of its own)."""
+    out of *state* (the artist read back hands out objects of its own).
+
+    A pickler archives the figure once, at the first artist it reaches, so
+    the artists it reaches later need not tell the others. If the archive
+    is of another pickler that still lives, its `._pickling._FigureState`
+    tells them before it is made again. The figure itself always tells
+    them: a shallow copy of it makes no archive."""
     if state.pop(RECORDS, None) is not None:
         _artist.touch(artist._native)
     if figure is not None:
         state.pop(OWNERS, None)
         state.pop(FOLLOWED, None)
-        tell_figure(figure)
+        from . import _pickling
+        archived = _pickling.made_state_of(artist._native)
+        if archived is None or artist is figure:
+            tell_figure(figure)
+        else:
+            archived.figure = figure
 
 
 #: The attribute of an artist holding the lists of artists it handed out

@@ -169,11 +169,12 @@ struct MarkerBounds {
     extent: Point,
     point: Point,
     half_width: f64,
+    check_x: bool,
 }
 
 impl MarkerBounds {
-    // At this scale one pixel covers rounding in both the transform and
-    // the outline. Keep very small widths out of the miter divisions.
+    // At this scale two pixels cover rounding in the transform and the
+    // outline. Keep very small widths out of the miter divisions.
     const LIMIT: f64 = 1e9;
 
     fn new(path: &Path, point: Point, radius: f64, filled: bool) -> Option<Self> {
@@ -212,6 +213,11 @@ impl MarkerBounds {
             extent,
             point,
             half_width,
+            // A crossing needs one end below point.y. A processor that
+            // flushes subnormals to zero can lose the vertical difference
+            // between two normal endpoints. At y = 0 the lower endpoint
+            // must still be strictly negative, so the span survives.
+            check_x: point.y == 0.0 || (point.y - point.y.next_down()).is_normal(),
         })
     }
 
@@ -235,9 +241,8 @@ impl MarkerBounds {
         } else {
             (5.0 * self.half_width).max(3.0 * w.max(h))
         };
-        // Allow one pixel for rounding. A second pixel keeps the crossing
-        // products distinct even for an edge one subnormal unit high.
-        (self.point.x - x).abs() > w + pad + 2.0 || (self.point.y - y).abs() > h + pad + 2.0
+        (self.point.y - y).abs() > h + pad + 2.0
+            || (self.check_x && (self.point.x - x).abs() > w + pad + 2.0)
     }
 }
 
@@ -307,6 +312,33 @@ mod tests {
         };
         // One of the crossing products rounds to zero.
         assert_eq!(geometry.pick(p(-0.4375, h), 0.0, true), [0]);
+    }
+
+    #[test]
+    fn normal_endpoints_can_have_a_subnormal_difference() {
+        let p = Point::new;
+        let lo = f64::MIN_POSITIVE;
+        let hi = lo.next_up();
+        let path = Path::polygon([p(0.0, lo), p(1.0, lo), p(1.0, hi), p(0.0, hi)]);
+        let bounds = MarkerBounds::new(&path, p(-100.0, hi), 0.0, true).unwrap();
+        // A processor that flushes the difference to zero counts one
+        // crossing. Only the exact test can decide this case.
+        assert!(!bounds.misses(&Affine2D::IDENTITY));
+        assert!(bounds.misses(&Affine2D::translation(0.0, 100.0)));
+    }
+
+    #[test]
+    fn a_clipped_miter_can_reach_four_half_widths_past_the_tip() {
+        let p = Point::new;
+        let path = Path::polygon([p(0.0, -0.001), p(1.0, 0.0), p(0.0, 0.001)]);
+        let geometry = CollectionGeometry {
+            paths: &[path],
+            transforms: &[],
+            master_transform: Affine2D::IDENTITY,
+            offsets: &[p(0.0, 2.0), p(100.0, 2.0)],
+            offset_transform: Affine2D::IDENTITY,
+        };
+        assert_eq!(geometry.pick(p(20.5, 2.0), 5.0, false), [0]);
     }
 
     #[test]

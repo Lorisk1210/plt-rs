@@ -2116,8 +2116,12 @@ class Arrow(Patch):
             _patch_arguments.arrow_transform(self)
         _patches.set_arrow(self._native, (float(self._x), float(self._y)),
                            (float(self._dx), float(self._dy)), float(self._width))
+        # set_data replaces the transform and keeps the same unit path.
+        self.__dict__.pop("_patch_transform", None)
         if "_own_state" in self.__dict__:
-            self._forget_path()
+            path = _own_state.kept(self, "path")
+            if path is not None and _patches.get_program_path(self._native) is not None:
+                self._take_path(path)
         self.stale = True
 
 

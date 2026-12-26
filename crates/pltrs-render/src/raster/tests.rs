@@ -225,6 +225,40 @@ fn sparse_gouraud_mesh_uses_the_vertex_alphas() {
 }
 
 #[test]
+fn transparent_gouraud_triangle_preserves_the_next_outline_start() {
+    let first = [
+        Point::new(6.0, 12.0),
+        Point::new(9.0, 6.0),
+        Point::new(3.0, 1.0),
+    ];
+    // The first edge overflows when the painter expands this triangle.
+    // The rasterizer ignores the invalid move and keeps the previous start.
+    let extreme = [
+        Point::new(-f64::MAX, 1.0),
+        Point::new(f64::MAX, 1.0),
+        Point::new(10.0, 12.0),
+    ];
+    let gc = GraphicsContext::default();
+    let t = Affine2D::IDENTITY;
+    let solid = [Rgba::BLACK; 3];
+    let clear = [Rgba::TRANSPARENT; 3];
+    let mut expected = RasterRenderer::new(16.0, 16.0, 72.0).unwrap();
+    expected.draw_gouraud_triangles(&gc, &[first], &[solid], &t);
+    expected.clear();
+    expected.draw_gouraud_triangles(&gc, &[extreme], &[solid], &t);
+
+    let triangles = [first, [Point::new(f64::NAN, 1.0); 3], extreme];
+    let colors = [clear, clear, solid];
+    for split in [1, 3] {
+        let mut r = RasterRenderer::new(16.0, 16.0, 72.0).unwrap();
+        r.draw_gouraud_triangles(&gc, &triangles[..split], &colors[..split], &t);
+        r.draw_gouraud_triangles(&gc, &triangles[split..], &colors[split..], &t);
+        assert_eq!(r.take_errors(), []);
+        assert_eq!(r.pixmap(), expected.pixmap());
+    }
+}
+
+#[test]
 fn transparent_gouraud_triangles_still_report_mask_errors() {
     let mut r = RasterRenderer::new(8.0, 8.0, 72.0).unwrap();
     let gc = GraphicsContext {

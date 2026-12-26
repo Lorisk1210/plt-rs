@@ -282,13 +282,23 @@ impl Renderer for RasterRenderer {
             .mask
             .is_none_or(|m| (m.width(), m.height()) == (self.width(), self.height()));
         let to_pixels = self.to_device(transform);
-        for (triangle, colors) in triangles.iter().zip(colors) {
-            // Gouraud shading interpolates the 8-bit vertex alphas.
-            if mask_fits && !colors.iter().copied().any(visible) {
-                continue;
-            }
-            let points = triangle.map(|p| to_pixels.agg_transform_point(p));
-            if points.iter().any(|p| p.x.is_nan() || p.y.is_nan()) {
+        let mut draws = triangles
+            .iter()
+            .zip(colors)
+            .map(|(tri, colors)| (tri.map(|p| to_pixels.agg_transform_point(p)), colors))
+            .filter(|(points, _)| points.iter().all(|p| p.is_finite()))
+            .peekable();
+        while let Some((points, colors)) = draws.next() {
+            // If the next edge length overflows or underflows during dilation,
+            // the rasterizer can reuse this outline's start. Keep the last
+            // triangle too, since another draw call can follow.
+            if mask_fits
+                && !colors.iter().copied().any(visible)
+                && draws.peek().is_some_and(|(next, _)| {
+                    let edge = next[1] - next[0];
+                    edge.dot(edge).is_normal()
+                })
+            {
                 continue;
             }
             if let Err(err) =

@@ -1024,8 +1024,9 @@ class Line2D(Artist):
             return
         x = _lines.get_xdata(self._native) if x is None else x
         y = _lines.get_ydata(self._native) if y is None else y
-        if len(x) == len(y):
-            _lines.set_data(self._native, x, y)
+        # The native path builder broadcasts a single coordinate and
+        # reports incompatible lengths when the line needs the path.
+        _lines.set_data(self._native, x, y)
 
     def get_gapcolor(self):
         """

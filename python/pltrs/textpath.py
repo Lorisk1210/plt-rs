@@ -129,6 +129,13 @@ class TextToPath:
 
         Also see `TextPath` for a more direct way to create a path from a text.
         """
+        verts, codes = self._get_text_path(prop, s, ismath, features, language)
+        # matplotlib returns lists of numpy rows and codes for nonempty paths.
+        if len(verts):
+            return list(verts), list(codes)
+        return verts, codes
+
+    def _get_text_path(self, prop, s, ismath, features=None, language=None):
         typesetting = ismath == "TeX", False
         if typesetting[0]:
             # Typeset as `get_glyphs_tex` typesets it.
@@ -150,14 +157,9 @@ class TextToPath:
         verts, codes = _textpath.get_text_path(
             s, FontManager._props(prop), typesetting,
             None if features is None else list(features), language)
-        # matplotlib extends lists with the rows of its glyphs' vertices
-        # and their codes (numpy values), and makes an empty path's
-        # vertices an empty array.
-        verts = list(np.asarray(verts, dtype=float).reshape(-1, 2))
-        codes = list(np.asarray(codes, dtype=np.uint8))
-        if not verts:
-            verts = np.empty((0, 2))
-        return verts, codes
+        # For an empty outline matplotlib keeps the codes as a list.
+        # Path then raises when it tries to make that list read-only.
+        return verts, codes if len(codes) else []
 
     def get_glyphs_with_font(self, font, s, glyph_map=None,
                              return_new_glyphs_only=False, *, features=None,
@@ -288,6 +290,7 @@ class TextToPath:
 
 
 text_to_path = TextToPath()
+_OWN_GET_TEXT_PATH = TextToPath.get_text_path
 
 
 class TextPath(Path):
@@ -349,8 +352,12 @@ class TextPath(Path):
         self._cached_vertices = None
         from .text import Text
         s, ismath = Text(usetex=usetex)._preprocess_math(s)
+        # Path accepts the native arrays. Only the public method needs lists.
+        get_path = text_to_path.get_text_path
+        if getattr(get_path, "__func__", None) is _OWN_GET_TEXT_PATH:
+            get_path = text_to_path._get_text_path
         super().__init__(
-            *text_to_path.get_text_path(prop, s, ismath=ismath),
+            *get_path(prop, s, ismath=ismath),
             _interpolation_steps=_interpolation_steps,
             readonly=True)
         self._should_simplify = False

@@ -167,6 +167,48 @@ fn repeated_markers_keep_edge_pixels_and_cycle_colours_at_the_clip() {
 }
 
 #[test]
+fn offscreen_markers_preserve_the_start_of_the_next_outline() {
+    let paths = [Path::unit_circle(), Path::unit_circle()];
+    let p = Point::new;
+    // The first edge overflows when the painter expands the triangle.
+    // The invalid move leaves the start of the preceding outline in use.
+    let triangle = [p(-f64::MAX, 1.0), p(f64::MAX, 1.0), p(10.0, 12.0)];
+    let gc = GraphicsContext::default();
+    let check = |offsets: &[Point], radius, faces: &[Rgba]| {
+        let draw = |paths: &[Path]| {
+            let mut r = RasterRenderer::new(16.0, 16.0, 100.0).unwrap();
+            r.draw_path_collection(
+                &gc,
+                &crate::PathCollection {
+                    paths,
+                    offsets,
+                    path_transforms: &[Affine2D::scaling(radius, radius)],
+                    facecolors: faces,
+                    ..crate::PathCollection::default()
+                },
+            );
+            r.draw_gouraud_triangles(&gc, &[triangle], &[[Rgba::BLACK; 3]], &Affine2D::IDENTITY);
+            assert_eq!(r.take_errors(), []);
+            r.into_pixmap()
+        };
+        assert_eq!(draw(&paths[..1]), draw(&paths));
+    };
+    check(&[p(7.0, 7.0), p(150.0, 7.0)], 1.0, &[Rgba::BLACK]);
+    check(
+        &[p(0.0, 0.0), p(50.0, 7.0), p(f64::NAN, 3.0)],
+        5.0,
+        &[Rgba::BLACK],
+    );
+    for alpha in [0.0, 0.1 / 255.0] {
+        check(
+            &[p(200.0, 18.0), p(f64::NAN, 1.0), p(500.0, 60.0)],
+            5.0,
+            &[Rgba::BLACK, Rgba::BLACK, Rgba::WHITE.with_alpha(alpha)],
+        );
+    }
+}
+
+#[test]
 fn an_offscreen_marker_can_have_a_visible_miter() {
     let gc = GraphicsContext {
         join: crate::JoinStyle::Miter,

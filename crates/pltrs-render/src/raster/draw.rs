@@ -135,13 +135,13 @@ impl RasterRenderer {
             .collect_path()
     }
 
-    /// The clip box enlarged to include every offset where the marker can draw.
+    /// The clip box enlarged for a repeated circle, and its centre before offsets.
     fn marker_region(
         &self,
         gc: &GraphicsContext,
         batch: &PathCollection<'_>,
         rect: ClipBox,
-    ) -> Option<Bbox> {
+    ) -> Option<(Bbox, Point)> {
         let [path] = batch.paths else {
             return None;
         };
@@ -152,68 +152,38 @@ impl RasterRenderer {
             || gc.clip_path.is_some()
             || gc.sketch.is_some()
             || gc.hatch.is_some()
+            || gc.snap == crate::SnapMode::Always
+            || gc.join == crate::JoinStyle::Miter
             || !gc.dashes.is_solid()
             || !batch.dashes.iter().all(crate::Dashes::is_solid)
         {
             return None;
         }
         let own = batch.path_transforms.first().copied().unwrap_or_default();
-        let [a, b, c, d, _, _] = own.agg_then(batch.master_transform).values();
-        let linear = Affine2D::from_values(a, b, c, d, 0.0, 0.0);
+        let transform = own.agg_then(batch.master_transform);
+        let [scale, _, _, _, x, y] = transform.values();
+        let r = -path.vertices().first()?.y;
+        let radius = (scale * r).abs();
         let width = self.px(*batch.linewidths.first().unwrap_or(&gc.linewidth));
-        let reach = marker_reach(path, linear, gc, width)?;
-        Some(Bbox::from_extents(
+        // A small unsnapped circle stays non-flat under translation.
+        if transform != Affine2D::scaling(scale, scale).translate(x, y)
+            || !(0.25..=64.0).contains(&radius)
+            || !(width == 0.0 || (1e-6..=16.0).contains(&width))
+            || path != &Path::circle(Point::ORIGIN, r)
+        {
+            return None;
+        }
+        // Subdivision stays in the control box. Allow its diagonal for inner
+        // joins, the full stroke width for outer joins and a pixel for rounding.
+        let reach = 4.0 * radius + width + 1.0;
+        let region = Bbox::from_extents(
             f64::from(rect.x0()) - reach,
             f64::from(rect.y0()) - reach,
             f64::from(rect.x1()) + reach,
             f64::from(rect.y1()) + reach,
-        ))
+        );
+        Some((region, transform.translation_part()))
     }
-}
-
-/// A bound in pixels for a small closed marker with a solid stroke.
-/// Leave complex shapes and extreme sizes to the rasterizer's cell limit checks.
-fn marker_reach(path: &Path, linear: Affine2D, gc: &GraphicsContext, width: f64) -> Option<f64> {
-    // Closures keep their untransformed coordinates. A truncated curve can
-    // read a point at the origin. Neither can supply a control point here.
-    let [PathCode::MoveTo, middle @ .., PathCode::ClosePoly] = path.codes()? else {
-        return None;
-    };
-    if path.len() > 64
-        || middle.contains(&PathCode::ClosePoly)
-        || path.segments().last() != Some(pltrs_core::Segment::Close)
-        || !(width == 0.0 || (1e-6..=16.0).contains(&width))
-    {
-        return None;
-    }
-    let mut radius = 0.0_f64;
-    for &vertex in path.vertices() {
-        let p = linear.agg_transform_point(vertex);
-        if !p.is_finite() {
-            return None;
-        }
-        radius = radius.max(p.x.abs()).max(p.y.abs());
-    }
-    if radius > 64.0 {
-        return None;
-    }
-    // At nearly straight round and bevel joins Agg intersects two offset
-    // lines without a miter limit. Only bound unsnapped circles in this case.
-    if width != 0.0 && gc.join != crate::JoinStyle::Miter {
-        let [a, _, _, d, _, _] = linear.values();
-        if gc.snap == crate::SnapMode::Always
-            || !linear.is_separable()
-            || !(0.5..=2.0).contains(&(a / d).abs())
-            || radius < 0.25
-            || path != &Path::circle(Point::ORIGIN, -path.vertices()[0].y)
-        {
-            return None;
-        }
-    }
-    // Snapping moves each coordinate by at most one pixel. Subdivision
-    // stays inside the control box. Allow its diagonal for inner joins
-    // and half the width times the miter limit (the width) for outer joins.
-    Some(4.0 * (radius + 1.0) + width.max(0.5 * width * width))
 }
 
 impl Renderer for RasterRenderer {
@@ -315,16 +285,30 @@ impl Renderer for RasterRenderer {
         let masked = self.prepare_clip_mask(gc, Some(bounds));
         let clip = collection.facecolors.is_empty() && gc.hatch.is_none();
         let region = self.marker_region(gc, collection, bounds);
+        // Look one finite offset ahead, in the same order as items_cycled.
+        // Peeking at the items would copy the graphics context at every step.
+        let mut following = collection
+            .offsets
+            .iter()
+            .zip(collection.facecolors.iter().cycle())
+            .filter(|(p, _)| p.is_finite())
+            .skip(1);
+        // Stay well inside Agg's fixed-point range.
+        let height = f64::from(self.height());
+        let bounded = |p: Point| p.x.abs() <= 2e6 && (height - p.y).abs() <= 2e6;
         let mut conditioned = std::mem::take(&mut self.conditioned);
         let mut flattened = std::mem::take(&mut self.flattened);
         for item in collection.items_cycled(gc, ItemCycle::Agg) {
             let transform = self.to_device(&item.transform);
-            let center = transform.translation_part();
-            // Stay well inside Agg's fixed-point range.
-            if let Some(region) = region
-                && center.x.abs() <= 2e6
-                && center.y.abs() <= 2e6
-                && !region.contains(center)
+            // A later path with an invalid first point can reuse the previous
+            // outline's start. Skip only if the next fill sets a valid start.
+            if let Some((region, origin)) = region
+                && let Some((&offset, &face)) = following.next()
+                && !region.contains(transform.translation_part())
+                && bounded(item.transform.translation_part())
+                && bounded(origin + offset)
+                && !face.is_transparent()
+                && visible(gc.fill_color(face))
             {
                 continue;
             }

@@ -2309,6 +2309,13 @@ class FigureCanvasBase:
             **settings,
         }
 
+    def _predraw_for_print(self, renderer):
+        """Call a figure subclass for the layout draw before the print."""
+        if (self._print_options.get("predrawn")
+                and takes_from_program(type(self.figure), "draw")):
+            from . import _figure_draws
+            _figure_draws.draw(self.figure, lambda: None, renderer)
+
     def _print_native(self, fmt, filename_or_obj, **kwargs):
         """
         Write the figure as a file of *fmt*, which pltrs (Rust) renders with
@@ -2324,13 +2331,8 @@ class FigureCanvasBase:
             # renderer of the print (`._figure_draws`).
             from . import _figure_draws
             from ._python_drawing import installed_renderer
-            if (self._print_options.get("predrawn")
-                    and takes_from_program(type(self.figure), "draw")):
-                # matplotlib's draw before the print (the layout, the tight
-                # box), whose drawing the print draws over.
-                _figure_draws.draw(
-                    self.figure, lambda: None,
-                    lambda: installed_renderer() or self.figure._get_renderer())
+            self._predraw_for_print(
+                lambda: installed_renderer() or self.figure._get_renderer())
             _figure_draws.draw(
                 self.figure,
                 lambda: printed.append(_backends.print_figure(

@@ -78,18 +78,30 @@ impl OverlapTolerance {
     /// through `forward`.
     pub(crate) fn remove_overlaps(
         self,
-        minor: Vec<f64>,
+        mut minor: Vec<f64>,
         major: &[f64],
         forward: impl Fn(f64) -> f64,
     ) -> Vec<f64> {
-        let major: Vec<f64> = major.iter().map(|&m| forward(m)).collect();
+        let mut major: Vec<f64> = major.iter().map(|&m| forward(m)).collect();
+        // A short list at either level costs less to scan than to sort.
+        let search = major.len().min(minor.len()) > 16 && self.0.is_finite();
+        if search {
+            // Only finite positions can match at a finite tolerance.
+            major.retain(|j| j.is_finite());
+            major.sort_unstable_by(f64::total_cmp);
+        }
+        minor.retain(|&m| {
+            let t = forward(m);
+            let overlaps = |&j: &f64| (t - j).abs() <= self.0;
+            if !search {
+                return !major.iter().any(overlaps);
+            }
+            // Find the first major tick that is not too far left. Use the
+            // same subtraction as the overlap test to avoid rounding the bound.
+            let i = major.partition_point(|&j| t - j > self.0);
+            !major.get(i).is_some_and(overlaps)
+        });
         minor
-            .into_iter()
-            .filter(|&m| {
-                let t = forward(m);
-                !major.iter().any(|&j| (t - j).abs() <= self.0)
-            })
-            .collect()
     }
 }
 
@@ -190,5 +202,30 @@ mod tests {
     fn max_ticks_threshold() {
         assert!(!exceeds_max_ticks(&[0.0; 999]));
         assert!(exceeds_max_ticks(&[0.0; 1000]));
+    }
+
+    #[test]
+    fn overlap_includes_both_ends_of_the_tolerance() {
+        let tolerance = OverlapTolerance::of_view((100_000.0, 0.0), |x| x);
+        // 1.0 - (-EPSILON / 2) rounds to 1.0, so these ticks overlap.
+        let major = [8.0, -f64::EPSILON / 2.0].repeat(16);
+        let left = 7.0_f64.next_down();
+        let right = 9.0_f64.next_up();
+        let minor = [right, 1.0, 7.0, left, 9.0].repeat(8);
+        assert_eq!(
+            tolerance.remove_overlaps(minor, &major, |x| x),
+            [right, left].repeat(8)
+        );
+    }
+
+    #[test]
+    fn overlap_compares_scaled_ticks_and_keeps_nonfinite_positions() {
+        let tolerance = OverlapTolerance::of_view((1.0, 100_000.0), f64::log10);
+        let major = [100_000.0, -1.0, 1.0, f64::INFINITY].repeat(8);
+        let minor = [1.001, 100_001.0, 0.0, -1.0, 1.0].repeat(8);
+        assert_eq!(
+            tolerance.remove_overlaps(minor, &major, f64::log10),
+            [1.001, 0.0, -1.0].repeat(8)
+        );
     }
 }

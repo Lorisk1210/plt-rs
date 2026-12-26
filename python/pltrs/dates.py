@@ -170,8 +170,11 @@ def date2num(d):
     # make an iterable, but save state to unpack later:
     iterable = np.iterable(d)
     if not iterable:
-        # A 0-d array keeps its element (not wrapped in an object array).
-        d = np.atleast_1d(d) if isinstance(d, np.ndarray) else [d]
+        # matplotlib wraps a scalar before it reads the mask.
+        if isinstance(d, np.ndarray) and not np.ma.isMaskedArray(d):
+            d = np.atleast_1d(d)
+        else:
+            d = [d]
 
     masked = np.ma.is_masked(d)
     mask = np.ma.getmask(d)
@@ -239,6 +242,17 @@ def _counted_values(x):
         for v in items]).reshape(values.shape)
 
 
+def _date_result(x, shape, converted):
+    """Return a scalar or nested lists with None at each masked position."""
+    if np.ma.isMaskedArray(x):
+        result = np.ma.array(converted, dtype=object, mask=x.mask)
+    elif np.iterable(x):
+        result = np.array(converted, dtype=object)
+    else:
+        return converted[0]
+    return result.reshape(shape).tolist()
+
+
 def num2date(x, tz=None):
     """
     Convert Matplotlib dates to `~datetime.datetime` objects.
@@ -274,9 +288,7 @@ def num2date(x, tz=None):
     # (Its error writes a number as it was given: an int without ``.0``.)
     dates = [datetime.datetime(*date, *time, tzinfo=UTC).astimezone(tz)
              for date, time in _dates.num_to_utc(values.ravel(), kind in 'iu')]
-    if np.iterable(x):
-        return np.array(dates, dtype=object).reshape(values.shape).tolist()
-    return dates[0]
+    return _date_result(x, values.shape, dates)
 
 
 def num2timedelta(x):
@@ -302,16 +314,15 @@ def num2timedelta(x):
     values = np.asarray(x, dtype=float)
     deltas = [datetime.timedelta(microseconds=int(us))
               for us in _dates.num_to_timedelta(values.ravel())]
-    if np.iterable(x):
-        return np.array(deltas, dtype=object).reshape(values.shape).tolist()
-    return deltas[0]
+    return _date_result(x, values.shape, deltas)
 
 
 def _plain_days(x):
-    """Whether pltrs (Rust) converts the numbers of days *x* as matplotlib's
-    value-by-value conversion does: finite numbers in a list or an array
-    (which numpy hands over as Python numbers), or a Python number or a
-    float64 (no other numpy number, which ``timedelta`` refuses)."""
+    """Whether the native conversion agrees with `datetime.timedelta`."""
+    # numpy passes the original objects in a sequence to timedelta.
+    # For numeric arrays it passes Python numbers instead.
+    if isinstance(x, (list, tuple)):
+        return False
     values = np.asarray(x)
     if values.dtype.kind not in 'biuf':
         return False

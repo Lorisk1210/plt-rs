@@ -236,6 +236,32 @@ def test_date2num_reads_the_zone_of_the_first_date():
         mdates.date2num(np.array([1], dtype="datetime64[as]"))
 
 
+@pytest.mark.parametrize("convert, expected", [
+    (mdates.num2date, datetime.datetime(1970, 1, 2, 12, tzinfo=UTC)),
+    (mdates.num2timedelta, datetime.timedelta(days=1, hours=12)),
+])
+def test_masked_day_numbers(convert, expected):
+    days = np.ma.array([[1.5, 2], [3, 1.5]], mask=[[False, True], [True, False]])
+    assert convert(days) == [[expected, None], [None, expected]]
+    assert convert(np.ma.array(1.5, mask=True)) is None
+
+    # matplotlib converts even the masked values before it applies the mask.
+    with pytest.raises(ValueError, match="cannot convert float NaN to integer"):
+        convert(np.ma.array([np.nan], mask=True))
+
+
+def test_date2num_reads_a_masked_scalar_as_a_single_date():
+    day = np.ma.array(np.datetime64("1970-01-03"), mask=True)
+    assert mdates.date2num(day) == 2
+
+
+def test_timedelta_distinguishes_numpy_scalars_in_lists_and_arrays():
+    days = [np.float32(.125)]
+    with pytest.raises(TypeError, match="unsupported type for timedelta days"):
+        mdates.num2timedelta(days)
+    assert mdates.num2timedelta(np.array(days)) == [datetime.timedelta(hours=3)]
+
+
 def test_zones_refused():
     with pytest.raises(TypeError, match="tz must be string or tzinfo subclass, not 5."):
         mdates.HourLocator(tz=5)

@@ -4,7 +4,7 @@ from pltrs._native import navigation
 from pltrs.axes import Axes
 from pltrs.backend_bases import MouseEvent
 from pltrs.figure import Figure
-from pltrs.widgets import MultiCursor
+from pltrs.widgets import LockDraw, MultiCursor, Widget
 
 
 def test_ignored_motion_skips_hit_tests_but_reaches_other_callbacks(monkeypatch):
@@ -108,4 +108,57 @@ def test_custom_axes_list_can_enable_the_cursor():
     cursor.set_active(False)
     axes.enable = lambda: cursor.set_active(True)
     MouseEvent._from_ax_coords("motion_notify_event", ax, (.75, .25))._process()
+    assert cursor.vlines[0].get_xdata() == (.75, .75)
+
+
+def test_cursor_uses_ignore_bound_to_another_widget():
+    ax = Figure().subplots()
+    cursor = MultiCursor([ax])
+    cursor.set_active(False)
+    cursor.ignore = Widget().ignore
+    MouseEvent._from_ax_coords("motion_notify_event", ax, (.75, .25))._process()
+    assert cursor.vlines[0].get_xdata() == (.75, .75)
+
+
+def test_cursor_uses_replaced_widget_ignore(monkeypatch):
+    ax = Figure().subplots()
+    cursor = MultiCursor([ax])
+    cursor.set_active(False)
+    monkeypatch.setattr(Widget, "ignore", lambda self, event: False)
+    MouseEvent._from_ax_coords("motion_notify_event", ax, (.75, .25))._process()
+    assert cursor.vlines[0].get_xdata() == (.75, .75)
+
+
+def test_cursor_asks_a_replaced_lock_once_per_hit(monkeypatch):
+    fig = Figure()
+    ax = fig.subplots()
+    cursor = MultiCursor([ax])
+    fig.canvas.widgetlock(ax)
+    calls = []
+
+    def available(self, widget):
+        calls.append(widget)
+        return len(calls) == 1
+
+    monkeypatch.setattr(LockDraw, "available", available)
+    MouseEvent("motion_notify_event", fig.canvas, 0, 0)._process()
+    assert calls == []
+    MouseEvent._from_ax_coords("motion_notify_event", ax, (.75, .25))._process()
+    assert calls == [cursor]
+    assert cursor.vlines[0].get_xdata() == (.75, .75)
+
+
+def test_axes_can_enable_the_cursor_during_the_canvas_check(monkeypatch):
+    fig = Figure()
+    ax = fig.subplots()
+    cursor = MultiCursor([ax])
+    move = MouseEvent._from_ax_coords("motion_notify_event", ax, (.75, .25))
+    cursor.set_active(False)
+
+    def get_figure(root=False):
+        cursor.set_active(True)
+        return fig
+
+    monkeypatch.setattr(ax, "get_figure", get_figure)
+    move._process()
     assert cursor.vlines[0].get_xdata() == (.75, .75)

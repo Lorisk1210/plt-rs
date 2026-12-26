@@ -21,10 +21,16 @@ from numbers import Integral, Number
 
 import numpy as np
 
-from . import (_api, _docstring, _look, backend_tools, cbook, collections, colors,
-               patches, rc_context, rcParams, text as mtext, ticker, transforms)
+from . import (_api, _docstring, _lazy_imports, _look, backend_tools, cbook,
+               collections, colors, patches, rc_context, rcParams, text as mtext,
+               ticker, transforms)
+from .artist import Artist as _Artist
 from .lines import Line2D
 from .transforms import TransformedPatchPath, Affine2D
+
+_axes = _lazy_imports.module(globals(), ".axes", "_axes")
+_backend_bases = _lazy_imports.module(globals(), ".backend_bases", "_backend_bases")
+_navigation = _lazy_imports.module(globals(), ".axes._navigation")
 
 
 class LockDraw:
@@ -2165,6 +2171,13 @@ class Cursor(AxesWidget):
             self.canvas.draw_idle()
 
 
+# Programs can replace these on the class after creating a cursor.
+_WIDGET_IGNORE = Widget.ignore
+_WIDGET_ACTIVE = Widget.active
+_GET_FIGURE = _Artist.get_figure
+_LOCK_TESTS = {name: vars(LockDraw)[name] for name in ("available", "locked", "isowner")}
+
+
 class MultiCursor(Widget):
     """
     Provide a vertical (default) and/or horizontal line cursor shared between
@@ -2290,25 +2303,32 @@ class MultiCursor(Widget):
     def _skip_hit_tests(self, event):
         # An override of contains() can change the cursor or the lock.
         # Keep matplotlib's call order for custom axes, cursors and locks.
-        from .backend_bases import MouseEvent
-        if (type(self) is not MultiCursor or type(self.active) is not bool
+        if (type(self) is not MultiCursor or MultiCursor.active is not _WIDGET_ACTIVE
+                or MultiCursor.ignore is not _WIDGET_IGNORE or "ignore" in self.__dict__
+                or type(self.active) is not bool
                 or type(self.axes) not in (list, tuple, np.ndarray)
-                or type(event) is not MouseEvent
-                or type(event.x) is not int or type(event.y) is not int
-                or getattr(self.ignore, "__func__", None) is not Widget.ignore):
+                or type(event) is not _backend_bases.MouseEvent
+                or type(event.x) is not int or type(event.y) is not int):
             return False
         if self.active:
-            lock = getattr(event.canvas, "widgetlock", None)
-            if (type(lock) is not LockDraw
-                    or lock.__dict__.keys() & {"available", "locked", "isowner"}
-                    or lock.available(self)):
+            lock = getattr(event.canvas, "__dict__", {}).get("widgetlock")
+            if type(lock) is not LockDraw or lock._owner is None:
                 return False
-        from .axes import Axes
-        from .axes._navigation import NavigationMixin
-        if Axes.contains is not NavigationMixin.contains:
+            for name, method in _LOCK_TESTS.items():
+                if name in lock.__dict__ or LockDraw.__dict__.get(name) is not method:
+                    return False
+            if lock.available(self):
+                return False
+        Axes = _axes.Axes
+        if (Axes.contains is not _navigation.NavigationMixin.contains
+                or Axes._different_canvas is not _navigation.NavigationMixin._different_canvas
+                or Axes.get_figure is not _GET_FIGURE):
             return False
         for ax in self.axes:
-            if type(ax) is not Axes or "contains" in ax.__dict__:
+            if type(ax) is not Axes:
+                return False
+            attrs = ax.__dict__
+            if "contains" in attrs or "_different_canvas" in attrs or "get_figure" in attrs:
                 return False
         return True
 

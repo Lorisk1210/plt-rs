@@ -369,12 +369,6 @@
  "listed_colormap_colors": [
   "first_draw"
  ],
- "non_uniform_image._A": [
-  "first_draw"
- ],
- "non_uniform_image.get_array()": [
-  "first_draw"
- ],
  "patch_collection._linewidths": [
   "draw",
   "first_draw"

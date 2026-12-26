@@ -663,6 +663,32 @@ def test_every_function_passing_by_has_rows_of_calls_that_tell_nobody():
     assert rows <= set(REFERENCE["outcomes"])
 
 
+def test_step_patch_keeps_the_arrays_that_set_data_leaves_in_place():
+    _, ax = small_axes()
+    patch = ax.stairs([1, 2], baseline=[0, 1])
+    data = patch.get_data()
+    data.values[0] = 3
+    edges = np.array([0, 2, 4])
+    patch.set_data(edges=edges)
+    updated = patch.get_data()
+    assert updated.values is data.values and updated.values[0] == 3
+    assert updated.edges is edges
+    assert updated.baseline is data.baseline
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="pltrs stores a native copy of the steps")
+def test_step_patch_reads_native_data_only_when_it_has_no_arrays():
+    patch = patches.StepPatch([1, 2], [0, 1, 2], baseline=None)
+    assert "patches.step_patch" not in native_calls(patch.get_data)
+    wrapped = patches.StepPatch._from_native(patch._native, None)
+    data = wrapped.get_data()
+    np.testing.assert_array_equal(data.values, [1, 2])
+    np.testing.assert_array_equal(data.edges, [0, 1, 2])
+    assert data.baseline is None
+    patch.set_data(values=[3, 4])
+    np.testing.assert_array_equal(wrapped.get_data().values, [3, 4])
+
+
 def test_a_setter_between_a_change_and_a_draw_leaves_the_change():
     # A scatter read once, then restyled: the offsets changed in place are
     # drawn with the new width, whichever came first.

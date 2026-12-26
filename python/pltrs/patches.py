@@ -1605,8 +1605,10 @@ class StepPatch(PathPatch):
         """Get `.StepPatch` values, edges and baseline as namedtuple."""
         from collections import namedtuple
         StairData = namedtuple('StairData', 'values edges baseline')
-        return StairData(*self.__dict__.get("_given_data",
-                                            _patches.step_patch(self._native)))
+        data = self.__dict__.get("_given_data")
+        if data is None:
+            data = _patches.step_patch(self._native)
+        return StairData(*data)
 
     def _keep_data(self, values, edges, baseline):
         """Keep the *values*, *edges* and *baseline* as matplotlib's patch

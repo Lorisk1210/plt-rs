@@ -7,6 +7,7 @@ of axes placed in others, the trees of a program's projection, and the
 animated axes a draw leaves out. Each expected value is matplotlib 3.11's.
 """
 
+import copy
 import io
 import logging
 
@@ -90,6 +91,38 @@ def test_shared_axes_are_viewed_as_a_grouper():
     assert shared.get_siblings(a, include_self=False) == [b, c]
     assert shared.get_siblings(alone) == [alone]
     assert [b, a, c] in list(shared)
+
+
+def test_joined_follows_changes_to_an_indirect_group():
+    fig, (a, b, c) = plt.subplots(1, 3)
+    shared = a.get_shared_x_axes()
+    b.sharex(a)
+    c.sharex(b)
+    assert shared.joined(a, c) and shared.joined(c, a)
+    assert not shared.joined(a, copy.copy(b))
+    assert not a.get_shared_y_axes().joined(a, c)
+
+    a._shared_axes["x"].remove(b)
+    assert b._sharex is a and not shared.joined(a, b)
+    assert shared.joined(a, c) and not shared.joined(c, b)
+    a._shared_axes["x"].join(b, c)
+    assert shared.joined(a, b)
+    a.remove()
+    assert not shared.joined(a, b) and not shared.joined(b, a)
+    assert shared.joined(b, c)
+
+
+def test_joined_checks_the_figure_and_includes_3d_axes():
+    fig, a = plt.subplots()
+    other, b = plt.subplots()
+    shared = a.get_shared_y_axes()
+    assert not shared.joined(a, b)
+    b.sharey(a)
+    assert shared.joined(a, b) and shared.joined(b, a)
+    deep = fig.add_subplot(projection="3d", sharey=a)
+    assert shared.joined(a, deep) and shared.joined(deep, a)
+    other.clear()
+    assert not shared.joined(a, b) and shared.joined(a, deep)
 
 
 def test_a_clear_binds_the_shared_locator_to_the_last_other_axes():

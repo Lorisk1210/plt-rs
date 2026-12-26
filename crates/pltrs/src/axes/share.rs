@@ -33,13 +33,16 @@ impl Grouper {
         self.groups.push(merged);
     }
 
-    /// The members of the group of `axes`, `axes` included.
-    pub(crate) fn siblings(&self, axes: ArtistId) -> Vec<ArtistId> {
+    fn group(&self, axes: ArtistId) -> Option<&[ArtistId]> {
         self.groups
             .iter()
             .find(|group| group.contains(&axes))
-            .cloned()
-            .unwrap_or_else(|| vec![axes])
+            .map(Vec::as_slice)
+    }
+
+    /// The members of the group of `axes`, `axes` included.
+    pub(crate) fn siblings(&self, axes: ArtistId) -> Vec<ArtistId> {
+        self.group(axes).unwrap_or(&[axes]).to_vec()
     }
 
     /// Forgets `axes`, dissolving groups left with a single member.
@@ -63,7 +66,7 @@ pub(crate) struct ShareGroups {
 pltrs_core::archive_struct!(ShareGroups { x, y, twins });
 
 impl ShareGroups {
-    fn axis(&mut self, name: AxisName) -> &mut Grouper {
+    fn axis_mut(&mut self, name: AxisName) -> &mut Grouper {
         match name {
             AxisName::X => &mut self.x,
             AxisName::Y => &mut self.y,
@@ -73,21 +76,30 @@ impl ShareGroups {
     /// Makes `a` and `b`, and everything already sharing axis `name` with
     /// either, share it.
     pub(crate) fn join(&mut self, name: AxisName, a: ArtistId, b: ArtistId) {
-        self.axis(name).join(a, b);
+        self.axis_mut(name).join(a, b);
     }
 
     /// Takes `axes` out of the group sharing axis `name`, dissolving it if
     /// a single member is left (matplotlib's `Grouper.remove`).
     pub(crate) fn leave(&mut self, name: AxisName, axes: ArtistId) {
-        self.axis(name).remove(axes);
+        self.axis_mut(name).remove(axes);
+    }
+
+    fn axis(&self, name: AxisName) -> &Grouper {
+        match name {
+            AxisName::X => &self.x,
+            AxisName::Y => &self.y,
+        }
     }
 
     /// The axes sharing axis `name` with `axes`, `axes` included.
     pub(crate) fn siblings(&self, name: AxisName, axes: ArtistId) -> Vec<ArtistId> {
-        match name {
-            AxisName::X => self.x.siblings(axes),
-            AxisName::Y => self.y.siblings(axes),
-        }
+        self.axis(name).siblings(axes)
+    }
+
+    /// Whether `b` belongs to the group of `a` on axis `name`.
+    pub(crate) fn joined(&self, name: AxisName, a: ArtistId, b: ArtistId) -> bool {
+        self.axis(name).group(a).unwrap_or(&[a]).contains(&b)
     }
 
     /// Records that `twin` was made on top of `axes`.

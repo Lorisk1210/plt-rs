@@ -142,6 +142,11 @@ fn shared(axes: Axes, name: String) -> PyResult<Vec<SharedAxes>> {
     Ok(axes.sharing(axis_name(&name)?))
 }
 
+/// Whether `other` shares axis `name` with `axes` in the same figure.
+fn joined(axes: Axes, name: String, other: SharedAxes) -> PyResult<bool> {
+    Ok(axes.is_sibling(axis_name(&name)?, &other))
+}
+
 /// Only shows the outer labels and tick labels of the axes' grid, and the
 /// outer ticks too unless `remove_inner_ticks` is false (`label_outer`).
 fn label_outer(axes: Axes, remove_inner_ticks: bool) -> PyResult<()> {
@@ -233,6 +238,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("leave_shared", leave_shared)?;
     module.add("shared_from", shared_from)?;
     module.add("shared", shared)?;
+    module.add("joined", joined)?;
     module.add("label_outer", label_outer)?;
     module.add("label_outer_shared", label_outer_shared)?;
     module.add("set_prop_cycle", set_prop_cycle)?;

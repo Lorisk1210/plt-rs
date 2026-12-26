@@ -11,9 +11,9 @@ that name adds it (`.Artist._add_to_axes`, `.._handles.adopt`).
 import textwrap
 
 from .. import _api, _artist_clipping, _gridspec_kept, _handles, _values, cbook
-from .._native import axes_base as _axes_base, gridspec as _gridspec
+from .._native import artist as _artist, axes_base as _axes_base, gridspec as _gridspec
 from .._transform_trees import AxesTrees
-from ..artist import Artist, allow_rasterization
+from ..artist import Artist, _axes_class, allow_rasterization
 from ..transforms import IdentityTransform
 from .. import _lazy_imports
 from ._artist_list import ArtistList
@@ -58,6 +58,24 @@ class _SharedAxes(SharedGroups):
 
     def _siblings(self, a):
         return _handles.wrap_all(a._sharing(self._name), type(a), a._figure)
+
+    def joined(self, a, b):
+        """Return whether *a* and *b* are members of the same set."""
+        if (type(a) is type(b) is _axes_class()
+                and a.__dict__.get("_figure") is b.__dict__.get("_figure")
+                and getattr(a, "_native", None) is not None and a.figure is not None
+                and "_sharing" not in a.__dict__ and type(a)._sharing is _AxesBase._sharing
+                and self._name in a._axis_names):
+            # A shallow copy has the same handle. Only the object that
+            # _handles.wrap returns can be a member of the group.
+            try:
+                key = _artist.id(b._native)
+            except (AttributeError, TypeError):
+                pass
+            else:
+                if a._figure._artists.get(key) is b:
+                    return _axes_base.joined(a._native, self._name, b._native)
+        return super().joined(a, b)
 
     def join(self, a, *args):
         """

@@ -148,6 +148,17 @@ impl Axes {
             .collect()
     }
 
+    /// Whether `other` belongs to this axes' group for axis `name` in
+    /// this figure. This tests membership in [`Self::sharing`] without
+    /// making a handle for each member.
+    pub fn is_sibling(&self, name: AxisName, other: &SharedAxes) -> bool {
+        if !self.raw.shares_figure(other.raw()) {
+            return false;
+        }
+        let state = self.raw.figure_state().borrow();
+        state.shared.joined(name, self.id(), other.id())
+    }
+
     /// Shares axis `name` with `other`.
     pub(crate) fn share(&self, name: AxisName, other: &Self) -> Result<&Self, PlotError> {
         self.share_id(name, other.raw())
@@ -286,6 +297,24 @@ mod tests {
         assert_eq!(axs[(0, 0)].shared_axes(AxisName::X).len(), 4);
         assert_eq!(axs[(0, 0)].shared_axes(AxisName::Y).len(), 2);
         assert!(axs[(1, 1)].shared_axes(AxisName::Y).contains(&axs[(1, 0)]));
+    }
+
+    #[test]
+    fn membership_follows_the_group_in_this_figure() {
+        let fig = Figure::new();
+        let a = fig.subplot();
+        let b = fig.add_subplot(2, 1, 2).unwrap();
+        let deep = fig.subplot_3d().into();
+        let other = Figure::new().subplot().into();
+        assert!(a.is_sibling(AxisName::X, &a.clone().into()));
+        assert!(!a.is_sibling(AxisName::X, &other));
+        b.share_x(&a).unwrap();
+        b.join_sharing(AxisName::X, &deep).unwrap();
+        assert!(a.is_sibling(AxisName::X, &deep));
+        assert!(!a.is_sibling(AxisName::Y, &deep));
+        b.leave_sharing(AxisName::X);
+        assert!(!a.is_sibling(AxisName::X, &b.into()));
+        assert!(a.is_sibling(AxisName::X, &deep));
     }
 
     #[test]

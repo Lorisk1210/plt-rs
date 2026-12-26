@@ -499,6 +499,8 @@ default: %(va)s
                 if ax.get_visible():
                     ax.stale = True
         else:
+            if renderer is None:
+                renderer = self.get_figure(root=True)._get_renderer()
             boxes = [artist.get_tightbbox(renderer) for artist in bbox_extra_artists]
             for ax in self.axes:
                 if ax.get_visible():

@@ -20,6 +20,7 @@ from . import (_api, _blocking_input, _handles, _mirrors, _qualnames, _values,
                artist as martist, cbook, collections as mcoll, colors as mcolors,
                lines as mlines)
 from ._native import artist as _artist, contour as _contour
+from ._program_classes import takes_any_from_program
 from .backend_bases import MouseButton
 from .path import Path
 
@@ -29,6 +30,11 @@ _contour_chunks = _lazy_imports.module(globals(), "._contour_chunks")
 _contour_reference = _lazy_imports.module(globals(), "._contour_reference")
 _own_state = _lazy_imports.module(globals(), "._own_state")
 _collection_state = _lazy_imports.module(globals(), "._collection_state")
+
+#: The getters `ContourSet.legend_elements` reads the levels' styles with,
+#: and those they call.
+_STYLE_GETTERS = ("get_facecolor", "get_edgecolor", "get_linewidth", "get_linewidths",
+                  "get_linestyle", "get_linestyles")
 
 
 def _contour_labeler_event_handler(cs, inline, inline_spacing, event):
@@ -1387,12 +1393,19 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         # matplotlib reads the style of each level off the collection's
         # arrays, which fail where they hold fewer (one width set for all).
         if self.filled:
-            for idx in range(len(self.get_paths())):
-                self.get_facecolor()[idx]
+            count, getters = len(self.get_paths()), ("get_facecolor",)
         else:
-            for idx in range(len(self.levels)):
-                (self.get_edgecolor()[idx], self.get_linewidths()[idx],
-                 self.get_linestyles()[idx])
+            count = len(self.levels)
+            getters = ("get_edgecolor", "get_linewidths", "get_linestyles")
+        # It calls the getters at each level, as this does those of the
+        # program's class. The package's give the same arrays each time.
+        each_level = takes_any_from_program(type(self), _STYLE_GETTERS)
+        styles = {}
+        for idx in range(count):
+            for getter in getters:
+                if idx == 0 or each_level:
+                    styles[getter] = getattr(self, getter)()
+                styles[getter][idx]
         entries, labels = _contour.legend_elements(
             self._contour, str(variable_name), str_format)
         artists = []

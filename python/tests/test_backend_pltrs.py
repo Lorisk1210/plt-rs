@@ -311,6 +311,7 @@ def _idle_draw_order():
     del old
     gc.collect()
     assert ref() is None
+    assert not _pltrs_loop._idle_draws
 
     for canvas in canvases:
         canvas.mpl_connect("draw_event", lambda event: drawn.append(id(event.canvas)))
@@ -323,6 +324,37 @@ def _idle_draw_order():
 
 def test_idle_draws_follow_the_first_request_for_each_canvas():
     _run(_idle_draw_order)
+
+
+def _discard_during_idle_draw():
+    import gc
+    import weakref
+
+    from pltrs.backends.backend_pltrs import FigureCanvasPltrs
+
+    first, dropped, last = [FigureCanvasPltrs() for _ in range(3)]
+    ref = weakref.ref(dropped)
+    drawn = []
+
+    def discard(event):
+        nonlocal dropped
+        last.draw_idle()
+        del dropped
+        gc.collect()
+
+    first.mpl_connect("draw_event", discard)
+    for canvas in (first, dropped, last):
+        canvas.mpl_connect("draw_event", lambda event: drawn.append(event.canvas))
+        canvas.draw_idle()
+    first.flush_events()
+    assert ref() is None
+    assert drawn == [first, last]
+    first.flush_events()
+    assert drawn == [first, last, last]
+
+
+def test_collecting_a_canvas_during_an_idle_draw_preserves_both_rounds():
+    _run(_discard_during_idle_draw)
 
 
 def _idle_draw_callbacks():

@@ -161,13 +161,16 @@ def draw_idle(canvas):
     """Draw *canvas* once the loop is next idle (once, however often it
     is asked meanwhile)."""
     key = id(canvas)
-    pending = _idle_draws.get(key)
-    if pending is not None:
-        if pending() is canvas:
-            return
-        # Python reused a dead canvas's id. The new request goes last.
-        del _idle_draws[key]
-    _idle_draws[key] = weakref.ref(canvas)
+    if key in _idle_draws:
+        return
+
+    def discard(ref):
+        # Release the id before Python can reuse it. A draw in progress
+        # can still hold a reference from an earlier round.
+        if _idle_draws.get(key) is ref:
+            _idle_draws.pop(key, None)
+
+    _idle_draws[key] = weakref.ref(canvas, discard)
     wake()
 
 

@@ -9,7 +9,6 @@
 
 use std::fmt::Write as _;
 
-use pltrs_core::alloc::OutOfMemory;
 use pltrs_core::path::convert::{StringCodes, StringOptions};
 use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 
@@ -17,7 +16,7 @@ use super::PsRenderer;
 use crate::collection::PathCollection;
 use crate::gc::{CapStyle, GraphicsContext, JoinStyle};
 use crate::image::RgbaImage;
-use crate::vector::{general, hex, segment_ends, trimmed};
+use crate::vector::{general, push_hex, segment_ends, trimmed};
 
 /// `_nums_to_str`: three decimals without trailing zeros, space-separated.
 pub(super) fn nums(values: &[f64]) -> String {
@@ -74,7 +73,14 @@ pub(super) fn color_cmd(rgb: [f64; 3]) -> String {
 /// Lowercase hex of `data` with a line break every 64 bytes
 /// (`bytes.hex("\n", -64)`).
 fn hex_lines(data: &[u8]) -> String {
-    data.chunks(64).map(hex).collect::<Vec<_>>().join("\n")
+    let mut out = String::with_capacity(data.len() * 2 + data.len() / 64);
+    for (i, line) in data.chunks(64).enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        push_hex(&mut out, line);
+    }
+    out
 }
 
 impl PsRenderer {
@@ -310,6 +316,13 @@ impl PsRenderer {
         transform: Option<Affine2D>,
     ) {
         let (w, h) = (image.width(), image.height());
+        let rgb: Vec<u8> = image
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
         let magnification = self.image_dpi / 72.0;
         let (matrix, xscale, yscale) = match transform {
             None => (
@@ -324,50 +337,14 @@ impl PsRenderer {
             self.body,
             "gsave\n{clip}\n{} {} translate\n[{matrix}] concat\n{} {} scale\n\
              /DataString {w} string def\n{w} {h} 8 [ {w} 0 0 -{h} 0 {h} ]\n{{\n\
-             currentfile DataString readhexstring pop\n}} bind false 3 colorimage",
+             currentfile DataString readhexstring pop\n}} bind false 3 colorimage\n\
+             {}\ngrestore",
             general(origin.x),
             general(origin.y),
             general(xscale),
-            general(yscale)
+            general(yscale),
+            hex_lines(&rgb)
         );
-        self.image_data(image);
-    }
-
-    /// Write 64 RGB bytes per line. A line can end in the middle of a pixel.
-    fn image_data(&mut self, image: &RgbaImage) {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        const END: &str = "grestore\n";
-        let pixels = image.data().as_chunks::<4>().0;
-        let rgb_len = pixels.len() * 3;
-        let needed = 2 * rgb_len + rgb_len.div_ceil(64).max(1) + END.len();
-        if self.body.try_reserve(needed).is_err() {
-            let bytes = self.body.len().saturating_add(needed);
-            self.problems
-                .record::<()>(Err(OutOfMemory { bytes }.into()));
-            return;
-        }
-        let mut write_line = |pairs: &[[u8; 2]]| {
-            self.body
-                .push_str(str::from_utf8(pairs.as_flattened()).expect("ASCII hex digits"));
-            self.body.push('\n');
-        };
-        let mut line = [[0; 2]; 64];
-        let mut used = 0;
-        for &[r, g, b, _] in pixels {
-            for byte in [r, g, b] {
-                if used == line.len() {
-                    write_line(&line);
-                    used = 0;
-                }
-                line[used] = [
-                    DIGITS[usize::from(byte >> 4)],
-                    DIGITS[usize::from(byte & 15)],
-                ];
-                used += 1;
-            }
-        }
-        write_line(&line[..used]);
-        self.body.push_str(END);
     }
 
     /// `draw_gouraud_triangles`: a type 4 shading of 32-bit coordinates

@@ -1718,7 +1718,10 @@ class Polygon(Patch):
     def _take_path(self, path):
         # docstring inherited: the vertices are the polygon's, and codes
         # that are no longer its own make the path an outline of its own.
-        self._take_outline(np.array(path.vertices, dtype=float), self.get_closed())
+        # A subclass may report closure from the edited codes. Keep the
+        # stored flag, as matplotlib does with its _closed field.
+        closed = _patches.get_closed(self._native)
+        self._take_outline(np.array(path.vertices, dtype=float), closed)
         if np.array_equal(path.codes, _patches.get_path(self._native)[1]):
             _patches.set_program_path(self._native, None)
         else:
@@ -1748,7 +1751,7 @@ class Polygon(Patch):
         closed : bool
             True if the polygon is closed
         """
-        if self.get_closed() == bool(closed):
+        if _patches.get_closed(self._native) == bool(closed):
             return
         self._set_outline(self.get_xy(), bool(closed))
         self._outline_set()
@@ -1784,7 +1787,7 @@ class Polygon(Patch):
         """
         xy = np.asarray(xy)
         _, _ = xy.shape  # (N, 2): matplotlib unpacks it, failing otherwise.
-        closed = self.get_closed()
+        closed = _patches.get_closed(self._native)
         self._set_outline(xy.astype(float), closed)
         self._keep_given_xy(xy, closed)
         self._outline_set()
@@ -2194,7 +2197,8 @@ class FancyArrow(Polygon):
         of finite numbers, matplotlib's ``_make_verts`` of anything else,
         failing and warning as it does, which pltrs (Rust) then holds."""
         _values.take(self, "verts")
-        if "_native" not in self.__dict__ or self.get_closed():
+        closed = "_native" not in self.__dict__ or _patches.get_closed(self._native)
+        if closed:
             self.__dict__.pop("_xy_set", None)
         given = (self._x, self._y, self._dx, self._dy, self._width,
                  self._head_width, self._head_length, self._shape, self._overhang)
@@ -2215,7 +2219,10 @@ class FancyArrow(Polygon):
         self._given_verts = verts
         if verts is not None:
             verts = np.asarray(verts, dtype=float).reshape((-1, 2))
-            self._set_outline(np.concatenate([verts, verts[:1]]), True)
+            self._set_outline(verts, closed)
+        elif "_own_state" in self.__dict__:
+            # set_data replaces the path, including any edits to the old one.
+            self._forget_path()
 
     @property
     def verts(self):

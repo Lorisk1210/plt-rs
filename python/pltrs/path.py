@@ -33,6 +33,9 @@ _own_state = _lazy_imports.module(globals(), "._own_state")
 #: (`._own_state.PATH_OWNERS`).
 _OWNERS = "_owned_by"
 
+# Match pltrs_core::path::MAX_INTERPOLATED_VERTICES.
+_MAX_INTERPOLATED_VERTICES = 1 << 22
+
 
 @cache
 def _rcParams():
@@ -45,6 +48,20 @@ def _is_count(value):
     """Whether *value* is a count of vertices pltrs (Rust) makes a unit
     shape of: a positive integer (not a bool)."""
     return isinstance(value, Integral) and not isinstance(value, bool) and value > 0
+
+
+def _can_interpolate_together(path, steps):
+    """Whether Rust can interpolate all components in one call."""
+    if type(path) is not Path or type(steps) is not int:
+        return False
+    vertices, codes = path.vertices, path.codes
+    # Keep the conversions of each slice for nonstandard arrays. Rust
+    # applies STOP and the vertex limit to the whole path in one call.
+    return (type(vertices) is np.ndarray and vertices.dtype == float
+            and type(codes) is np.ndarray and codes.dtype == Path.code_type
+            and codes.ndim == 1 and vertices.shape == (len(codes), 2)
+            and codes[0] == Path.MOVETO and Path.STOP not in codes
+            and 1 < steps <= _MAX_INTERPOLATED_VERTICES // len(vertices))
 
 
 class Path:
@@ -764,7 +781,8 @@ class Path:
         if steps == 1 or len(self) == 0:
             return self
 
-        if self.codes is not None and self.MOVETO in self.codes[1:]:
+        if (self.codes is not None and self.MOVETO in self.codes[1:]
+                and not _can_interpolate_together(self, steps)):
             return self.make_compound_path(
                 *(p.interpolated(steps) for p in self._iter_connected_components()))
 

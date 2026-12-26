@@ -210,6 +210,88 @@ def test_patches_follow_their_paths_and_shared_paths_refuse_changes():
         circle.get_path().vertices[0, 0] = 2
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("repeat_first", [False, True])
+def test_polygon_closure_after_vertex_edits(dtype, closed, repeat_first):
+    triangle = np.array([[0, 0], [1, 0], [0, 1], [0, 0]], dtype=dtype)
+    given = triangle if repeat_first else triangle[:-1]
+    polygon = patches.Polygon(given, closed=closed)
+    assert polygon.get_closed() is closed
+    xy = polygon.get_xy()
+    np.testing.assert_array_equal(xy, triangle if closed else triangle[:-1])
+    assert xy is polygon.get_path().vertices
+    if dtype is np.float64 and repeat_first == closed:
+        assert xy is given
+
+    xy[1] = (2, 0)
+    polygon.set_closed(closed)
+    assert polygon.get_xy() is xy
+    new_closed = not closed
+    polygon.set_closed(new_closed)
+    assert polygon.get_closed() is new_closed
+    assert len(polygon.get_xy()) == (3 if closed else 4)
+    np.testing.assert_array_equal(polygon.get_xy()[1], [2, 0])
+    polygon.set_xy(given)
+    assert polygon.get_closed() is new_closed
+    np.testing.assert_array_equal(polygon.get_xy(), triangle[:-1] if closed else triangle)
+
+
+@pytest.mark.parametrize("base, args", [
+    (patches.Polygon, ([(0, 0), (1, 0), (0, 1)],)),
+    (patches.FancyArrow, (0, 0, 1, 0)),
+])
+def test_polygon_path_edits_preserve_closure_with_an_overridden_getter(base, args):
+    class ByCode(base):
+        def get_closed(self):
+            codes = self.get_path().codes
+            return codes is not None and codes[-1] == Path.CLOSEPOLY
+
+    polygon = ByCode(*args)
+    path = polygon.get_path()
+    path.codes[-1] = Path.LINETO
+    assert not polygon.get_closed()
+    assert patches.Polygon.get_closed(polygon) is True
+    polygon.set_closed(True)
+    assert polygon.get_path() is path
+    polygon.set_xy([(0, 0), (1, 0), (0, 1)])
+    assert polygon.get_closed()
+
+
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("dx, open_count", [(2., 7), (np.array(2.), 7), (np.nan, 8)])
+def test_arrow_set_data_replaces_an_edited_path_and_keeps_closure(closed, dx, open_count):
+    arrow = patches.FancyArrow(0., 0., 1., 0., length_includes_head=True)
+    arrow.set_closed(closed)
+    path = arrow.get_path()
+    path.vertices[1, 0] = 99
+    if closed:
+        path.codes[-1] = Path.LINETO
+    assert arrow.get_closed() is closed
+
+    arrow.set_data(dx=dx)
+    assert arrow.get_closed() is closed
+    assert arrow.get_path() is not path
+    assert len(arrow.get_xy()) == open_count + closed
+    np.testing.assert_equal(arrow.get_xy()[0, 0], dx)
+    assert (arrow.get_path().codes is not None) == closed
+
+
+def test_polygon_closure_survives_path_edits_on_polar_axes():
+    fig = plt.figure()
+    ax = fig.add_subplot(projection="polar")
+    polygon, = ax.fill([0, 1, 2], [1, 1, 1])
+    before = pixels(fig)
+    path = polygon.get_path()
+    path.vertices[1, 1] = 0.25
+    path.codes[-1] = Path.LINETO
+    assert polygon.get_closed() is True
+    assert (pixels(fig) != before).any()
+    assert polygon.get_path() is path
+    assert polygon.get_xy()[1, 1] == 0.25
+    assert path.codes[-1] == Path.LINETO
+
+
 def test_a_collection_keeps_the_paths_it_is_given():
     fig, ax = small_axes()
     triangle = np.array([[0.0, 0.0], [3.0, 0.0], [1.5, 3.0], [0.0, 0.0]])

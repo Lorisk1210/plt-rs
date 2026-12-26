@@ -114,18 +114,6 @@ fn set_fancy_arrow(
     Ok(())
 }
 
-/// The polygon of a fancy arrow: its vertices (with the closing one of a
-/// closed outline) and whether it is closed (matplotlib's `Polygon.get_xy`
-/// and `get_closed` on the arrow).
-fn fancy_arrow_outline(patch: Patch<FancyArrow>) -> PyResult<(NdArray, bool)> {
-    let outline = patch.shape().outline();
-    let vertices = outline.vertices();
-    Ok((
-        points_array(vertices, vec![vertices.len(), 2])?,
-        outline.is_closed(),
-    ))
-}
-
 /// Draws a fancy arrow through `vertices`, `closed` or not, until its
 /// geometry changes (matplotlib's `Polygon.set_xy` and `set_closed` on
 /// the arrow).
@@ -163,7 +151,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("circle_polygon", circle_polygon)?;
     module.add("fancy_arrow_verts", fancy_arrow_verts)?;
     module.add("set_fancy_arrow", set_fancy_arrow)?;
-    module.add("fancy_arrow_outline", fancy_arrow_outline)?;
     module.add("set_fancy_arrow_outline", set_fancy_arrow_outline)?;
     module.add("set_arrow", set_arrow)
 }

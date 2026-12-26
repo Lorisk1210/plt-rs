@@ -178,6 +178,11 @@ pub(crate) const PASSING_BY: &[(&str, &str, &str)] = &[
     ),
     (
         "patches",
+        "get_closed",
+        "reads the closure flag, which edits to path vertices and codes leave unchanged",
+    ),
+    (
+        "patches",
         "update",
         "writes the edge, face and hatch properties named and the label, z-order, visibility, \
          clip flag and opacity",

@@ -14,29 +14,19 @@ use crate::figure::{CanvasError, DrawErrors, Figure, FigureState, StateRole};
 use crate::text::TextOwner;
 
 impl TableArtist {
-    /// The maps of the table's axes and its cells placed in the layout
-    /// `ctx` draws in; `None`, the problem reported, when the table cannot
-    /// be placed.
-    pub(super) fn placed_for_drawing(
-        &self,
-        ctx: &mut DrawContext<'_>,
-    ) -> Option<(AxesMaps, Vec<PlacedCell>)> {
+    /// The maps of the table's axes in the layout `ctx` draws in; `None`,
+    /// the problem reported, for an axes that has none.
+    pub(super) fn maps_for_drawing(&self, ctx: &mut DrawContext<'_>) -> Option<AxesMaps> {
         let layout = ctx.layout();
         let Some(axes) = self.axes_box(layout) else {
             ctx.report(self.base.id(), "its axes no longer exist");
             return None;
         };
-        let Some(maps) = AxesMaps::of(&axes) else {
+        let maps = AxesMaps::of(&axes);
+        if maps.is_none() {
             ctx.report(self.base.id(), "its axes has no area");
-            return None;
-        };
-        match self.place_as_is(layout, &maps) {
-            Ok(placed) => Some((maps, placed)),
-            Err(err) => {
-                ctx.report(self.base.id(), err);
-                None
-            }
         }
+        maps
     }
 
     /// Draws the cell at `index`, placed at `placed` among the cells of a
@@ -74,7 +64,7 @@ impl TableArtist {
 }
 
 /// Draws the cell at `key` of the table `table` alone, where the table
-/// places it.
+/// placed it.
 fn draw_alone(ctx: &mut DrawContext<'_>, table: ArtistId, key: (i32, i32)) {
     if let Some(artist) = ctx.layout().store().shared_as::<TableArtist>(table) {
         draw_cell_of(ctx, &artist, key);
@@ -82,13 +72,13 @@ fn draw_alone(ctx: &mut DrawContext<'_>, table: ArtistId, key: (i32, i32)) {
 }
 
 /// Draws the cell at `key` of `table` alone in `ctx`, where the table
-/// places it in the layout `ctx` draws in.
+/// placed it in its axes in the layout `ctx` draws in.
 fn draw_cell_of(ctx: &mut DrawContext<'_>, table: &TableArtist, key: (i32, i32)) {
     let Some(index) = table.cells.position(key) else {
         return;
     };
-    if let Some((maps, placed)) = table.placed_for_drawing(ctx) {
-        table.draw_cell(ctx, index, &placed[index], &maps);
+    if let Some(maps) = table.maps_for_drawing(ctx) {
+        table.draw_cell(ctx, index, &table.cells[index].1.as_is(), &maps);
     }
 }
 

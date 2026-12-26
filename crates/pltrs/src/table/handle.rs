@@ -92,25 +92,6 @@ impl Table {
         self.update(|t| t.auto_columns.extend_from_slice(columns))
     }
 
-    /// Has the table place its cells from now on, as drawing or measuring
-    /// it does (matplotlib's `_update_positions`): until one of them, each
-    /// cell is where it was made, at the origin with its own size.
-    ///
-    /// ```
-    /// use pltrs::prelude::*;
-    /// use pltrs::table::TableOptions;
-    /// let ax = Figure::new().subplot();
-    /// let table = ax.table(TableOptions::with_text(vec![vec!["a".into(), "b".into()]]))?;
-    /// let cell = table.cell(0, 1).expect("a cell");
-    /// table.place_cells();
-    /// assert!(cell.placed_corner().expect("placed").x > 0.0, "the second column");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn place_cells(&self) -> &Self {
-        (self.raw).with::<TableArtist, _>(|table| table.positioned.set(true));
-        self
-    }
-
     /// The number of cells.
     pub fn len(&self) -> usize {
         self.raw.with::<TableArtist, _>(|t| t.cells.len())

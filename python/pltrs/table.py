@@ -194,18 +194,22 @@ class _Cells(dict):
     def __setitem__(self, position, cell):
         self._table[position] = cell
 
+    def _detach(self, position, cell):
+        """Make *cell*, which leaves *position* of the table, a cell of its
+        own, as one a program made, which it may put in a table again."""
+        if cell.__dict__.get("_table") is self._table and cell._key == position:
+            holder = _CellHolder()
+            _table.put_cell(holder._native, 0, 0, cell._ref())
+            cell._given_xy = cell.get_xy(), 0
+            cell._table, cell._key = holder, (0, 0)
+
     def _leave(self, position, cell):
-        """Take *cell*, the cell at *position*, out of the table: a cell of
-        its own from then on, as one a program made, which it may put in a
-        table again."""
+        """Take *cell*, the cell at *position*, out of the table."""
         table = self._table
         table._kept_cells.pop(position, None)
         row, col = position
         if _integer(row) and _integer(col):
-            if cell.__dict__.get("_table") is table:
-                holder = _CellHolder()
-                _table.put_cell(holder._native, 0, 0, cell._ref())
-                cell._table, cell._key = holder, (0, 0)
+            self._detach(position, cell)
             _table.remove_cell(table._native, int(row), int(col))
         celld = _own_state.kept(table, "celld")
         if celld is not None and celld.get(position) is cell:
@@ -309,6 +313,7 @@ substring of 'BRTL'
         edgecolor, facecolor = _look.chosen(edgecolor), _look.chosen(facecolor)
         self._table = _CellHolder()
         self._key = (0, 0)
+        self._given_xy = (xy[0], xy[1]), 0
         _table.add_cell(self._table._native, 0, 0, float(width), float(height))
         self._mirror = _CellLook()
         # Set up text properties
@@ -487,19 +492,10 @@ substring of 'BRTL'
     def set_fontsize(self, size):
         """Set the text fontsize."""
         _table.set_cell_fontsize(self._ref(), _points(size))
-        # A size given stays until the table places the cell again.
-        self._fontsize_given_at = self._table._placements
         self.stale = True
 
     def get_fontsize(self):
         """Return the cell fontsize."""
-        table = self._table
-        given_at = max(self.__dict__.get("_fontsize_given_at", -1),
-                       table.__dict__.get("_fontsize_given_at", -1))
-        if table._placements > max(given_at, 0):
-            placed = _table.cell_placed_fontsize(self._ref())
-            if placed is not None:
-                return placed
         return _table.get_cell_fontsize(self._ref())
 
     def auto_set_font_size(self, renderer):
@@ -586,13 +582,12 @@ substring of 'BRTL'
     def get_xy(self):
         """Return the left and bottom coords of the cell as a tuple: the
         corner it was made with or given since its table last placed it,
-        else where its table placed it when drawn or measured (pltrs: in
-        the figure's current layout)."""
+        else where its table placed it when drawn or measured."""
         given, placements = self.__dict__.get("_given_xy", (None, 0))
         if given is not None and placements == self._table._placements:
             return given
         corner = _table.cell_corner(self._ref())
-        if corner is None or not self._table._placements:
+        if corner is None:
             return super().get_xy()
         # The numpy floats matplotlib's table computes the corners as.
         return tuple(map(np.float64, corner))
@@ -771,10 +766,7 @@ class Table(Artist):
         # Return the table's box in display space, where pltrs (Rust) lays it
         # out in the figure as it is (matplotlib computes it from the table's
         # layout, placing its cells).
-        # Made for its Axes and not added, a table has the Axes' figure from
-        # then on in matplotlib, and measures itself there.
-        unadded = self._figure is None and self._axes is not None
-        if not unadded:
+        if not self._unadded():
             self._check_figure_renderer(renderer)
         if renderer is not None and self.__dict__.get("_autoFontsize", True):
             # matplotlib's table fits the fonts of its cells first, their
@@ -782,8 +774,9 @@ class Table(Artist):
             for cell in _read_celld(self).values():
                 cell._measure_text_with(renderer)
         _unusable.check(self, measuring=True)
-        self._place_cells()
-        if unadded:
+        # (Measuring the table places its cells.)
+        self._count_placing()
+        if self._unadded():
             extents = _table.extent_for(self._native, self._axes._native)
             return Bbox([[0, 0], [0, 0]]) if extents is None else Bbox.from_extents(*extents)
         return self._extent_as_is(renderer)
@@ -858,10 +851,22 @@ class Table(Artist):
         sorted(widths)
         sorted(heights, reverse=True)
 
-    def _place_cells(self):
+    def _unadded(self):
+        """Whether the table was made for its Axes and not added: in
+        matplotlib it has the Axes' figure, and places its cells there."""
+        return self._figure is None and self._axes is not None
+
+    def _count_placing(self):
         """Count a placing of the cells outside the figure's draws."""
         self._measures = self.__dict__.get("_measures", 0) + 1
-        _table.place_cells(self._native)
+
+    def _place_cells(self):
+        """Place the cells outside the figure's draws."""
+        self._count_placing()
+        if self._unadded():
+            _table.extent_for(self._native, self._axes._native)
+        else:
+            _table.place_cells(self._native)
 
     @property
     def _placements(self):
@@ -988,8 +993,17 @@ class Table(Artist):
         # The program sees the cell in the dict of cells once the table is
         # stale. What it changed in that dict before is taken first.
         _artist.touch(self._native)
+        replaced = dict.get(self._cells, (row, col))
+        if replaced is not None and replaced is not cell:
+            self._cells._detach((row, col), replaced)
         self._cells._keep((row, col), cell)
         _table.put_cell(self._native, int(row), int(col), cell._ref())
+        # The cell keeps its place until the table places it: the corner it
+        # was given, else the one from the table that placed it.
+        given, placements = cell.__dict__.get("_given_xy", (None, 0))
+        if placements != cell._table._placements:
+            given = None
+        cell._given_xy = given, self._placements
         cell._table = self
         cell._key = (row, col)
         # The cell takes the table's transform, as matplotlib's
@@ -1019,6 +1033,11 @@ class Table(Artist):
     def __getitem__(self, position):
         """Retrieve a custom cell from a given position."""
         cell = self._cells.get(position)
+        celld = _own_state.kept(self, "celld")
+        if celld is not None and celld.get(position) is not cell:
+            # The program changed the dict of cells, which is the table's.
+            _artist.touch(self._native)
+            cell = self._cells.get(position)
         if cell is None:
             # matplotlib looks the position up in a dict of its cells.
             try:
@@ -1123,8 +1142,6 @@ class Table(Artist):
         text may exceed the cell boundary.
         """
         _table.set_fontsize(self._native, _points(size))
-        # The size given to every cell stays until the table places them.
-        self._fontsize_given_at = self._placements
         self.stale = True
 
     def _offset(self, ox, oy):
@@ -1181,16 +1198,32 @@ def _celld_key(celld):
 
 def _take_celld(table, celld):
     """Make the cells of *table* those of *celld*, the dict it handed out,
-    which the program changed in place: the cells taken out of it leave
-    the table, those put in it join it."""
+    which the program changed in place, in its order: the cells taken out
+    of it leave the table, those put in it join it."""
     cells = table._cells
     cells._complete()
-    for position in [position for position, cell in dict.items(cells)
-                     if celld.get(position) is not cell]:
+    wanted = list(celld.items())
+    for position in [position for position in dict.keys(cells) if position not in celld]:
         del cells[position]
-    for position, cell in celld.items():
-        if dict.get(cells, position) is not cell:
-            table[position] = cell
+    held = list(dict.items(cells))
+    # A cell put in the place of another keeps the order. Where the program
+    # changed the order, the cells from there on leave and join again.
+    ordered = next((n for n, ((position, _), (other, _)) in enumerate(zip(held, wanted))
+                    if position != other), len(held))
+    for position, _ in held[ordered:]:
+        del cells[position]
+    changed = [(position, cell) for position, cell in wanted
+               if dict.get(cells, position) is not cell]
+    for position, _ in changed:
+        # All of them first: two cells can change places.
+        replaced = dict.get(cells, position)
+        if replaced is not None:
+            cells._detach(position, replaced)
+    for position, cell in changed:
+        table[position] = cell
+    # (The cells that left and joined did so in the dict too.)
+    celld.clear()
+    celld.update(wanted)
 
 
 #: The dict of a table's cells (matplotlib's ``_cells``, which

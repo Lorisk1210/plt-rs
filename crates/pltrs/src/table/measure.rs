@@ -5,54 +5,74 @@
 use pltrs_core::Bbox;
 
 use super::TableArtist;
-use super::cell::{Cell, PlacedCell};
-use super::handle::TableCell;
+use super::cell::Cell;
+use super::handle::{Table, TableCell};
 use super::layout::AxesMaps;
 use crate::artist::{ArtistHandle, LayoutContext};
 use crate::rc::RcParams;
 use crate::text::{Text, TextDrawError};
 use crate::transforms::Transform;
 
-impl TableCell {
-    /// `f` of the cell, its table, the figure's current layout (laid out
-    /// first) and the maps of the table's axes; `None` for a table in no
-    /// axes, or an axes of no area. A table removed from its figure is
-    /// measured where it was.
-    fn measured<R>(
+impl Table {
+    /// `f` of the table, the figure's current layout (laid out first) and
+    /// the maps of the table's axes; `None` for a table in no axes, or an
+    /// axes of no area. A table removed from its figure is measured where
+    /// it was.
+    fn laid_out<R>(
         &self,
-        f: impl FnOnce(&Cell, usize, &TableArtist, LayoutContext<'_>, &AxesMaps) -> R,
+        f: impl FnOnce(&TableArtist, LayoutContext<'_>, &AxesMaps) -> R,
     ) -> Option<R> {
-        let raw = self.table().raw();
+        let raw = self.raw();
         let _standing = raw.standing_in();
         let state = raw.figure_state().prepared();
         let layout = LayoutContext::new(&state);
         let table = state.store.get_as::<TableArtist>(raw.id())?;
         let maps = AxesMaps::of(&layout.axes_extent(table.axes?)?)?;
-        let index = table.cells.position(self.key())?;
-        Some(f(&table.cells[index].1, index, table, layout, &maps))
+        Some(f(table, layout, &maps))
     }
 
-    /// The box the table places the cell in, in the fractions of the
-    /// table's axes, in the figure's current layout; `None` for a table
-    /// in no axes or one that cannot be placed.
-    pub(crate) fn placed_box(&self) -> Option<Bbox> {
-        self.placed().map(|placed| placed.bbox)
+    /// Places the cells in the figure's current layout, as drawing or
+    /// measuring the table does (matplotlib's `_update_positions`): until
+    /// one of them, each cell is where it was made, at the origin with its
+    /// own size, and then it stays there until the next. A table with a
+    /// text that cannot be laid out leaves its cells where they are.
+    ///
+    /// ```
+    /// use pltrs::prelude::*;
+    /// use pltrs::table::TableOptions;
+    /// let ax = Figure::new().subplot();
+    /// let table = ax.table(TableOptions::with_text(vec![vec!["a".into(), "b".into()]]))?;
+    /// let cell = table.cell(0, 1).expect("a cell");
+    /// table.place_cells();
+    /// assert!(cell.placed_corner().expect("placed").x > 0.0, "the second column");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn place_cells(&self) -> &Self {
+        self.laid_out(|table, layout, maps| {
+            if let Ok(placed) = table.place(layout, maps) {
+                table.remember_placed(&placed);
+            }
+        });
+        self
+    }
+}
+
+impl TableCell {
+    /// `f` of the cell, its table, the figure's current layout and the maps
+    /// of the table's axes ([`Table::laid_out`]).
+    fn measured<R>(
+        &self,
+        f: impl FnOnce(&Cell, &TableArtist, LayoutContext<'_>, &AxesMaps) -> R,
+    ) -> Option<R> {
+        self.table()
+            .laid_out(|table, layout, maps| {
+                let cell = table.cells.at(self.key())?;
+                Some(f(cell, table, layout, maps))
+            })
+            .flatten()
     }
 
-    /// Where and at what font size the table places the cell in the
-    /// figure's current layout; `None` for a table in no axes or one that
-    /// cannot be placed.
-    pub(crate) fn placed(&self) -> Option<PlacedCell> {
-        self.measured(|_, index, table, layout, maps| {
-            table
-                .place_as_is(layout, maps)
-                .ok()
-                .map(|mut placed| placed.swap_remove(index))
-        })
-        .flatten()
-    }
-
-    /// The box of the cell's text where the table draws it, in the
+    /// The box of the cell's text where it was last drawn, in the
     /// fractions of the table's axes (matplotlib's `get_text_bounds`):
     /// laid out at the cell's font size in the figure's current layout;
     /// `None` for a table in no axes, or a cell drawn through a transform
@@ -73,10 +93,9 @@ impl TableCell {
     ///
     /// When the text cannot be laid out.
     pub fn text_bounds(&self) -> Result<Option<Bbox>, TextDrawError> {
-        let measured = self.measured(|cell, index, table, layout, maps| {
-            let placed = table.place_as_is(layout, maps)?[index];
+        let measured = self.measured(|cell, table, layout, maps| {
             cell.maps(layout, maps)
-                .map(|cell_maps| cell.text_box(&placed, &cell_maps, layout, &table.rc))
+                .map(|cell_maps| cell.text_box(&cell_maps, layout, &table.rc))
                 .transpose()
         });
         Ok(measured.transpose()?.flatten())
@@ -90,8 +109,9 @@ impl TableCell {
     ///
     /// When the text cannot be laid out.
     pub fn required_width(&self) -> Result<Option<f64>, TextDrawError> {
-        self.measured(|cell, index, table, layout, maps| {
-            let to_axes = &table.cell_maps(layout, maps)[index].to_axes;
+        self.measured(|cell, table, layout, maps| {
+            let cell_maps = cell.maps(layout, maps);
+            let to_axes = &cell_maps.as_ref().unwrap_or(maps).to_axes;
             cell.required_width(cell.fontsize(), layout, &table.rc, to_axes)
         })
         .transpose()
@@ -118,13 +138,9 @@ impl TableCell {
     ///
     /// When the text cannot be laid out.
     pub fn auto_set_font_size(&self) -> Result<f64, TextDrawError> {
-        let fitted = self.measured(|cell, index, table, layout, maps| {
-            fitted_size(
-                cell,
-                layout,
-                &table.rc,
-                &table.cell_maps(layout, maps)[index],
-            )
+        let fitted = self.measured(|cell, table, layout, maps| {
+            let cell_maps = cell.maps(layout, maps);
+            fitted_size(cell, layout, &table.rc, cell_maps.as_ref().unwrap_or(maps))
         });
         let size = match fitted {
             Some(size) => size?,

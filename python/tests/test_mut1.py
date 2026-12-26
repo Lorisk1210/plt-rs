@@ -16,6 +16,8 @@ hands nothing out. Every expected value was recorded from matplotlib
 ``python/tests/leaks/alias``.
 """
 
+import copy
+import io
 import pickle
 
 import numpy as np
@@ -353,6 +355,32 @@ def test_a_figure_pickles_with_artists_put_in_its_lists():
     assert (pixels(read_back) == pixels(fig)).all()
 
 
+def test_each_pickle_reads_changes_to_a_sibling_line():
+    fig, ax = small_axes()
+    first, second = ax.plot([[0, 1], [1, 2]])
+    xy = second.get_xydata()
+    # Keep one pickler and its memo alive during the other saves.
+    stream = io.BytesIO()
+    pickler = pickle.Pickler(stream)
+    pickler.dump(fig)
+    xy[0, 1] = 3
+    loaded = pickle.loads(pickle.dumps(first))
+    assert loaded.axes.lines[1].get_xydata()[0, 1] == 3
+    xy[0, 1] = 4
+    assert copy.deepcopy(first).axes.lines[1].get_xydata()[0, 1] == 4
+    shallow = copy.copy(fig)
+    xy[0, 1] = 5
+    assert pickle.loads(pickle.dumps(shallow)).axes[0].lines[1].get_xydata()[0, 1] == 5
+    xy[0, 1] = 6
+    assert copy.copy(second).get_xydata()[0, 1] == 6
+    xy[0, 1] = 7
+    pickler.clear_memo()
+    pickler.dump(fig)
+    stream.seek(0)
+    assert pickle.load(stream).axes[0].lines[1].get_xydata()[0, 1] == 1
+    assert pickle.load(stream).axes[0].lines[1].get_xydata()[0, 1] == 7
+
+
 def test_a_cell_taken_out_of_the_dict_of_cells_leaves_its_table():
     fig, ax = small_axes()
     table = ax.table([["a", "b"], ["c", "d"]], loc="center")
@@ -630,6 +658,17 @@ def hand_overs(artist, function):
     finally:
         _own_state.sync = sync
     return told.count(artist)
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+def test_a_pickle_checks_a_line_as_often_with_or_without_siblings():
+    fig, ax = small_axes()
+    line, = ax.plot([0, 1])
+    xy = line.get_xydata()
+    count = hand_overs(line, lambda: pickle.dumps(fig))
+    ax.plot(np.zeros((2, 10)))
+    assert hand_overs(line, lambda: pickle.dumps(fig)) == count
+    assert line.get_xydata() is xy
 
 
 @pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")

@@ -305,6 +305,16 @@ def _record(artist, state, obj, seen, native):
         state.own(artist, obj)
 
 
+def _watch(figure, name):
+    """Track objects to check before a layout or a pickle."""
+    from . import _pickling
+    from .axes import _program_locators
+    objects = figure.__dict__[name] = weakref.WeakSet()
+    _program_locators.follow_own_state(figure)
+    _pickling.follow(figure)
+    return objects
+
+
 def tell(artist):
     """Have *artist*, which has records, told before every native call
     taking its native object (again once it has another: `._handles.adopt`),
@@ -314,9 +324,7 @@ def tell(artist):
     if figure is not None:
         owners = figure.__dict__.get(OWNERS)
         if owners is None:
-            owners = figure.__dict__[OWNERS] = weakref.WeakSet()
-            from .axes import _program_locators
-            _program_locators.follow_own_state(figure)
+            owners = _watch(figure, OWNERS)
         owners.add(artist)
 
 
@@ -455,9 +463,7 @@ def follow(obj, figure):
     """
     followed = figure.__dict__.get(FOLLOWED)
     if followed is None:
-        followed = figure.__dict__[FOLLOWED] = weakref.WeakSet()
-        from .axes import _program_locators
-        _program_locators.follow_own_state(figure)
+        followed = _watch(figure, FOLLOWED)
     followed.add(obj)
 
 
@@ -571,19 +577,6 @@ CLIP_BOX = State("clip_box", lambda artist: artist._clipbox,
 #: in it until then clip.
 CLIP_PATH = State("clip_path", lambda artist: None,
                   lambda artist, path: artist._take_clip_path(path), until_drawn=True)
-
-
-def pickling(artist, state, figure):
-    """Before *artist* is pickled as *state* (its ``__dict__``, copied):
-    tell it and the artists of its root *figure* (None outside any), so
-    that the pickle holds what the program changed, and leave the records
-    out of *state* (the artist read back hands out objects of its own)."""
-    if state.pop(RECORDS, None) is not None:
-        _artist.touch(artist._native)
-    if figure is not None:
-        state.pop(OWNERS, None)
-        state.pop(FOLLOWED, None)
-        tell_figure(figure)
 
 
 #: The attribute of an artist holding the lists of artists it handed out

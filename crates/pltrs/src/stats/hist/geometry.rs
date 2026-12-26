@@ -184,9 +184,11 @@ fn steps(tops: &[Vec<f64>], edges: &[f64], opts: &HistOptions<'_>) -> Vec<StepOu
                 HistOrientation::Vertical => (&x, &y),
                 HistOrientation::Horizontal => (&y, &x),
             };
-            let vertices = xs[..keep]
+            // With one edge and no bins, matplotlib's slice stops at the only vertex.
+            let vertices = xs
                 .iter()
-                .zip(&ys[..keep])
+                .zip(ys)
+                .take(keep)
                 .map(|(&a, &b)| Point::new(a, b))
                 .collect();
             StepOutline { vertices, closed }

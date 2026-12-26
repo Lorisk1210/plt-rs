@@ -188,6 +188,10 @@ class Registry(dict):
                 return self[cls]
             except KeyError:
                 pass
+        # A float array has one scalar type, even when it starts with NaNs.
+        # A Registry subclass can also use the value to choose a converter.
+        if type(x) is np.ndarray and x.dtype.kind == "f" and type(self) is Registry:
+            return self.get_converter(x[0])
         try:  # If cache lookup fails, look up based on first element...
             first = cbook._safe_first_finite(x)
         except (TypeError, StopIteration):

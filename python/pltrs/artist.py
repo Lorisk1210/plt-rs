@@ -766,11 +766,13 @@ class Artist(SubclassingMixin, CallbacksMixin, ClippingMixin, PickingMixin,
         """
         _artist.set_mouseover(self._native, bool(mouseover))
         axes = self.axes
+        # The built-in property reads the current flags of all children.
+        # Only overrides and invalid axes need the lookup here.
         if axes:
-            # matplotlib adds the artist to its Axes' ``_mouseover_set``,
-            # which an Axes of pltrs's computes when read: an ``axes`` that
-            # is no Axes (a figure's list of them) fails as there.
-            axes._mouseover_set  # noqa: B018
+            from .axes._navigation import NavigationMixin
+            if (getattr(type(axes), "_mouseover_set", None)
+                    is not NavigationMixin._mouseover_set):
+                axes._mouseover_set  # noqa: B018
 
     mouseover = property(get_mouseover, set_mouseover)
 

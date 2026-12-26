@@ -17,6 +17,8 @@ import pytest
 import pltrs
 import pltrs.pyplot as plt
 from pltrs import table, text, transforms
+from pltrs.artist import Artist
+from pltrs.axes import Axes
 from pltrs.backends import backend_agg, backend_pdf, backend_ps, backend_svg
 from pltrs.backend_bases import GraphicsContextBase
 from pltrs.offsetbox import AnnotationBbox, TextArea
@@ -77,6 +79,52 @@ def test_mouseover_of_a_figure_with_axes():
                        match="^'list' object has no attribute '_mouseover_set'$"):
         fig.set_mouseover(False)
     assert fig.get_mouseover() is False
+
+
+def test_setting_mouseover_does_not_query_artists():
+    class CustomAxes(Axes):
+        pass
+
+    class Child(Artist):
+        def get_mouseover(self):
+            reads.append(self)
+            return super().get_mouseover()
+
+    reads = []
+    _, ax = plt.subplots(subplot_kw={"axes_class": CustomAxes})
+    child = ax.add_artist(Child())
+    bar, = ax.bar([0], [1])
+    reads.clear()
+    child.set_mouseover(True)
+    bar.mouseover = True
+    bar.mouseover = False
+    assert reads == []
+    assert tuple(ax._mouseover_set) == (child,)
+
+
+def test_setting_mouseover_respects_a_replaced_property(monkeypatch):
+    _, ax = plt.subplots()
+    bar, = ax.bar([0], [1])
+    reads = []
+    monkeypatch.setattr(Axes, "_mouseover_set", property(lambda a: reads.append(a)))
+    bar.set_mouseover(True)
+    assert reads == [ax]
+
+
+def test_mouseover_follows_an_artist_between_axes():
+    _, (left, right) = plt.subplots(1, 2)
+    bar, = left.bar([0], [1])
+    bar.mouseover = True
+    assert bar in left._mouseover_set
+    bar.remove()
+    assert bar not in left._mouseover_set
+    bar.mouseover = False
+    right.add_patch(bar)
+    assert bar not in right._mouseover_set
+    bar.mouseover = True
+    assert bar in right._mouseover_set
+    right.clear()
+    assert bar not in right._mouseover_set
 
 
 def test_figure_size_of_none():

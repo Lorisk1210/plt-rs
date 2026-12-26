@@ -43,6 +43,7 @@ impl Triangulation {
 }
 
 impl Clone for FinderCache {
+    // A copy can get a different mask, so it starts without a map.
     fn clone(&self) -> Self {
         Self::default()
     }
@@ -50,7 +51,7 @@ impl Clone for FinderCache {
 
 impl PartialEq for FinderCache {
     fn eq(&self, _: &Self) -> bool {
-        // Building the map does not change the triangulation.
+        // The map follows from the triangulation, which its fields compare.
         true
     }
 }

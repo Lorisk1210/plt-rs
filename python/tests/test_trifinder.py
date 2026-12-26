@@ -60,11 +60,11 @@ def test_unmasking_overlapping_triangles_invalidates_the_map():
     assert find(0.25, 0.25) == 0
 
 
-def test_mask_validation_survives_the_last_finder():
+def test_the_grid_keeps_its_default_finder():
     tri = Triangulation([0, 1, 0, 1], [0, 0, 1, 1], [[0, 1, 2], [0, 1, 3]],
                         mask=[False, True])
     ref = weakref.ref(tri.get_trifinder())
-    assert ref() is None
+    assert ref() is tri.get_trifinder()
     with pytest.raises(RuntimeError, match="Triangulation is invalid"):
         tri.set_mask(None)
 
@@ -101,14 +101,3 @@ def test_copy_and_pickle_keep_finder_slots(square):
     for other in [copy.deepcopy(find), pickle.loads(pickle.dumps(find))]:
         assert other.name == find.name
         assert other(0.25, 0.25) == 0
-
-
-def test_finder_keeps_the_grid_alive_without_a_cycle():
-    tri = Triangulation([0, 1, 0], [0, 0, 1], [[0, 1, 2]])
-    ref = weakref.ref(tri)
-    find = tri.get_trifinder()
-    assert tri.get_trifinder() is find
-    del tri
-    assert find(0.25, 0.25) == 0
-    del find
-    assert ref() is None

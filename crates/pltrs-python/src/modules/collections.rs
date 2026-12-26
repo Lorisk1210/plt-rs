@@ -13,7 +13,7 @@ use pltrs::colors::{Color, Colormap, Norm};
 use pltrs::image::ScalarKind;
 use pltrs::orientation::Orientation;
 use pltrs::transforms::Transform;
-use pltrs_core::{Affine2D, Point};
+use pltrs_core::Affine2D;
 use pltrs_render::{CapStyle, JoinStyle};
 
 use super::cm::NativeColormap;
@@ -466,22 +466,14 @@ fn has_single_path(collection: Collection) -> PyResult<bool> {
 }
 
 /// Replaces the items with polylines through each segment's points.
-fn set_segments(collection: Collection, segments: Vec<NdArray>) -> PyResult<()> {
-    let segments = segments
-        .iter()
-        .map(points)
-        .collect::<PyResult<Vec<Vec<Point>>>>()?;
-    collection.set_segments(segments);
+fn set_segments(collection: Collection, segments: new::Vertices) -> PyResult<()> {
+    collection.set_segments(segments.0);
     Ok(())
 }
 
 /// Replaces the items with closed polygons through each polygon's points.
-fn set_verts(collection: Collection, polygons: Vec<NdArray>) -> PyResult<()> {
-    let polygons = polygons
-        .iter()
-        .map(points)
-        .collect::<PyResult<Vec<Vec<Point>>>>()?;
-    collection.set_verts(polygons);
+fn set_verts(collection: Collection, polygons: new::Vertices) -> PyResult<()> {
+    collection.set_verts(polygons.0);
     Ok(())
 }
 

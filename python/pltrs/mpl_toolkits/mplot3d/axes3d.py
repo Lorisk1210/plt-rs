@@ -2217,32 +2217,27 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         """
         zvals = np.atleast_1d(zs)
         zsortval = np.min(zvals) if zvals.size else 0
-        # matplotlib orders a 2-D collection of exactly these classes by
-        # the lowest position.
-        ordered = type(col) in (mcoll.PolyCollection, mcoll.LineCollection,
-                                mcoll.PatchCollection)
-        if not isinstance(col, art3d._Loose3D):
-            if not isinstance(col, mcoll.LineCollection):
+        # A subclass can supply its own projection. Only convert the
+        # three 2-D classes that matplotlib converts.
+        convert = {
+            mcoll.PolyCollection: art3d.poly_collection_2d_to_3d,
+            mcoll.LineCollection: art3d.line_collection_2d_to_3d,
+            mcoll.PatchCollection: art3d.patch_collection_2d_to_3d,
+        }.get(type(col))
+        if convert is not None:
+            if type(col) is not mcoll.LineCollection:
                 zs = np.ma.filled(np.ma.asarray(zs, dtype=float), np.nan)
-            if isinstance(col, mcoll.PolyCollection):
-                art3d.poly_collection_2d_to_3d(col, zs=zs, zdir=zdir)
-            elif isinstance(col, mcoll.LineCollection):
-                art3d.line_collection_2d_to_3d(col, zs=zs, zdir=zdir)
-            elif isinstance(col, mcoll.PatchCollection):
-                art3d.patch_collection_2d_to_3d(col, zs=zs, zdir=zdir)
-            else:
-                # Any other collection is added as it is, as matplotlib
-                # adds it.
-                return self.add_collection(col)
-        if ordered:
+            convert(col, zs=zs, zdir=zdir, axlim_clip=axlim_clip)
             col.set_sort_zpos(zsortval)
+        elif not isinstance(col, art3d._Loose3D):
+            return self.add_collection(col, autolim="_datalim_only")
         segments = col.__dict__.get('_segments3d')
         if autolim and isinstance(col, art3d.Line3DCollection) and segments is not None:
             # matplotlib gathers the coordinates of the points of the
             # segments to autoscale, which fails without any.
             points = np.concatenate(segments)
             points[:, 0], points[:, 1], points[:, 2]
-        return col._adopt_into(self, autolim, axlim_clip)
+        return col._adopt_into(self, autolim)
 
     def relim(self, visible_only=False):
         # docstring inherited; matplotlib's 3-D axes inherit the 2-D
@@ -2267,7 +2262,7 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         # takes its limits in).
         if (isinstance(collection, art3d._Loose3D)
                 and collection._pending_key() in collection.__dict__):
-            added = collection._adopt_into(self, False, False)
+            added = collection._adopt_into(self, False)
         else:
             # A 3-D collection removed from a 3-D axes takes back its
             # geometry as it is added (`_add_to_axes`).

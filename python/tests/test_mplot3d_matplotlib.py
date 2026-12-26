@@ -226,6 +226,35 @@ def test_proj3d_without_a_drawn_matrix():
     assert type(fig.add_subplot(2, 2, 2, projection="3d").get_children()) is list
 
 
+def test_inverse_projection_skips_masked_and_zero_w():
+    x = np.ma.array([6., 8., 10., 12., 14.], mask=[0, 1, 0, 0, 0])
+    y = np.ma.array([4., 6., 8., 10., 12.], mask=[0, 0, 0, 1, 0])
+    z = np.array([2., 2., 0., -2., np.nan])
+    invM = np.eye(4)[[0, 1, 3, 2]]
+    # The matrix gives w the value of z. np.ones_like(x) gives w its mask.
+    xs, ys, zs = proj3d.inv_transform(x, y, z, invM)
+    np.testing.assert_array_equal(xs.data, [3, 8, 10, -6, np.nan])
+    np.testing.assert_array_equal(ys.data, [2, 6, 8, 10, np.nan])
+    np.testing.assert_array_equal(zs.data, [0.5, 1, 1, -0.5, np.nan])
+    np.testing.assert_array_equal(xs.mask, [0, 1, 0, 0, 1])
+    np.testing.assert_array_equal(ys.mask, [0, 0, 0, 1, 1])
+    np.testing.assert_array_equal(zs.mask, [0, 0, 0, 0, 1])
+    x[1] = 4
+    z[0] = 4
+    changed = proj3d.inv_transform(x, y, z, invM)
+    np.testing.assert_array_equal(changed[0][:2].filled(np.nan), [1.5, 2])
+    assert xs[0] == 3 and xs.mask[1]
+
+
+def test_masked_inverse_projection_warns_for_each_overflow():
+    values = np.ma.array([1e250, 1e250])
+    invM = np.diag([1., 1., 1., 1e-250])
+    with pytest.warns(RuntimeWarning, match="overflow encountered in divide") as caught:
+        rows = proj3d.inv_transform(values, values, values, invM)
+    assert len(caught) == 2
+    assert all(row.mask.all() for row in rows)
+
+
 def test_lifted_collections_have_3d_classes():
     fig, ax = _axes3d()
     X, Y = np.meshgrid(np.linspace(-1, 1, 6), np.linspace(-2, 2, 5))

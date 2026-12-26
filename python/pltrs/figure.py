@@ -1017,6 +1017,7 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
                 "incompatible with subplots_adjust and/or tight_layout; "
                 "not calling subplots_adjust.")
             return
+        _layout_checks.sync_grid_ratios(self)
         self.subplotpars.update(left, bottom, right, top, wspace, hspace)
         if self is not self.figure:
             # A subfigure moves only the axes it owns.

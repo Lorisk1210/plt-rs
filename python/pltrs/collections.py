@@ -2260,16 +2260,17 @@ class LineCollection(Collection):
         segments = []
 
         for path in self.get_paths():
-            vertices = [
-                vertex
-                for vertex, _
-                # Never simplify here, we want to get the data-space values
-                # back and there in no way to know the "right" simplification
-                # threshold so never try.
-                in path.iter_segments(simplify=False)
-            ]
-            vertices = np.asarray(vertices)
-            segments.append(vertices)
+            if (type(path) is Path and path.codes is None and len(path)
+                    and "iter_segments" not in vars(path) and "cleaned" not in vars(path)):
+                # Without codes, iter_segments yields each cleaned vertex
+                # except the final STOP. An empty result has shape (0,).
+                clean = path.cleaned(remove_nans=True, simplify=False, curves=True)
+                vertices = clean.vertices[:-1]
+                segments.append(vertices.copy() if len(vertices) else np.empty(0))
+            else:
+                segments.append(np.asarray([
+                    vertex for vertex, _ in path.iter_segments(simplify=False)
+                ]))
 
         return segments
 

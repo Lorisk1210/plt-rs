@@ -1332,13 +1332,7 @@ class LogitFormatter(_NativeFormatter):
         # matplotlib's logit formatter keeps its locations as an array.
         return np.array(locs)
 
-    @_qualnames.named_as("Formatter.format_data")
-    def format_data(self, value):
-        # docstring inherited
-        # matplotlib's formats it through `__call__`, which first tests it
-        # against the interval (``x <= 0 or x >= 1``).
-        _first_steps(value, lambda x: bool(x <= 0 or x >= 1))
-        return super().format_data(value)
+    format_data = Formatter.format_data
 
     def use_overline(self, use_overline):
         r"""
@@ -1386,7 +1380,7 @@ class LogitFormatter(_NativeFormatter):
         """
         self._minor_number = minor_number
 
-    #: matplotlib's labelling, for locations that are no finite numbers.
+    #: Format one value with the locations that set_locs selected.
     _matplotlib_call = _logit_reference.call
 
     def _format_value(self, x, locs, sci_notation=True):
@@ -1416,11 +1410,7 @@ class LogitFormatter(_NativeFormatter):
 
     def __call__(self, x, pos=None):
         # docstring inherited
-        # matplotlib's first steps: an unlabelled minor tick, then the
-        # interval (``x <= 0 or x >= 1``).
-        if not (self._minor and x not in self._labelled):
-            _first_steps(x, lambda v: v <= 0 or v >= 1)
-        return super().__call__(x, pos)
+        return self._matplotlib_call(x, pos)
 
     def format_data_short(self, value):
         # docstring inherited

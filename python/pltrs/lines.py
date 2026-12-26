@@ -362,6 +362,8 @@ def _remember_given(line, props):
     by any of their names (``mew``)."""
     props = cbook.normalize_kwargs(props, Line2D)
     _values.remember_all(line, props, _GIVEN_COLORS + _GIVEN_NUMBERS)
+    if "marker" in props:
+        line._given_marker = props["marker"]
     if isinstance(props.get("linestyle"), tuple):
         # The pattern as matplotlib keeps it (`_unscaled_dash_pattern`).
         line._given_dash_pattern = _get_dash_pattern(props["linestyle"])
@@ -563,8 +565,6 @@ class Line2D(Artist):
             x, y, _native_kwargs({**props, "pickradius": float(pickradius)}))
         super().__init__()
         _remember_given(self, props)
-        if "marker" in props:
-            self._given_marker = props["marker"]
         for name, color in unheld_colors.items():
             self._set_marker_color(name, color)
         self._xorig, self._yorig = copy.copy(xdata), copy.copy(ydata)
@@ -1230,6 +1230,13 @@ class Line2D(Artist):
 
         See also `~.Line2D.set_marker`.
         """
+        # Native geometry loses the original vertex container and adds a
+        # rotation to two-item polygon tuples.
+        given = self.__dict__.get("_given_marker")
+        if isinstance(given, MarkerStyle):
+            return given.get_marker()
+        if given is not None and not isinstance(given, (str, int)):
+            return given
         marker = self._get("marker")
         if isinstance(marker, tuple) and marker[:1] == ("path",):
             return Path(*marker[1])
@@ -1248,7 +1255,10 @@ class Line2D(Artist):
         """
         self.__dict__.pop("_marker_style", None)
         self._markers_changing()
-        self._set_native(marker=marker, fillstyle=self.get_fillstyle())
+        if isinstance(marker, MarkerStyle):
+            self._set_native(marker=MarkerStyle(marker))
+        else:
+            self._set_native(marker=marker, fillstyle=self.get_fillstyle())
 
     @property
     def _marker(self):
@@ -1748,9 +1758,9 @@ def _copied_marker(line):
     join styles it was given."""
     given = line.__dict__.get("_given_marker")
     if not isinstance(given, MarkerStyle):
-        return line.get_marker()
-    return MarkerStyle(given.get_marker(), line.get_fillstyle(), given.get_user_transform(),
-                       given._user_capstyle, given._user_joinstyle)
+        return copy.deepcopy(line.get_marker())
+    return MarkerStyle(copy.deepcopy(given.get_marker()), line.get_fillstyle(),
+                       given.get_user_transform(), given._user_capstyle, given._user_joinstyle)
 
 
 def _draws_marker(marker):

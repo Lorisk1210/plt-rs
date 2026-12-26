@@ -58,7 +58,7 @@ use self::interpolator::{
 use self::numeric::{AggAffine, iround};
 use self::span::Footprint;
 use crate::geometry::PathSink;
-use crate::raster::{Rasterizer, Scanline};
+use crate::raster::{MAX_UNCLIPPED_COORD, Rasterizer, Scanline};
 
 /// Exclusive upper bound on each side of a source or destination grid:
 /// Agg's sub-pixel coordinates must fit in 24-bit signed integers.
@@ -81,7 +81,24 @@ pub fn resample<'a, P: Pixel>(
     dst: &mut Grid<P>,
     params: &ResampleParams,
 ) -> Result<(), ResampleError> {
-    resample_from(&src.into(), dst, params)
+    let src = src.into();
+    // The identity covers every pixel unless the clipper saturates an edge.
+    // Custom sources must finish a row before we write any of its pixels.
+    if matches!(&params.transform, PixelTransform::Affine(a) if a.is_identity())
+        && (src.width(), src.height()) == (dst.width(), dst.height())
+        && dst.width().max(dst.height()) <= MAX_UNCLIPPED_COORD
+    {
+        validate(&src, dst, params)?;
+        for (&sample, pixel) in src.as_slice().iter().zip(dst.as_mut_slice()) {
+            let mut color = sample.nearest();
+            if params.alpha < 1.0 {
+                P::scale_alpha(&mut color, params.alpha);
+            }
+            pixel.blend(color, u8::MAX);
+        }
+        return Ok(());
+    }
+    resample_from(&src, dst, params)
 }
 
 /// [`resample`] from any [`Source`] of pixels.
@@ -122,25 +139,6 @@ pub fn resample_from<P: Pixel>(
     };
 
     let mut rasterizer = coverage(src, dst, affine, interpolation);
-    #[expect(clippy::float_cmp, reason = "Agg skips the scaling for exactly 1")]
-    let scaled = params.alpha != 1.0;
-    // The identity samples each pixel at full coverage unless the rasterizer
-    // clips a large coordinate. Gray pixels copy at full alpha. RGBA pixels
-    // still blend with the destination.
-    if affine == Some(AggAffine::IDENTITY)
-        && (src.width(), src.height()) == (dst.width(), dst.height())
-        && rasterizer.bounds() == Some((0, 0, dst.width() as i32, dst.height() as i32))
-    {
-        for (i, pixel) in dst.as_mut_slice().iter_mut().enumerate() {
-            let mut color = src.pixel(i).nearest();
-            if scaled {
-                P::scale_alpha(&mut color, params.alpha);
-            }
-            pixel.blend(color, u8::MAX);
-        }
-        return Ok(());
-    }
-
     let mut generator = match FilterShape::for_interpolation(interpolation, params.radius) {
         None => match mesh {
             None => Generator::NearestAffine(NearestInterpolator::new(inverted)),
@@ -178,6 +176,8 @@ pub fn resample_from<P: Pixel>(
                 colors.clear();
                 colors.resize(run_covers.len(), P::Color::default());
                 generator.generate(src, x, sl.y(), &mut colors);
+                #[expect(clippy::float_cmp, reason = "Agg skips the scaling for exactly 1")]
+                let scaled = params.alpha != 1.0;
                 if scaled {
                     for color in &mut colors {
                         P::scale_alpha(color, params.alpha);
@@ -725,6 +725,22 @@ mod tests {
         fn pixel(&self, index: usize) -> [f64; 4] {
             self.colors[usize::from(self.indices.as_slice()[index])]
         }
+    }
+
+    #[test]
+    fn a_failed_palette_lookup_leaves_the_current_row_untouched() {
+        let indices = Grid::from_vec(2, 2, vec![0_u8, 0, 0, 1]).unwrap();
+        let palette = Palette {
+            colors: &[[1.0; 4]],
+            indices: &indices,
+        };
+        let mut dst = Grid::filled(2, 2, [0.0; 4]).unwrap();
+        let params = ResampleParams::new(Affine2D::IDENTITY);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            resample_from(&palette, &mut dst, &params)
+        }));
+        assert!(result.is_err());
+        assert_eq!(dst.as_slice(), &[[1.0; 4], [1.0; 4], [0.0; 4], [0.0; 4]]);
     }
 
     #[test]

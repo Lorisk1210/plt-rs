@@ -13,6 +13,9 @@ use super::dense::Frame;
 /// coordinates are saturated to it so integer arithmetic cannot overflow.
 const POLY_MAX_COORD: f64 = ((1 << 30) - 1) as f64;
 
+/// Largest whole pixel coordinate that the clipper can store without saturation.
+pub(crate) const MAX_UNCLIPPED_COORD: usize = POLY_MAX_COORD as usize >> SUBPIXEL_SHIFT;
+
 /// Converts a pixel coordinate to 24.8 fixed point with Agg's `iround`,
 /// saturating at `±POLY_MAX_COORD`.
 fn to_fixed(v: f64) -> i32 {

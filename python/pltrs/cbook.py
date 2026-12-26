@@ -994,6 +994,10 @@ def delete_masked_points(*args):
             else:
                 x = np.asarray(x)
         margs.append(x)
+    # Plain integer and Boolean arrays have no masks or non-finite values.
+    if all(type(x) is np.ndarray and x.dtype.kind in "biu" and x.shape == (nrecs,)
+           for x, seq in zip(margs, seqlist) if seq):
+        return margs
     masks = []  # List of masks that are True where good.
     for i, x in enumerate(margs):
         if seqlist[i]:

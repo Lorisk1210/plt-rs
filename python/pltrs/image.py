@@ -33,7 +33,7 @@ from ._program_classes import takes_any_from_program, takes_from_program
 # the image namespace
 from ._image import *  # noqa: F401, F403
 from ._native import artist as _artist, image as _native_image
-from .transforms import (Affine2D, Bbox, BboxBase, BboxTransformTo,
+from .transforms import (Affine2D, Bbox, BboxBase, BboxTransform, BboxTransformTo,
                          IdentityTransform, TransformedBbox)
 
 _image_magnified = _lazy_imports.module(globals(), "._image_magnified")
@@ -996,11 +996,31 @@ class AxesImage(_ImageBase):
         --------
         matplotlib.artist.Artist.get_cursor_data
         """
-        if self._figure is None or event.x is None or event.y is None:
+        if event.x is None or event.y is None:
             return None
-        element = _native_image.cursor_element(
-            self._native, float(event.x), float(event.y))
-        return None if element is None else mcolorizer._array_of(self)[element]
+        if self._figure is not None and not takes_any_from_program(
+                type(self), ("get_extent", "get_transform", "get_array")):
+            element = _native_image.cursor_element(
+                self._native, float(event.x), float(event.y))
+            return None if element is None else mcolorizer._array_of(self)[element]
+
+        # A detached image or a subclass can have different bounds from
+        # the native image. Map the display point through its own transform.
+        left, right, bottom, top = self._extent_now()
+        if self.origin == "upper":
+            bottom, top = top, bottom
+        array = mcolorizer._array_of(self)
+        rows, cols = array.shape[:2]
+        to_array = BboxTransform(Bbox([[left, bottom], [right, top]]),
+                                 Bbox([[0, 0], [cols, rows]]))
+        trans = self.get_transform().inverted() + to_array
+        point = trans.transform([event.x, event.y])
+        if np.isnan(point).any():
+            return None
+        col, row = point.astype(int)
+        if 0 <= row < rows and 0 <= col < cols:
+            return array[row, col]
+        return None
 
     def set_extent(self, extent, **kwargs):
         """
@@ -2035,5 +2055,4 @@ def thumbnail(infile, thumbfile, scale=0.1, interpolation='bilinear',
 # import from it.
 import warnings  # noqa: E402, F401
 from .backend_bases import FigureCanvasBase  # noqa: E402, F401
-from .transforms import BboxTransform  # noqa: E402, F401
 mpl = __import__(__name__.partition('.')[0])  # matplotlib's ``mpl``: the package

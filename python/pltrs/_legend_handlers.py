@@ -22,7 +22,7 @@ import numpy as np
 
 from . import _handles, legend_handler as mhandlers
 from ._native import legend as _legend
-from .container import Container
+from .container import BarContainer, Container
 from .offsetbox import DrawingArea
 
 #: The parameters of the package's handlers that pltrs (Rust)'s handlers
@@ -57,17 +57,18 @@ def _draws_natively(handler):
 
 
 def _has_native(handle):
-    """Whether pltrs (Rust) can show *handle*: an artist, or a container."""
-    return (isinstance(handle, Container)
-            or getattr(handle, "_legend_entry", None) is not None
-            or getattr(handle, "_native", None) is not None)
+    """Whether pltrs (Rust) can show *handle*: an artist, a container that it
+    recorded, or bars, shown as their first one. Another container (of a
+    3-D chart, or made by a program) is its Python object alone."""
+    return (getattr(handle, "_native", None) is not None
+            or isinstance(handle, BarContainer))
 
 
 def runs_in_python(legend, handler_map, handler, handle):
     """Whether *handler* makes the artists of the entry of *handle* in
     Python (see the module documentation), *handler_map* giving the
     handlers of the handles of a tuple."""
-    if isinstance(handle, tuple):
+    if isinstance(handle, tuple) and not isinstance(handle, Container):
         return not _draws_natively(handler) or any(
             runs_in_python(legend, handler_map,
                            legend.get_legend_handler(handler_map, inner), inner)

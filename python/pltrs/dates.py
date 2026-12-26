@@ -13,6 +13,7 @@ out here, with their time zones.
 """
 
 import datetime
+import re
 
 import numpy as np
 
@@ -320,6 +321,12 @@ def _plain_days(x):
     return bool(np.isfinite(values).all())
 
 
+# NumPy accepts year zero and treats digits past attoseconds as a time zone.
+_ISO_DATE = re.compile(
+    r"(?!0000)\d{4}-\d{2}-\d{2}"
+    r"(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,18})?)?)?", re.ASCII)
+
+
 def datestr2num(d, default=None):
     """
     Convert a date string to a datenum using `dateutil.parser.parse`.
@@ -344,6 +351,16 @@ def datestr2num(d, default=None):
         d = np.asarray(d)
         if not d.size:
             return d
+        # Parse complete ISO dates without a time zone in one NumPy call.
+        # With dayfirst, dateutil can read YYYY-MM-DD as YYYY-DD-MM.
+        if (d.dtype.kind == 'U' and not dateutil.parser.DEFAULTPARSER.info.dayfirst
+                and all(map(_ISO_DATE.fullmatch, d.flat))):
+            try:
+                parsed = d.astype('datetime64[us]')
+            except ValueError:
+                pass  # Let dateutil report invalid dates.
+            else:
+                return date2num(parsed)
         return date2num(np.vectorize(dateutil.parser.parse)(d))
 
 
@@ -891,5 +908,4 @@ cbook._set_module(
 # import from it.
 import functools  # noqa: E402, F401
 import logging  # noqa: E402, F401
-import re  # noqa: E402, F401
 mpl = __import__(__name__.partition('.')[0])  # matplotlib's ``mpl``: the package

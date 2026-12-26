@@ -14,6 +14,10 @@ from ._own_state import RECORDS, State, sync
 from .path import Path
 
 
+ARROW_ROUTE = State("arrow_route", lambda patch: patch._mutable_route,
+                    lambda patch, route: patch._take_route(route))
+
+
 def _read_path(patch):
     # The outline drawn in place of the shape's, if a path handed out was
     # changed in place (`.Patch._take_path`: a pickle carries it), else the

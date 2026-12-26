@@ -3738,14 +3738,37 @@ default: 'arc3'
         super().__init__(**kwargs)
         if path is not given_path:
             _unusable.keep(self, "path", given_path, self._map_path)
+        elif path is not None:
+            self._watch_route(path)
         if ends is not None and "_unit_positions" not in self.__dict__:
             self._keep_cast((posA, posB))
+            self._given_positions = [posA, posB]
+            self._watch_route(self._given_positions)
         self.patchA = patchA
         self.patchB = patchB
         self._link_patches()
         self._keep_styles(connectionstyle, arrowstyle)
         self._keep_sizes(shrinkA, shrinkB, mutation_scale)
         self._keep_mutation(mutation_scale, mutation_aspect)
+
+    def _watch_route(self, route):
+        """Track edits to a supplied path or mutable endpoints."""
+        if isinstance(route, Path) or any(isinstance(p, (list, np.ndarray)) for p in route):
+            self._mutable_route = route
+            _own_state.keep(self, _state.ARROW_ROUTE, route)
+        elif self.__dict__.pop("_mutable_route", None) is not None:
+            _own_state.drop(self, "arrow_route")
+
+    def _take_route(self, route):
+        if isinstance(route, Path):
+            _patches.set_arrow_path(self._native, route)
+        else:
+            _patches.set_arrow_positions(self._native, *_float_ends(route))
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        if "_mutable_route" in self.__dict__:
+            self._watch_route(self._mutable_route)
 
     def _keep_styles(self, connectionstyle, arrowstyle):
         """Give the arrow the styles it is made with, as matplotlib's
@@ -3998,6 +4021,7 @@ default: 'arc3'
         for index, pos in enumerate((posA, posB)):
             if pos is not None:
                 positions[index] = pos
+        self._watch_route(())
         if _ends_in_units(positions):
             # Kept as given, converted with the units of the arrow's Axes
             # (see `._unit_values`).
@@ -4026,6 +4050,7 @@ default: 'arc3'
         _patches.set_arrow_positions(self._native, *ends)
         # Read back as given, as matplotlib keeps them.
         self._given_positions = positions
+        self._watch_route(positions)
 
     def _kept_order(self):
         """The order matplotlib's ``_get_path_in_displaycoord`` computes with
@@ -4114,12 +4139,16 @@ default: 'arc3'
     def _path_original(self):
         """The path the arrow runs along (None for an arrow between two
         points), which matplotlib's subclasses set where they draw."""
+        route = self.__dict__.get("_mutable_route")
+        if isinstance(route, Path):
+            return route
         _, path = _patches.arrow_route(self._native)
         return None if path is None else Path(*path)
 
     @_path_original.setter
     def _path_original(self, path):
         _patches.set_arrow_path(self._native, path)
+        self._watch_route(path)
         self.stale = True
 
     @property
@@ -4254,6 +4283,7 @@ def _connection_end_property(index, part, doc):
                                     _held_connection_end(*ends[index]))
         self._given_points = [end[0] for end in ends]
         self._given_ends[index] = ends[index][1:]
+        self._watch_route(self._given_points)
         self._keep_unusable_ends()
         self.stale = True
 
@@ -4384,6 +4414,13 @@ class ConnectionPatch(FancyArrowPatch):
         self.patchA = patchA
         self.patchB = patchB
         self._link_patches()
+        self._keep_unusable_ends()
+        self._watch_route(self._given_points)
+
+    def _take_route(self, points):
+        for index, (xy, end) in enumerate(zip(points, self._given_ends)):
+            _patches.set_connection_end(self._native, bool(index),
+                                        _held_connection_end(xy, *end))
         self._keep_unusable_ends()
 
     def _place_ends(self):

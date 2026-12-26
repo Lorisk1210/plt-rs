@@ -2261,7 +2261,9 @@ class LineCollection(Collection):
 
         for path in self.get_paths():
             if (type(path) is Path and path.codes is None and len(path)
-                    and "iter_segments" not in vars(path) and "cleaned" not in vars(path)):
+                    and "iter_segments" not in vars(path) and "cleaned" not in vars(path)
+                    and not _program_classes.from_program(Path.iter_segments)
+                    and not _program_classes.from_program(Path.cleaned)):
                 # Without codes, iter_segments yields each cleaned vertex
                 # except the final STOP. An empty result has shape (0,).
                 clean = path.cleaned(remove_nans=True, simplify=False, curves=True)

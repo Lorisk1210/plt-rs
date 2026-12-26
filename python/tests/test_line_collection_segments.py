@@ -47,3 +47,22 @@ def test_segments_use_the_path_iterator_for_curves_and_custom_paths():
     path.codes = None
     path.iter_segments = custom_segments
     np.testing.assert_array_equal(lines.get_segments()[0], [[3, 4]])
+
+
+def test_segments_use_a_replacement_path_iterator(monkeypatch):
+    def first_point(path, *, simplify):
+        assert simplify is False
+        yield path.vertices[0], Path.MOVETO
+
+    lines = LineCollection([[(0, 1), (2, 3)]])
+    monkeypatch.setattr(Path, "iter_segments", first_point)
+    np.testing.assert_array_equal(lines.get_segments()[0], [[0, 1]])
+
+
+def test_segments_keep_the_last_point_when_custom_cleanup_omits_stop(monkeypatch):
+    def two_points(path, **kwargs):
+        return Path([(4, 5), (6, 7)], [Path.MOVETO, Path.LINETO])
+
+    lines = LineCollection([[(0, 1), (2, 3)]])
+    monkeypatch.setattr(Path, "cleaned", two_points)
+    np.testing.assert_array_equal(lines.get_segments()[0], [[4, 5], [6, 7]])

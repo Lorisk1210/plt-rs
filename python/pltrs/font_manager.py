@@ -1010,6 +1010,23 @@ def _afm_directory(directory):
     return False
 
 
+def _bundled_afm_paths(fonts):
+    """Regular files directly inside the two AFM directories. Skip links."""
+    paths = set()
+    for name in ('pdfcorefonts', 'afm'):
+        folder = fonts / name
+        try:
+            if folder.is_symlink() or folder.is_junction():
+                continue
+            with os.scandir(folder) as entries:
+                paths.update(entry.path for entry in entries
+                             if entry.is_file(follow_symlinks=False))
+        except OSError:
+            # Resolve unlisted paths individually, as we do for links.
+            pass
+    return paths
+
+
 def _entries(fontext):
     """The `FontEntry` of every font pltrs (Rust) has in the list *fontext*."""
     return [FontEntry(fname=_data_font_path(fname, fontext), index=index,
@@ -1501,9 +1518,15 @@ class FontManager:
         matches better: matplotlib scores the fonts of ``afmlist`` in
         order, the bundled ones first, keeping the first best one.
         """
-        bundled = Path(cbook._get_data_path('fonts')).resolve()
+        fonts = cbook._get_data_path('fonts')
+        paths = _bundled_afm_paths(fonts)
+        bundled = None
         best_score = 1e64 if best is None else best[1]
         for font in self.afmlist:
+            if type(font.fname) is str and font.fname in paths:
+                continue
+            if bundled is None:
+                bundled = fonts.resolve()
             parents = Path(font.fname).resolve().parents
             if bundled in parents or (
                     directory is not None

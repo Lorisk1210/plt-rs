@@ -12,6 +12,7 @@ import os
 import re
 
 import numpy as np
+import pytest
 
 import pltrs
 import pltrs.pyplot as plt
@@ -316,6 +317,52 @@ def test_afm_font_list():
 
 def test_findfont_afm():
     assert scenario_findfont_afm() == FINDFONT_AFM
+
+
+def test_findfont_afm_after_entry_replacement(tmp_path):
+    manager = font_manager.FontManager()
+    custom = tmp_path / "custom.afm"
+    custom.touch()
+    prop = FontProperties(family="Custom AFM", weight="medium")
+    default = FontProperties(family="Helvetica", weight="medium")
+    assert manager.findfont(prop, fontext="afm") == manager.findfont(
+        default, fontext="afm")
+    manager.afmlist[0] = FontEntry(fname=str(custom), name="Custom AFM",
+                                  weight="medium", size="scalable")
+    found = manager.findfont(prop, fontext="afm", fallback_to_default=False)
+    assert found == str(custom.resolve())
+    with pytest.raises(ValueError, match="Failed to find font"):
+        manager.findfont(prop, fontext="afm", directory=_afm_dir("afm"),
+                         fallback_to_default=False)
+
+
+@pytest.mark.parametrize("link_directory", [False, True])
+def test_findfont_afm_link_outside_the_bundle(tmp_path, monkeypatch, link_directory):
+    monkeypatch.setattr(cbook, "_get_data_path", tmp_path.joinpath)
+    folder = tmp_path / "fonts" / "afm"
+    folder.mkdir(parents=True)
+    path = folder / "test.afm"
+    path.touch()
+    manager = font_manager.FontManager()
+    manager.afmlist = [FontEntry(fname=str(path), name="Custom AFM", size="scalable")]
+    prop = FontProperties(family="Custom AFM")
+    with pytest.raises(ValueError, match="Failed to find font"):
+        manager.findfont(prop, fontext="afm", fallback_to_default=False)
+
+    outside = tmp_path / "other" / path.name
+    outside.parent.mkdir()
+    path.rename(outside)
+    if link_directory:
+        folder.rmdir()
+    link, target = (folder, outside.parent) if link_directory else (path, outside)
+    try:
+        link.symlink_to(target, target_is_directory=link_directory)
+    except OSError:
+        pytest.skip("This system cannot make symbolic links.")
+    if not link.is_symlink():
+        pytest.skip("This system cannot make symbolic links.")
+    found = manager.findfont(prop, fontext="afm", directory=outside.parent)
+    assert found == str(outside.resolve())
 
 
 def test_afm_metrics():

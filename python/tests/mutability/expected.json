@@ -149,11 +149,6 @@
  "back_text_text_str": [
   "same"
  ],
- "bar_container_datavalues": [
-  "first_value",
-  "reread",
-  "value"
- ],
  "bbox_image.bbox.get_points()": [
   "draw",
   "first_draw"

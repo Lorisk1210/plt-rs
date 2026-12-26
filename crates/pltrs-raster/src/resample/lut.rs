@@ -24,13 +24,17 @@ pub(crate) struct WeightLut {
 }
 
 impl WeightLut {
-    /// Keep the last filter on this thread. At the maximum radius of
-    /// 256 pixels, its weights occupy 256 KiB. A source can resample
+    /// Keep at most 4 KiB of weights per thread. The default `imshow`
+    /// radius of 4 covers every fixed kernel. A source can resample
     /// another image while the caller still uses this table.
     pub(super) fn cached(shape: &FilterShape, normalize: bool) -> Rc<Self> {
         thread_local! {
             static LAST: RefCell<Option<(FilterShape, bool, Rc<WeightLut>)>> =
                 const { RefCell::new(None) };
+        }
+        let build = || Rc::new(Self::new(shape, normalize));
+        if shape.radius() > 4.0 {
+            return build();
         }
         LAST.try_with(|last| {
             let mut last = last.borrow_mut();
@@ -40,11 +44,11 @@ impl WeightLut {
             {
                 return Rc::clone(lut);
             }
-            let lut = Rc::new(Self::new(shape, normalize));
+            let lut = build();
             *last = Some((*shape, normalize, Rc::clone(&lut)));
             lut
         })
-        .unwrap_or_else(|_| Rc::new(Self::new(shape, normalize)))
+        .unwrap_or_else(|_| build())
     }
 
     /// `image_filter_lut::calculate(filter, normalization)`.
@@ -151,7 +155,7 @@ fn to_weight(y: f64) -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::params::Interpolation;
+    use super::super::{Interpolation, MAX_FILTER_RADIUS};
     use super::*;
 
     fn lut(interpolation: Interpolation, normalize: bool) -> WeightLut {
@@ -199,7 +203,19 @@ mod tests {
     }
 
     #[test]
-    fn each_thread_keeps_only_its_last_table() {
+    fn wider_filters_leave_the_default_table_in_place() {
+        let default = FilterShape::Lanczos { radius: 4.0 };
+        let small = Rc::downgrade(&WeightLut::cached(&default, true));
+        for radius in [4.0_f64.next_up(), MAX_FILTER_RADIUS] {
+            let wide = FilterShape::Lanczos { radius };
+            let large = Rc::downgrade(&WeightLut::cached(&wide, true));
+            assert!(large.upgrade().is_none());
+            assert!(small.upgrade().is_some());
+        }
+    }
+
+    #[test]
+    fn each_thread_keeps_only_one_table() {
         let first = Rc::downgrade(&WeightLut::cached(&FilterShape::Bessel, false));
         std::thread::spawn(|| {
             WeightLut::cached(&FilterShape::Bilinear, false);

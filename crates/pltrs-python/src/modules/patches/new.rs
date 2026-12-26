@@ -172,6 +172,17 @@ fn step_patch(
     baseline: Option<NdArray>,
     horizontal: bool,
 ) -> PyResult<Patch<StepPatch>> {
+    let shape = step_shape(values, edges, baseline, horizontal)?;
+    Ok(Patch::loose(shape, PatchProps::default()))
+}
+
+/// Check the baseline against the values that the patch will draw.
+pub(super) fn step_shape(
+    values: NdArray,
+    edges: NdArray,
+    baseline: Option<NdArray>,
+    horizontal: bool,
+) -> PyResult<StepPatch> {
     let baseline = match baseline {
         None => StepBaseline::None,
         Some(base) if base.shape.is_empty() => StepBaseline::Value(base.data[0]),
@@ -185,7 +196,7 @@ fn step_patch(
         } else {
             Orientation::Vertical
         });
-    Ok(Patch::loose(shape, PatchProps::default()))
+    Ok(shape)
 }
 
 /// A loose fancy box (matplotlib's `FancyBboxPatch`): the box style as its

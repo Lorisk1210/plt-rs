@@ -341,8 +341,11 @@ such objects
         (``plt.stairs(*np.histogram(data))``), or by setting *histtype* to
         'step' or 'stepfilled' rather than 'bar' or 'barstacked'.
         """
-        if takes_any_from_program(type(self), ('bar', 'barh', 'fill')):
-            # matplotlib's makes what it plots through these.
+        # A step needs one edge. To shift it left or right, matplotlib
+        # reads a second edge. Let its code raise before it adds a patch.
+        if (takes_any_from_program(type(self), ('bar', 'barh', 'fill'))
+                or (histtype in ('step', 'stepfilled') and np.ndim(bins) == 1
+                    and len(bins) < (1 if align == 'mid' else 2))):
             return _composed_reference.hist(self, x, bins, range, density, weights, cumulative,
                 bottom, histtype, align, orientation, rwidth, log, color, label, stacked,
                 **kwargs)

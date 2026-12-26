@@ -329,6 +329,22 @@ mod tests {
     }
 
     #[test]
+    fn step_with_one_edge_has_no_bins() {
+        let options = HistOptions {
+            bins: Some(Bins::Edges(vec![3.0])),
+            histtype: HistType::Step,
+            ..HistOptions::default()
+        };
+        let h = hist(&[1.0, 2.0], options).unwrap();
+        assert_eq!(h.tops, [Vec::<f64>::new()]);
+        assert_eq!(h.edges, [3.0]);
+        let HistPatches::Steps(steps) = h.patches else {
+            panic!("expected a step outline");
+        };
+        assert_eq!(steps[0].vertices, [pltrs_core::Point::new(3.0, 0.0)]);
+    }
+
+    #[test]
     fn weight_shapes_are_checked() {
         let weights = vec![vec![1.0]];
         let o = HistOptions {

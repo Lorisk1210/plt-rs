@@ -270,6 +270,15 @@ class BezierSegment:
         # extrema, and fail to expand it into a polynomial.
         self._native = _bezier.segment(self._floats) if self._N else None
 
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        del state["_native"]
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._native = _bezier.segment(self._floats) if self._N else None
+
     def __call__(self, t):
         """
         Evaluate the Bézier curve at point(s) *t* in [0, 1].
@@ -355,7 +364,9 @@ class BezierSegment:
             # numpy's error, which matplotlib's binomials meet first.
             raise ValueError('cannot call `vectorize` on size 0 inputs '
                              'unless `otypes` is set')
-        return _bezier.segment_coefficients(self._native)
+        # Evaluation keeps the original points. The polynomial and its
+        # extrema use the current control points.
+        return _bezier.segment_coefficients(_bezier.segment(self.control_points))
 
     def axis_aligned_extrema(self):
         """
@@ -375,7 +386,7 @@ class BezierSegment:
         """
         if self._native is None:
             return np.array([]), np.array([])
-        return _bezier.segment_extrema(self._native)
+        return _bezier.segment_extrema(_bezier.segment(self.control_points))
 
 
 def split_bezier_intersecting_with_closedpath(

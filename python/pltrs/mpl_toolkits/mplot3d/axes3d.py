@@ -2447,7 +2447,9 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         kwargs = cbook.normalize_kwargs(kwargs, mcoll.Collection)
         linewidths = kwargs.pop('linewidth', None)
         edgecolors = kwargs.pop('edgecolor', None)
-        marker = kwargs.pop('marker', None) or rcParams['scatter.marker']
+        marker = kwargs.pop('marker', None)
+        if marker is None:
+            marker = rcParams['scatter.marker']
         cmap, norm = kwargs.pop('cmap', None), kwargs.pop('norm', None)
         vmin, vmax = kwargs.pop('vmin', None), kwargs.pop('vmax', None)
         # 2-D `scatter`'s own parameters, which `pyplot.scatter` always

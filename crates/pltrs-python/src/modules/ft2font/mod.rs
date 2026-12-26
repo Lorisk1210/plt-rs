@@ -67,6 +67,8 @@ pub(super) struct Ft2Font {
     /// The active character map (`set_charmap`); `None` is `FreeType`'s
     /// default choice.
     charmap: Option<usize>,
+    /// The active map as a Python dict of integers. Callers get copies.
+    charmap_dict: Option<Owned>,
     /// `set_size(ptsize, dpi)`; `None` before any call, while `FreeType`
     /// loads glyphs unscaled ("undefined scale means no scale"): in font
     /// units, unhinted.
@@ -92,6 +94,12 @@ fn ft_error(what: &str, err: &FontError) -> PyErr {
 }
 
 impl Ft2Font {
+    /// Activate a validated map and discard the previous map's dictionary.
+    fn set_charmap(&mut self, index: usize) {
+        self.charmap = Some(index);
+        self.charmap_dict = None;
+    }
+
     /// The face with the active character map selected.
     fn face(&self) -> PyResult<Face<'_>> {
         let mut face = self.face.face()?;
@@ -197,6 +205,7 @@ fn open_face(data: Arc<[u8]>, face_index: i64, fallbacks: &[Native<Ft2Font>]) ->
             })
             .collect(),
         charmap: None,
+        charmap_dict: None,
         size: None,
         transform: ([[0x10000, 0], [0, 0x10000]], [0, 0]),
         kerning_factor: 0,
@@ -324,7 +333,7 @@ fn set_charmap(font: Native<Ft2Font>, index: i64) -> PyResult<()> {
         .ok()
         .filter(|&index| index < count)
         .ok_or_else(|| PyErr::runtime_error("i exceeds the available number of char maps"))?;
-    font.charmap = Some(index);
+    font.set_charmap(index);
     Ok(())
 }
 
@@ -361,21 +370,44 @@ fn select_charmap(font: Native<Ft2Font>, encoding: u32) -> PyResult<()> {
             "FT_Select_Charmap (ft2font.cpp line 280) failed with error 0x06: invalid argument",
         )
     })?;
-    font.charmap = Some(index);
+    font.set_charmap(index);
     Ok(())
 }
 
 /// `get_charmap()`: every character code of the active map with its
 /// glyph.
-fn get_charmap(font: Native<Ft2Font>) -> PyResult<Vec<(u32, u16)>> {
-    let font = font.borrow();
-    Ok(font
-        .face()?
-        .mappings()
-        .into_iter()
-        .filter(|&(_, glyph)| glyph != GlyphId::NOTDEF)
-        .map(|(code, glyph)| (code, glyph.0))
-        .collect())
+fn get_charmap(handle: Native<Ft2Font>) -> PyResult<Owned> {
+    // Keep less than 1 MiB per face on 64-bit CPython. A map such as
+    // Last Resort's can cover more than a million character codes.
+    const MAX_CACHED_ENTRIES: usize = 8192;
+
+    Python::with_gil(|py| {
+        let font = handle.borrow();
+        if let Some(cached) = &font.charmap_dict {
+            let cached = cached.bind(py);
+            drop(font);
+            return Ok(cached.call_method("copy", &[])?.unbind());
+        }
+        let selected = font.charmap;
+        let mappings = font.face()?.mappings();
+        drop(font);
+
+        let dict = crate::binding::new_dict(py)?;
+        for &(code, glyph) in &mappings {
+            if glyph != GlyphId::NOTDEF {
+                dict.set_item(code, glyph.0)?;
+            }
+        }
+        if mappings.len() <= MAX_CACHED_ENTRIES {
+            let copy = dict.call_method("copy", &[])?;
+            // Python may have run a finalizer that selected another map.
+            let mut font = handle.borrow_mut();
+            if font.charmap == selected {
+                font.charmap_dict = Some(copy.unbind());
+            }
+        }
+        Ok(dict.unbind())
+    })
 }
 
 /// `get_char_index(codepoint, _fallback=fallback)`: the glyph of a

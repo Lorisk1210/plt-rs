@@ -630,7 +630,7 @@ class FT2Font:
             A dictionary of the selected charmap mapping character codes to their
             corresponding glyph indices.
         """
-        return dict(_ft2font.get_charmap(self._native))
+        return _ft2font.get_charmap(self._native)
 
     @_pybind.binds(
         '(self: {module}.FT2Font, '

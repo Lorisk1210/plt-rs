@@ -7,10 +7,12 @@ and the path of a mathtext marker. Each expected value is recorded from
 matplotlib.
 """
 
+import copy
 import io
 import logging
 import os
 import warnings
+import weakref
 
 import numpy as np
 import pytest
@@ -42,6 +44,53 @@ def sans(size=None):
 
 
 # -- FT2Font -----------------------------------------------------------------------
+
+def test_charmaps_are_independent_and_do_not_keep_the_font_alive():
+    font = sans()
+    first = font.get_charmap()
+    expected = first.copy()
+    first.clear()
+    second = font.get_charmap()
+    assert second == expected
+    second[ord("A")] = 0
+    with pytest.raises(TypeError, match="incompatible function arguments"):
+        font.get_charmap(0)
+    third = font.get_charmap()
+    ref = weakref.ref(font)
+    del font
+    assert ref() is None
+    assert list(third.items()) == list(expected.items())
+
+
+def test_charmap_follows_successful_selections_on_the_shared_face():
+    font = sans()
+    unicode_map = font.get_charmap()
+    alias = copy.copy(font)
+    alias.set_charmap(2)
+    roman = font.get_charmap()
+    assert roman[0xB0] == unicode_map[ord("∞")]
+    assert ord("∞") not in roman
+    with pytest.raises(RuntimeError, match="exceeds the available number"):
+        font.set_charmap(font.num_charmaps)
+    assert font.get_charmap() == roman
+    with pytest.raises(RuntimeError, match="FT_Select_Charmap"):
+        font.select_charmap(0)
+    assert font.get_charmap() == roman
+    font.select_charmap(int.from_bytes(b"unic", "big"))
+    assert alias.get_charmap() == unicode_map
+
+
+def test_charmap_follows_the_face_after_reinitialization():
+    font = sans()
+    original = font.get_charmap()
+    with pytest.raises(RuntimeError, match="load face"):
+        font.__init__(io.BytesIO(b"invalid font"))
+    assert font.get_charmap() == original
+    serif = os.path.join(TTF, "DejaVuSerif.ttf")
+    font.__init__(serif)
+    assert font.get_charmap() != original
+    assert font.get_charmap() == FT2Font(serif).get_charmap()
+
 
 def test_the_path_after_set_text_is_the_last_glyph_laid_out():
     font = sans(12)

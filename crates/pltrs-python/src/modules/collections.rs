@@ -446,6 +446,11 @@ fn get_paths(collection: Collection) -> PyResult<Vec<PathArrays>> {
         .collect()
 }
 
+/// Whether the collection has any paths.
+fn has_paths(collection: Collection) -> PyResult<bool> {
+    Ok(collection.has_paths())
+}
+
 /// Replaces the item shapes.
 fn set_paths(collection: Collection, paths: Vec<PyPath>) -> PyResult<()> {
     collection.set_paths(paths.into_iter().map(|path| path.path).collect());
@@ -707,6 +712,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_gapcolors", set_gapcolors)?;
     module.add("get_gapcolors", get_gapcolors)?;
     module.add("get_paths", get_paths)?;
+    module.add("has_paths", has_paths)?;
     module.add("set_paths", set_paths)?;
     module.add("set_single_path", set_single_path)?;
     module.add("has_single_path", has_single_path)?;

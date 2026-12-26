@@ -252,6 +252,54 @@ def test_artists_follow_the_transform_they_were_given():
     assert (pixels(fig) != turned).any()
 
 
+def test_barb_limits_follow_the_offsets_and_the_path_list():
+    _, ax = small_axes()
+    barbs = ax.barbs([1., 2., 3.], [3., 1., 4.], [10, 20, np.nan], [5, 0, 0])
+    limits = barbs.get_datalim(ax.transData)
+    assert limits.get_points().tolist() == [[1, 1], [2, 3]]
+    assert limits.minpos.tolist() == [1, 1]
+    barbs.get_offsets()[0] = (-1, 2)
+    assert barbs.get_datalim(ax.transData).get_points().tolist() == [[-1, 1], [2, 2]]
+    paths = barbs.get_paths()
+    paths.clear()
+    assert np.isinf(barbs.get_datalim(ax.transData).get_points()).all()
+    paths.append(Path.unit_circle())
+    assert barbs.get_datalim(ax.transData).minpos.tolist() == [2, 1]
+    barbs.set_verts([])
+    assert np.isinf(barbs.get_datalim(ax.transData).get_points()).all()
+
+
+def test_barb_limits_follow_a_new_mask():
+    _, ax = small_axes()
+    barbs = ax.barbs([1., 2.], [3., 1.], [10, 20], [5, 0])
+    assert barbs.get_datalim(ax.transData).get_points().tolist() == [[1, 1], [2, 3]]
+    paths = barbs.get_paths()
+    barbs.set_UVC([10, np.nan], [5, 0])
+    paths.clear()
+    assert barbs.get_datalim(ax.transData).get_points().tolist() == [[1, 3], [1, 3]]
+
+
+def test_barb_limits_use_the_paths_in_display_coordinates():
+    _, ax = small_axes()
+    barbs = ax.barbs([1.], [2.], [10], [0])
+    barbs.set_verts([[(0, 0), (1, 0), (0, 2)]])
+    barbs.set_offset_transform(transforms.IdentityTransform())
+    box = barbs.get_datalim(transforms.IdentityTransform())
+    assert box.get_points().tolist() == [[1, 2], [4.5, 9]]
+
+
+def test_barb_limits_call_an_overridden_path_getter():
+    from pltrs.quiver import Barbs
+
+    class Empty(Barbs):
+        def get_paths(self):
+            return []
+
+    _, ax = small_axes()
+    barbs = Empty(ax, [1.], [2.], [10], [0], transform=ax.transData)
+    assert np.isinf(barbs.get_datalim(ax.transData).get_points()).all()
+
+
 def test_the_lists_of_rcparams_are_the_parameters():
     family = pltrs.rcParams["font.sans-serif"]
     assert pltrs.rcParams["font.sans-serif"] is family
@@ -610,6 +658,13 @@ def native_calls(function):
     finally:
         sys.setprofile(None)
     return calls
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+def test_barb_limits_need_no_copy_of_the_paths():
+    _, ax = small_axes()
+    barbs = ax.barbs([1., 2.], [3., 1.], [10, 20], [5, 0])
+    assert "collections.get_paths" not in native_calls(lambda: barbs.get_datalim(ax.transData))
 
 
 def hand_overs(artist, function):

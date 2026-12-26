@@ -601,6 +601,17 @@ class Collection(mcolorizer.ColorizingArtist):
         # sequence of the same paths while pltrs (Rust) draws them.
         return _own_state.hand_out(self, _state.PATHS)
 
+    def _can_defer_paths(self):
+        """Whether only pltrs (Rust) holds the path list and the getters are unchanged."""
+        cls = type(self)
+        state = self.__dict__
+        return (cls.get_paths is Collection.get_paths and "get_paths" not in state
+                and cls._read_paths is Collection._read_paths and "_read_paths" not in state
+                and cls.get_offsets is Collection.get_offsets and "get_offsets" not in state
+                and "_paths_set" not in state and "_unit_paths" not in state
+                and "paths" not in state.get("_given_values", ())
+                and "paths" not in state.get(_OWN, ()))
+
     #: Which arrays of the paths pltrs (Rust) made are read-only, as those
     #: of matplotlib's collection are: None, ``"codes"`` (paths made by
     #: transforming a shared unit path, whose codes they share) or
@@ -802,8 +813,15 @@ class Collection(mcolorizer.ColorizingArtist):
             # then don't use them for autoscaling.
             return mtransforms.Bbox.null()
 
-        paths = self.get_paths()
-        if not len(paths):
+        # For shapes in display units, such as wind barbs, the offsets
+        # usually give the limits. Only copy paths if we need their vertices.
+        if type(transform) is mtransforms.IdentityTransform and self._can_defer_paths():
+            paths = None
+            has_paths = _collections.has_paths(self._native)
+        else:
+            paths = self.get_paths()
+            has_paths = len(paths)
+        if not has_paths:
             # No paths to transform
             return mtransforms.Bbox.null()
 
@@ -821,6 +839,8 @@ class Collection(mcolorizer.ColorizingArtist):
             # can properly have the axes limits set by their shape +
             # offset.  LineCollections that have no offsets can
             # also use this algorithm (like streamplot).
+            if paths is None:
+                paths = self.get_paths()
             if isinstance(offsets, np.ma.MaskedArray):
                 offsets = offsets.filled(np.nan)
                 # get_path_collection_extents handles nan but not masked arrays

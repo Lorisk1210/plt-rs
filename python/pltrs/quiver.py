@@ -1317,6 +1317,9 @@ class Barbs(mcollections.PolyCollection):
             (_filled(u), _filled(v)), None,
             ((self._pivot, float(self._length)), (None, None),
              self._native_shape(flip)))
+        # A new mask replaces both the paths and the offsets used for limits.
+        _own_state.drop(self, "paths")
+        _own_state.drop(self, "offsets")
         self._keep_offsets_dtype(x, y)
         # Set the color array
         if C is not None:

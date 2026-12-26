@@ -853,6 +853,12 @@ impl Collection {
             .with::<CollectionArtist, _>(|c| c.shapes().into_owned())
     }
 
+    /// Whether [`Self::paths`] contains any paths, without copying them.
+    pub fn has_paths(&self) -> bool {
+        self.raw
+            .with::<CollectionArtist, _>(CollectionArtist::has_shapes)
+    }
+
     /// Replaces the items with polylines through the points of each
     /// segment (matplotlib's `LineCollection.set_segments`).
     ///

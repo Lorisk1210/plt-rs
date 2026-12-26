@@ -107,6 +107,33 @@ class _ColorMapping(dict):
         for key, value in changes.items():
             _name_natively(key, value)
 
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def setdefault(self, key, default=None, /):
+        if key not in self:
+            super().__setitem__(key, default)
+            _name_natively(key, default)
+        return self[key]
+
+    def pop(self, key, /, *args):
+        present = key in self
+        value = super().pop(key, *args)
+        if present:
+            _colors.set_color_name(key, None)
+        return value
+
+    def popitem(self):
+        key, value = super().popitem()
+        _colors.set_color_name(key, None)
+        return key, value
+
+    def clear(self):
+        for key in self:
+            _colors.set_color_name(key, None)
+        super().clear()
+
 
 def _name_natively(name, value):
     """Have pltrs (Rust) resolve the colour *name* to *value* (a name that

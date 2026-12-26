@@ -4,6 +4,9 @@
 //! changes where the kernel is sampled and drops Agg's final
 //! re-symmetrisation; both variants are reproduced exactly here.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::filters::FilterShape;
 use super::numeric::{FILTER_SCALE, SUBPIXEL_SCALE, SUBPIXEL_SHIFT, iround};
 
@@ -21,6 +24,29 @@ pub(crate) struct WeightLut {
 }
 
 impl WeightLut {
+    /// Keep the last filter on this thread. At the maximum radius of
+    /// 256 pixels, its weights occupy 256 KiB. A source can resample
+    /// another image while the caller still uses this table.
+    pub(super) fn cached(shape: &FilterShape, normalize: bool) -> Rc<Self> {
+        thread_local! {
+            static LAST: RefCell<Option<(FilterShape, bool, Rc<WeightLut>)>> =
+                const { RefCell::new(None) };
+        }
+        LAST.try_with(|last| {
+            let mut last = last.borrow_mut();
+            if let Some((filter, norm, lut)) = &*last
+                && filter == shape
+                && *norm == normalize
+            {
+                return Rc::clone(lut);
+            }
+            let lut = Rc::new(Self::new(shape, normalize));
+            *last = Some((*shape, normalize, Rc::clone(&lut)));
+            lut
+        })
+        .unwrap_or_else(|_| Rc::new(Self::new(shape, normalize)))
+    }
+
     /// `image_filter_lut::calculate(filter, normalization)`.
     pub(super) fn new(shape: &FilterShape, normalize: bool) -> Self {
         let radius = shape.radius();
@@ -156,6 +182,33 @@ mod tests {
         assert_eq!(l.weight(255), FILTER_SCALE);
         assert_eq!(l.weight(255 + 128), FILTER_SCALE / 2);
         assert_eq!(l.weight(511), 0);
+    }
+
+    #[test]
+    fn reuse_requires_the_same_kernel_radius_and_normalization() {
+        for (shape, normalize) in [
+            (FilterShape::Lanczos { radius: 3.25 }, false),
+            (FilterShape::Lanczos { radius: 3.75 }, false),
+            (FilterShape::Blackman { radius: 3.75 }, false),
+            (FilterShape::Blackman { radius: 3.75 }, true),
+        ] {
+            let table = WeightLut::cached(&shape, normalize);
+            assert_eq!(table.weights, WeightLut::new(&shape, normalize).weights);
+            assert!(Rc::ptr_eq(&table, &WeightLut::cached(&shape, normalize)));
+        }
+    }
+
+    #[test]
+    fn each_thread_keeps_only_its_last_table() {
+        let first = Rc::downgrade(&WeightLut::cached(&FilterShape::Bessel, false));
+        std::thread::spawn(|| {
+            WeightLut::cached(&FilterShape::Bilinear, false);
+        })
+        .join()
+        .expect("worker thread");
+        assert!(first.upgrade().is_some());
+        WeightLut::cached(&FilterShape::Bilinear, false);
+        assert!(first.upgrade().is_none());
     }
 
     #[test]

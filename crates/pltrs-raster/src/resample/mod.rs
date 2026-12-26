@@ -49,6 +49,8 @@ pub(crate) use lut::WeightLut;
 pub use params::{Interpolation, PixelTransform, ResampleParams};
 pub use pixel::Pixel;
 
+use std::rc::Rc;
+
 use pltrs_core::Point;
 
 use self::filters::FilterShape;
@@ -132,7 +134,7 @@ pub fn resample_from<P: Pixel>(
             )),
         },
         Some(shape) => {
-            let lut = WeightLut::new(&shape, params.norm);
+            let lut = WeightLut::cached(&shape, params.norm);
             if affine.is_some() && params.resample {
                 let interpolator = LinearInterpolator::new(inverted);
                 let footprint = Footprint::new(&interpolator);
@@ -325,13 +327,13 @@ enum Generator<'m> {
     NearestMesh(MeshInterpolator<'m>),
     /// `span_image_resample_*_affine`.
     Resample {
-        lut: WeightLut,
+        lut: Rc<WeightLut>,
         footprint: Footprint,
         interpolator: LinearInterpolator,
     },
     /// `span_image_filter_*` (affine, or through a lookup mesh).
     Filter {
-        lut: WeightLut,
+        lut: Rc<WeightLut>,
         interpolator: MeshInterpolator<'m>,
     },
 }

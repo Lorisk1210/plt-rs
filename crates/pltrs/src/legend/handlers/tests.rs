@@ -53,7 +53,7 @@ fn single_point_lines_mark_only_their_middle() {
     let line = ax.plot_with([0.0, 1.0], [0.0, 1.0], props).unwrap();
     let made = handle(&fig, &artist_source(&line), &LegendOptions::default()).unwrap();
     let legline = as_line(&made[0]);
-    assert_eq!(legline.xdata, [0.0, 10.0, 20.0]);
+    assert_eq!(legline.xdata(), [0.0, 10.0, 20.0]);
     assert_eq!(legline.ydata, [3.5; 3]);
     assert_eq!(legline.markevery, Some(MarkEvery::Indices(vec![1])));
     assert_eq!(legline.markersize, 4.0);
@@ -63,7 +63,7 @@ fn single_point_lines_mark_only_their_middle() {
     let scaled = LegendOptions::default().numpoints(3_usize).markerscale(2.0);
     let made = handle(&fig, &artist_source(&line), &scaled).unwrap();
     let legline = as_line(&made[0]);
-    assert_eq!(legline.xdata, [3.0, 10.0, 17.0], "a 0.3 font size pad");
+    assert_eq!(legline.xdata(), [3.0, 10.0, 17.0], "a 0.3 font size pad");
     assert_eq!(legline.markevery, None);
     assert_eq!(legline.markersize, 8.0);
 }
@@ -79,7 +79,7 @@ fn a_handle_can_carry_its_own_number_of_markers() {
     let made = handle(&fig, &four.0, &LegendOptions::default()).unwrap();
     let legline = as_line(&made[0]);
     assert_eq!(
-        legline.xdata,
+        legline.xdata(),
         linspace(3.0, 17.0, 4),
         "four markers in the pads"
     );
@@ -142,7 +142,7 @@ fn error_bars_come_first_then_caps_then_the_line() {
         [Point::new(5.0, 3.5), Point::new(15.0, 3.5)]
     );
     let markers = as_line(&made[7]);
-    assert_eq!(markers.xdata, [10.0]);
+    assert_eq!(markers.xdata(), [10.0]);
     assert_eq!(markers.linestyle, crate::lines::LineStyle::None);
 
     let hidden = ErrorbarOptions {
@@ -176,13 +176,13 @@ fn stems_rise_to_the_scatter_height() {
     .unwrap();
     assert_eq!(made.len(), 3);
     let stem = as_line(&made[0]);
-    assert_eq!(stem.xdata, [10.0, 10.0]);
+    assert_eq!(stem.xdata(), [10.0, 10.0]);
     assert_eq!(stem.ydata, [0.0, 7.0 * (0.5 * 0.375 + 0.5)]);
     assert!(
         stem.linestyle.is_dashed(),
         "matplotlib's explicit dash pattern"
     );
-    assert_eq!(as_line(&made[1]).xdata, [0.0, 20.0]);
+    assert_eq!(as_line(&made[1]).xdata(), [0.0, 20.0]);
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn line_collections_hand_over_their_dash_pattern() {
     let made = handle(&fig, &artist_source(&solid), &LegendOptions::default()).unwrap();
     let legline = as_line(&made[0]);
     assert_eq!(
-        legline.xdata,
+        legline.xdata(),
         [0.0, 20.0],
         "one scatter point: the whole width"
     );

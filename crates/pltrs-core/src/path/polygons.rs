@@ -2,12 +2,13 @@
 //! `Path.to_polygons` / `_path.convert_path_to_polygons` and
 //! `Path.clip_to_bbox` / `_path.clip_path_to_rect`).
 
-use super::convert::{SimplifySettings, VertexSource};
+use super::convert::VertexSource;
 use super::{Path, PathCode};
 use crate::numeric::fused;
 use crate::{Affine2D, Bbox, Point};
 
-/// The parameters of [`Path::to_polygons`]; the defaults are matplotlib's.
+/// The parameters of [`Path::to_polygons`]; the defaults are matplotlib's
+/// for a path that it does not simplify.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PolygonOptions {
     /// Applied to the vertices first.
@@ -19,8 +20,9 @@ pub struct PolygonOptions {
     pub height: f64,
     /// Keep only polygons with at least three points, closing them.
     pub closed_only: bool,
-    /// The `path.simplify*` rcParams deciding `should_simplify`.
-    pub simplify: SimplifySettings,
+    /// Simplify with this threshold (`None`: no simplification).
+    /// `SimplifySettings::for_path` gives matplotlib's choice for a path.
+    pub simplify: Option<f64>,
 }
 
 impl Default for PolygonOptions {
@@ -30,7 +32,7 @@ impl Default for PolygonOptions {
             width: 0.0,
             height: 0.0,
             closed_only: true,
-            simplify: SimplifySettings::default(),
+            simplify: None,
         }
     }
 }
@@ -94,8 +96,8 @@ impl Path {
     /// Code-less paths without a canvas size are returned as one polygon of
     /// their (transformed) vertices, non-finite ones included. Otherwise the
     /// path goes through NaN removal, canvas clipping (when `width` and
-    /// `height` are both non-zero), simplification (when `should_simplify`)
-    /// and curve flattening, and is split at moves and closures.
+    /// `height` are both non-zero), simplification and curve flattening, and
+    /// is split at moves and closures.
     pub fn to_polygons(&self, options: &PolygonOptions) -> Vec<Vec<Point>> {
         if self.is_empty() {
             return Vec::new();
@@ -127,7 +129,7 @@ impl Path {
             .transform(transform)
             .remove_nans(true, self.codes.is_some())
             .clip_to(clip)
-            .simplify(options.simplify.for_path(self))
+            .simplify(options.simplify)
             .flatten_curves(true);
         let mut polygons = vec![Vec::new()];
         for vertex in stream {

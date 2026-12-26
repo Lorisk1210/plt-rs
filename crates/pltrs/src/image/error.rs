@@ -62,6 +62,10 @@ pub enum ImageError {
     TooManyCells(usize),
     /// A hexbin extent with `xmin > xmax` or `ymin > ymax`.
     InvertedExtent,
+    /// A minimum or maximum requested for a hexagon without values.
+    EmptyHexagon(&'static str),
+    /// No hexagon remained to set the range of the colour bins.
+    EmptyHexbinRange,
     /// Hexbin values whose number differs from the number of points.
     ValueCount {
         /// Number of values.
@@ -164,6 +168,11 @@ impl fmt::Display for ImageError {
             Self::InvertedExtent => {
                 f.write_str("in extent, xmax must be greater than xmin and ymax than ymin")
             }
+            Self::EmptyHexagon(operation) => write!(
+                f,
+                "zero-size array to reduction operation {operation} which has no identity"
+            ),
+            Self::EmptyHexbinRange => f.write_str("min() iterable argument is empty"),
             Self::ValueCount { values, points } => {
                 write!(f, "{values} values given for {points} points")
             }

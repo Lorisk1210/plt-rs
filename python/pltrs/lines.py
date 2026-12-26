@@ -109,6 +109,11 @@ def _get_inverse_dash_pattern(offset, dashes):
 def _scale_dashes(offset, dashes, lw):
     if not _rcParams()['lines.scale_dashes']:
         return offset, dashes
+    return _dashes_times(offset, dashes, lw)
+
+
+def _dashes_times(offset, dashes, lw):
+    """The dash pattern ``(offset, dashes)`` times the line width *lw*."""
     scaled_offset = offset * lw
     scaled_dashes = ([x * lw if x is not None else None for x in dashes]
                      if dashes is not None else None)
@@ -362,9 +367,14 @@ def _remember_given(line, props):
     by any of their names (``mew``)."""
     props = cbook.normalize_kwargs(props, Line2D)
     _values.remember_all(line, props, _GIVEN_COLORS + _GIVEN_NUMBERS)
+    if "marker" in props:
+        line._given_marker = props["marker"]
     if isinstance(props.get("linestyle"), tuple):
         # The pattern as matplotlib keeps it (`_unscaled_dash_pattern`).
         line._given_dash_pattern = _get_dash_pattern(props["linestyle"])
+    if cbook._str_lower_equal(props.get("markerfacecoloralt"), "auto"):
+        # A plotted line gets its cycle color when the Axes creates it.
+        _lines.update(line._native, {"markerfacecoloralt": line._get("color")})
 
 
 def _constructor_setters(linewidth, linestyle, color, markersize, antialiased,
@@ -526,7 +536,7 @@ class Line2D(Artist):
             "markeredgewidth": markeredgewidth,
             "markeredgecolor": markeredgecolor,
             "markerfacecolor": markerfacecolor,
-            "markerfacecoloralt": markerfacecoloralt,
+            "markerfacecoloralt": "auto" if markerfacecoloralt is None else markerfacecoloralt,
             "fillstyle": fillstyle, "antialiased": antialiased,
             "dash_capstyle": None if dash_capstyle is None
             else _capstyle_name(dash_capstyle),
@@ -563,11 +573,11 @@ class Line2D(Artist):
             x, y, _native_kwargs({**props, "pickradius": float(pickradius)}))
         super().__init__()
         _remember_given(self, props)
-        if "marker" in props:
-            self._given_marker = props["marker"]
         for name, color in unheld_colors.items():
             self._set_marker_color(name, color)
         self._xorig, self._yorig = copy.copy(xdata), copy.copy(ydata)
+        if isinstance(linestyle, tuple) and "set_linestyle" not in self._program_setters:
+            self._keeps_dashes(linestyle[1])
         if self._program_setters:
             _program_classes.replay_setters(self, _constructor_setters(
                 linewidth, linestyle, color, markersize, antialiased, dash_capstyle,
@@ -577,6 +587,10 @@ class Line2D(Artist):
         if markevery is not None and "set_markevery" not in self._program_setters:
             self.set_markevery(markevery)
         self._internal_update(kwargs)
+        if isinstance(kwargs.get("picker"), bool):
+            # set_picker also sets the radius. Only a numeric picker
+            # overrides the constructor's radius.
+            self.pickradius = pickradius
         # matplotlib's __init__ sets the data through `set_data`, which a
         # class of the program's may override, after the other properties.
         if {"set_data", "set_xdata", "set_ydata"} & self._program_setters:
@@ -588,7 +602,16 @@ class Line2D(Artist):
 
     def _set_native(self, **kwargs):
         """Set native properties by their resolved names."""
-        _lines.update(self._native, _native_kwargs(kwargs))
+        native = _native_kwargs(kwargs)
+        # The native alternate face takes a color. Keep "auto" in Python
+        # and send the line color whenever either setting changes.
+        if "markerfacecoloralt" in native:
+            if cbook._str_lower_equal(native["markerfacecoloralt"], "auto"):
+                native["markerfacecoloralt"] = (native["color"] if "color" in native
+                                                else self._get("color"))
+        elif "color" in native and self._auto_alt_face():
+            native["markerfacecoloralt"] = native["color"]
+        _lines.update(self._native, native)
         _values.remember_all(self, kwargs, _GIVEN_COLORS)
         if "marker" in kwargs:
             self._given_marker = kwargs["marker"]
@@ -622,8 +645,8 @@ class Line2D(Artist):
     def _kept_order(self):
         """The order in which matplotlib's draw computes with the values
         the line keeps (see `._unusable`)."""
-        return ["data", "dashes", "markevery", "markeredgecolor",
-                "markerfacecolor", "markerfacecoloralt"]
+        return ["data", "dashes", "markeredgecolor", "markerfacecolor",
+                "markerfacecoloralt", "markevery"]
 
     def _given_color(self, name, default=_values.NONE_GIVEN):
         """The colour property *name* as the program gave it (`._values`)."""
@@ -631,14 +654,11 @@ class Line2D(Artist):
                              same=_values.same_color)
 
     def _marker_color(self, name, setting):
-        """A marker colour: the line's colour where it is ``"auto"`` (for a
-        colour pltrs (Rust) resolves, while it resolves it so; the
-        alternate face colour, *setting* itself, it keeps as set)."""
+        """Return the line color when the native marker color follows it."""
         if _values.is_kept(self, name):
             return self._given_color(name)
         if (cbook._str_lower_equal(self._get(setting), "auto")
-                and (name == setting
-                     or _values.same_color(self._get(name), self._get("color")))):
+                and _values.same_color(self._get(name), self._get("color"))):
             return self._color
         return self._given_color(name)
 
@@ -677,9 +697,24 @@ class Line2D(Artist):
     def get_xydata(self):
         """Return the *xy* data as a (N, 2) array."""
         _unusable.check(self, measuring=True)
-        # The line's own array, as matplotlib's ``_xy`` (`._own_state`):
-        # what a program changes in it is drawn and measured.
-        return _own_state.hand_out(self, _state.XY)
+        return self._drawn_state(_state.XY)
+
+    def _drawn_state(self, state):
+        # A plotted line keeps its array and path until a setter or a unit
+        # conversion replaces them. Native reads still check for edits.
+        # Tick mirrors, projections and stepped paths can change at draw time.
+        if (self.__dict__.get(_own_state.RECORDS)
+                and type(self) is Line2D and self._figure is not None
+                and "_xorig" in self.__dict__ and "_mirror" not in self.__dict__
+                and _lines.get_drawstyle(self._native) == "default"):
+            xy = _own_state.kept(self, "xy")
+            path = _own_state.kept(self, "path")
+            if xy is not None and (path is None or path.vertices is xy):
+                if state is _state.XY:
+                    return xy
+                if path is not None:
+                    return path
+        return _own_state.hand_out(self, state)
 
     # The numbers drawn, as matplotlib's ``recache`` keeps them (attributes
     # programs read: scikit-learn's tests read ``line._y``): the array, and
@@ -700,8 +735,7 @@ class Line2D(Artist):
         """Return the `~matplotlib.path.Path` associated with this line."""
         _unusable.check(self, measuring=True)
         self.__dict__["_path_made"] = True
-        # The line's own path, as matplotlib's ``_path`` (`._own_state`).
-        return _own_state.hand_out(self, _state.PATH)
+        return self._drawn_state(_state.PATH)
 
     def _get_transformed_path(self):
         """Return this line's `~matplotlib.transforms.TransformedPath`: its
@@ -756,13 +790,11 @@ class Line2D(Artist):
             raise RuntimeError('y must be a sequence')
         self._xorig, self._yorig = _copied(x), _copied(y)
         self._recached()
-        if "_own_state" in self.__dict__:
-            # New arrays and a new path, as matplotlib's ``recache`` makes.
-            self._forget_drawn_data()
         if self.axes is None and not (units._is_natively_supported(x)
                                       and units._is_natively_supported(y)):
             # Values in units convert once the line joins an axes
             # (`_convert_units_for`), as for those it is made with.
+            self._forget_drawn_data()
             self._unit_data = True
             _unusable.drop(self, "data")
             self.stale = True
@@ -775,10 +807,13 @@ class Line2D(Artist):
         try:
             numbers = self._numbers()
         except (TypeError, ValueError):
+            self._forget_drawn_data()
             _unusable.keep(self, "data", None, lambda _: self._numbers())
             self.stale = True
             return
         _unusable.drop(self, "data")
+        if _own_state.RECORDS in self.__dict__:
+            self._forget_drawn_data()
         _deferred_data[self._native] = numbers
         if _artist_staleness.reporting:
             # The numbers reach pltrs (Rust) at once, which runs the
@@ -814,15 +849,18 @@ class Line2D(Artist):
             and _draws_marker(self.get_marker()) and self.get_markersize() > 0)
 
     def _forget_drawn_data(self):
-        """Forget the array of the numbers drawn and the path handed out
-        (`._own_state`): the data were set anew."""
+        """Discard the old array and path after conversion and before the
+        native setter. A converter can read the old path. A stale callback
+        must see the new one."""
         _own_state.drop(self, "xy")
         _own_state.drop(self, "path")
 
     def _convert_units_for(self, axes):
         if self.__dict__.pop("_unit_data", False):
-            _lines.set_data(self._native, _floats(axes.convert_xunits(self._xorig)),
-                            _floats(axes.convert_yunits(self._yorig)))
+            x = _floats(axes.convert_xunits(self._xorig))
+            y = _floats(axes.convert_yunits(self._yorig))
+            self._forget_drawn_data()
+            _lines.set_data(self._native, x, y)
 
     def recache_always(self):
         # Convert the original data through the units of the line's axes
@@ -838,9 +876,14 @@ class Line2D(Artist):
         # (handing them over by the next native call), so without *always*
         # nothing is waiting to be converted.
         self._recached()
-        if not always or "_xorig" not in self.__dict__:
-            return
-        _lines.set_data(self._native, *self._numbers())
+        if always and "_xorig" in self.__dict__:
+            numbers = self._numbers()
+            self._forget_drawn_data()
+            _lines.set_data(self._native, *numbers)
+        elif _own_state.kept(self, "xy") is not None:
+            # Keep edits to the current numbers before replacing the array.
+            _artist.touch(self._native)
+            self._forget_drawn_data()
 
     def _numbers(self):
         """The original data converted through the units of the line's
@@ -950,6 +993,8 @@ class Line2D(Artist):
     _drawstyle = property(get_drawstyle)
     @property
     def _unscaled_dash_pattern(self):
+        if _unusable.kept(self, "dashes", None) is not None:
+            return self._given_dash_pattern
         offset, dashes = _get_dash_pattern(self._get("dash_pattern"))
         # A sequence as matplotlib's patterns of named styles are, a tuple.
         native = offset, None if dashes is None else tuple(dashes)
@@ -1007,17 +1052,18 @@ class Line2D(Artist):
         """
         kept = _own_state.kept(self, "xy")
         y = None if kept is None else np.array(kept[:, 1], dtype=float)
-        self._forget_drawn_data()
         x = None
         if "_xorig" in self.__dict__:
             with contextlib.suppress(TypeError, ValueError):
                 x = _floats(self.convert_xunits(self._xorig))
+        self._forget_drawn_data()
         if x is None and y is None:
             return
         x = _lines.get_xdata(self._native) if x is None else x
         y = _lines.get_ydata(self._native) if y is None else y
-        if len(x) == len(y):
-            _lines.set_data(self._native, x, y)
+        # The native path builder broadcasts a single coordinate and
+        # reports incompatible lengths when the line needs the path.
+        _lines.set_data(self._native, x, y)
 
     def get_gapcolor(self):
         """
@@ -1125,7 +1171,9 @@ class Line2D(Artist):
             # matplotlib names any other style '--', then makes its dash
             # pattern: one it makes none of keeps the pattern it had.
             self._named_dashed = True
-            if self._keeps_dashes(_get_dash_pattern(ls)[1]):
+            pattern = _get_dash_pattern(ls)
+            if self._keeps_dashes(pattern[1]):
+                self._given_dash_pattern = pattern
                 return
         self.__dict__.pop("_named_dashed", None)
         _unusable.drop(self, "dashes")
@@ -1154,7 +1202,7 @@ class Line2D(Artist):
     def _draw_dashes(self, dashes):
         """Fail as matplotlib's graphics context takes the *dashes* the
         line is drawn with, where the line draws its line."""
-        if len(self.get_xydata()) and self.get_linestyle() not in ('None', ' ', ''):
+        if self.get_linewidth() > 0 and len(self.get_xydata()):
             if np.any(dashes < 0.0):
                 raise ValueError("All values in the dash list must be non-negative")
             if dashes.size and not np.any(dashes > 0.0):
@@ -1230,6 +1278,13 @@ class Line2D(Artist):
 
         See also `~.Line2D.set_marker`.
         """
+        # Native geometry loses the original vertex container and adds a
+        # rotation to two-item polygon tuples.
+        given = self.__dict__.get("_given_marker")
+        if isinstance(given, MarkerStyle):
+            return given.get_marker()
+        if given is not None and not isinstance(given, (str, int)):
+            return given
         marker = self._get("marker")
         if isinstance(marker, tuple) and marker[:1] == ("path",):
             return Path(*marker[1])
@@ -1248,7 +1303,10 @@ class Line2D(Artist):
         """
         self.__dict__.pop("_marker_style", None)
         self._markers_changing()
-        self._set_native(marker=marker, fillstyle=self.get_fillstyle())
+        if isinstance(marker, MarkerStyle):
+            self._set_native(marker=MarkerStyle(marker))
+        else:
+            self._set_native(marker=marker, fillstyle=self.get_fillstyle())
 
     @property
     def _marker(self):
@@ -1378,6 +1436,10 @@ class Line2D(Artist):
         """
         self._set_marker_color("markerfacecolor", fc)
 
+    def _auto_alt_face(self):
+        given = self.__dict__.get("_given_values", {})
+        return cbook._str_lower_equal(given.get("markerfacecoloralt"), "auto")
+
     def get_markerfacecoloralt(self):
         """
         Return the alternate marker face color.
@@ -1386,7 +1448,9 @@ class Line2D(Artist):
         """
         if self.get_fillstyle() == 'none':
             return 'none'
-        return self._marker_color("markerfacecoloralt", "markerfacecoloralt")
+        if self._auto_alt_face():
+            return self._color
+        return self._given_color("markerfacecoloralt")
 
     def set_markerfacecoloralt(self, fc):
         """
@@ -1408,7 +1472,7 @@ class Line2D(Artist):
         """
         if "_markevery" in self.__dict__:
             return self._markevery
-        return self._get("markevery")
+        return _lines.get_markevery(self._native)
 
     def set_markevery(self, every):
         """
@@ -1497,7 +1561,9 @@ class Line2D(Artist):
         """Fail as matplotlib's draw samples the markers with *every*: where
         the line draws markers."""
         if _draws_marker(self.get_marker()) and self.get_markersize() > 0:
-            _mark_every_path(every, self.get_path(), self.get_transform(), self.axes)
+            points = self.get_xydata()
+            if len(points):
+                _mark_every_path(every, Path(points), self.get_transform(), self.axes)
 
     def get_pickradius(self):
         """
@@ -1682,7 +1748,8 @@ class Line2D(Artist):
             linewidth=other.get_linewidth(), color=other.get_color(),
             gapcolor=other.get_gapcolor(), markersize=other.get_markersize(),
             markerfacecolor=other._get("markerfacecolor_setting"),
-            markerfacecoloralt=other.get_markerfacecoloralt(),
+            markerfacecoloralt=("auto" if other._auto_alt_face()
+                                else other._given_color("markerfacecoloralt")),
             markeredgecolor=other._get("markeredgecolor_setting"),
             markeredgewidth=other.get_markeredgewidth(),
             dash_capstyle=other.get_dash_capstyle(),
@@ -1748,9 +1815,9 @@ def _copied_marker(line):
     join styles it was given."""
     given = line.__dict__.get("_given_marker")
     if not isinstance(given, MarkerStyle):
-        return line.get_marker()
-    return MarkerStyle(given.get_marker(), line.get_fillstyle(), given.get_user_transform(),
-                       given._user_capstyle, given._user_joinstyle)
+        return copy.deepcopy(line.get_marker())
+    return MarkerStyle(copy.deepcopy(given.get_marker()), line.get_fillstyle(),
+                       given.get_user_transform(), given._user_capstyle, given._user_joinstyle)
 
 
 def _draws_marker(marker):

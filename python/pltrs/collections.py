@@ -129,42 +129,6 @@ def _native_style(style):
     return style
 
 
-def _safe_dash_products(widths, dashes):
-    """Can we omit the products without losing an error or warning?"""
-    if widths.dtype.char not in "efd":
-        return False
-    # Keep both factors in a range where their product is normal or zero.
-    limits = np.finfo(widths.dtype)
-    low = 2.0 ** (limits.minexp // 2)
-    high = 2.0 ** ((limits.maxexp - 1) // 2)
-    sizes = np.abs(widths)
-    if not ((sizes == 0) | ((low <= sizes) & (sizes <= high))).all():
-        return False
-
-    def plain(value):
-        if type(value) is not float and type(value) is not int:
-            return False
-        return value == 0 or low <= abs(value) <= high
-
-    for offset, pattern in dashes:
-        if not plain(offset):
-            return False
-        if pattern is not None:
-            if type(pattern) is not tuple and type(pattern) is not list:
-                return False
-            if not all(map(plain, pattern)):
-                return False
-    return True
-
-
-def _cycle_lwls(widths, dashes, *, widths_only=False):
-    """Repeat unequal sequences until both cycles restart."""
-    nstyles, nwidths = len(dashes), len(widths)
-    gcd = math.gcd(nstyles, nwidths)
-    dashes = None if widths_only else list(dashes) * (nwidths // gcd)
-    return list(widths) * (nstyles // gcd), dashes
-
-
 def _native_kwargs(kwargs):
     """
     Collection keyword arguments, whose aliases are resolved, in the form
@@ -204,6 +168,14 @@ def _drawn_linewidths(widths):
     """Fail as matplotlib's renderers fail to draw a collection whose line
     *widths* are no numbers: they convert them to a float array."""
     np.asarray(widths, dtype=float)
+
+
+def _style_array(values, dtype):
+    """Take a snapshot of the widths or flags, even if a draw delays the native call."""
+    if type(values) is np.ndarray and values.ndim == 1 and values.dtype == dtype:
+        return values.copy()
+    # Keep scalar conversions for subclasses, masks and rows of a matrix.
+    return np.asarray([dtype(value) for value in values], dtype=dtype)
 
 
 def _refuse_rank(array):
@@ -960,7 +932,11 @@ class Collection(mcolorizer.ColorizingArtist):
         The list contains *None* for elements without a URL. See
         :doc:`/gallery/misc/hyperlinks_sgskip` for an example.
         """
-        # The collection's own list, as matplotlib's ``_urls``.
+        # A shallow copy of a loose collection can share _given_values.
+        # Each collection tracks its own list for draws and pickles.
+        urls = _own_state.kept(self, "urls")
+        if urls is not None and _values.is_kept(self, "urls"):
+            return urls
         return _own_state.hand_out(self, _state.URLS)
 
     def set_urls(self, urls):
@@ -1121,12 +1097,12 @@ class Collection(mcolorizer.ColorizingArtist):
 
     def _read_linewidth(self):
         """The line widths, broadcast as matplotlib's ``_bcast_lwls`` does."""
-        return self._lwls(widths_only=True)[0]
+        return self._lwls()[0]
 
     def _take_linewidth(self, widths):
         """Hand pltrs (Rust) the line *widths* handed out, which the program
         changed in place."""
-        _collections.set_linewidths(self._native, [float(width) for width in widths])
+        _collections.set_linewidths(self._native, _style_array(widths, float))
 
     def set_linewidth(self, lw):
         """
@@ -1160,12 +1136,12 @@ class Collection(mcolorizer.ColorizingArtist):
             _unusable.keep(self, "linewidth", bcast, functools.partial(
                 _collection_draw_checks.linewidths, self), measured=False)
             with contextlib.suppress(ValueError):
-                _collections.set_linewidths(self._native, [float(w) for w in lw])
+                _collections.set_linewidths(self._native, _style_array(lw, float))
             return
         # Masked widths draw nothing, as NaN ones (and read back masked).
         widths = lw.astype(float).filled(np.nan) if np.ma.isMaskedArray(lw) else lw
         try:
-            widths = [float(w) for w in widths]
+            widths = _style_array(widths, float)
         except (TypeError, ValueError):
             # matplotlib keeps them, and its renderers fail to take them.
             _values.keep(self, "linewidth", lw)
@@ -1173,7 +1149,7 @@ class Collection(mcolorizer.ColorizingArtist):
             return
         _collections.set_linewidths(self._native, widths)
         _values.remember(self, "linewidth", lw)
-        if widths:
+        if len(widths):
             _unusable.drop(self, "linewidth")
         else:
             # matplotlib's PDF renderer fails on no widths (see
@@ -1241,24 +1217,14 @@ class Collection(mcolorizer.ColorizingArtist):
         return _values.given(self, "linestyle", self._get("linestyle"),
                              same=_same_linestyles)
 
-    def _lwls(self, *, widths_only=False):
-        """The line widths and, if requested, the scaled dash patterns."""
+    def _lwls(self):
+        """The line widths and scaled dash patterns, broadcast as
+        matplotlib's ``_bcast_lwls`` does."""
         linewidths = _values.given(
             self, "linewidth", np.asarray(self._get("linewidth"), dtype=float),
             same=_values.same_cycled)
         dashes = [mlines._get_dash_pattern(style) for style in self._given_linestyles()]
-        broadcast = self._bcast_lwls
-        if (widths_only and broadcast is _DEFAULT_BCAST_LWLS
-                and type(linewidths) is np.ndarray and linewidths.ndim == 1
-                and len(linewidths) != len(dashes)):
-            # A width read needs the length of the joint cycle. Only scale
-            # the patterns if multiplication can warn or run user code.
-            params = _rcParams()
-            if params['_internal.classic_mode']:
-                return linewidths, None
-            if not params['lines.scale_dashes'] or _safe_dash_products(linewidths, dashes):
-                return _cycle_lwls(linewidths, dashes, widths_only=True)
-        return broadcast(linewidths, dashes)
+        return self._bcast_lwls(linewidths, dashes)
 
     @staticmethod
     def _bcast_lwls(linewidths, dashes):
@@ -1286,11 +1252,18 @@ class Collection(mcolorizer.ColorizingArtist):
             return linewidths, dashes
         # make sure they are the same length so we can zip them
         if len(dashes) != len(linewidths):
-            linewidths, dashes = _cycle_lwls(linewidths, dashes)
+            l_dashes = len(dashes)
+            l_lw = len(linewidths)
+            gcd = math.gcd(l_dashes, l_lw)
+            dashes = list(dashes) * (l_lw // gcd)
+            linewidths = list(linewidths) * (l_dashes // gcd)
 
-        # scale the dash patterns
-        dashes = [mlines._scale_dashes(o, d, lw)
-                  for (o, d), lw in zip(dashes, linewidths)]
+        # scale the dash patterns, reading the parameter once for them all
+        if _rcParams()['lines.scale_dashes']:
+            dashes = [mlines._dashes_times(o, d, lw)
+                      for (o, d), lw in zip(dashes, linewidths)]
+        else:
+            dashes = list(dashes)
 
         return linewidths, dashes
 
@@ -1333,8 +1306,7 @@ class Collection(mcolorizer.ColorizingArtist):
         """
         if aa is None:
             aa = _rcParams()['patch.antialiased']
-        _collections.set_antialiaseds(
-            self._native, [bool(a) for a in np.atleast_1d(aa)])
+        _collections.set_antialiaseds(self._native, _style_array(np.atleast_1d(aa), bool))
         if _OWN in self.__dict__:
             _own_state.drop(self, "antialiaseds")
 
@@ -1565,10 +1537,6 @@ class Collection(mcolorizer.ColorizingArtist):
             self.cmap, self._mapped.dtype.kind in "iub")
         _collections.set_mapping(self._native, self.cmap, self._colorizer.norm,
                                  self._handing_norm())
-
-
-# A program can replace the broadcast rule on Collection or a subclass.
-_DEFAULT_BCAST_LWLS = Collection._bcast_lwls
 
 
 class _CollectionWithSizes(Collection):
@@ -1875,6 +1843,9 @@ class PolyCollection(_CollectionWithSizes):
         if not closed:
             _collections.set_segments(self._native, _polygon_vertices(verts, closed))
             return
+        if closed is True and _dense_vertices(verts):
+            _collections.set_verts(self._native, verts)
+            return
         polygons = []
         try:
             for vertices in _each_polygon_vertices(verts, closed):
@@ -1894,6 +1865,18 @@ class PolyCollection(_CollectionWithSizes):
         Collection.set_paths(self, [Path(xy, cds) if len(xy) else Path(xy)
                                     for xy, cds in zip(verts, codes)])
         self.stale = True
+
+
+def _dense_vertices(verts):
+    """Whether every row is already an (N, 2) float array in one buffer."""
+    return (type(verts) is np.ndarray and verts.ndim == 3 and verts.shape[2] == 2
+            and verts.dtype == float and verts.flags.c_contiguous)
+
+
+def _segment_vertices(segments):
+    if _dense_vertices(segments):
+        return segments
+    return [_path_vertices(seg) for seg in segments]
 
 
 def _path_vertices(vertices):
@@ -1922,8 +1905,9 @@ def _each_polygon_vertices(verts, closed):
 
 
 def _polygon_vertices(verts, closed):
-    """The (N, 2) float arrays of all the polygons *verts* (see
-    `_each_polygon_vertices`)."""
+    """The polygon vertices as one array or a list of (N, 2) arrays."""
+    if type(closed) is bool and _dense_vertices(verts):
+        return verts
     return list(_each_polygon_vertices(verts, closed))
 
 
@@ -2077,7 +2061,7 @@ class FillBetweenPolyCollection(PolyCollection):
     def _checked_data(cls, t_dir, t, f1, f2, where):
         """
         The curves along *t_dir* as float arrays broadcast together (masked
-        points as NaN, which are not filled) and *where* as a list of flags,
+        points are not filled) and *where* as a list of flags,
         checked as matplotlib's ``_validate_shapes`` and ``_get_data_mask``
         do.
         """
@@ -2092,6 +2076,12 @@ class FillBetweenPolyCollection(PolyCollection):
         # matplotlib's mask of the points masked in any curve, which fails
         # for curves that do not broadcast together.
         masked = functools.reduce(np.logical_or, map(np.ma.getmaskarray, [t, f1, f2]))
+        # A masked position is not filled, but its value still places an
+        # interpolated crossing at the edge of the gap.
+        if np.ma.is_masked(t):
+            shown = ~np.ma.getmaskarray(t)
+            where = shown if where is None else where & shown
+            t = t.data
         curves = np.broadcast_arrays(*(np.atleast_1d(np.ma.filled(v, np.nan))
                                        for v in (t, f1, f2)))
         if where is None:
@@ -2135,6 +2125,8 @@ class FillBetweenPolyCollection(PolyCollection):
             [(self.t_direction, t), (self._f_direction, f1), (self._f_direction, f2)], {}))
         curves, mask = self._checked_data(self.t_direction, t, f1, f2, where)
         _collections.set_fill_between_data(self._native, curves, mask)
+        if _OWN in self.__dict__:
+            _own_state.drop(self, "paths")
 
 
 class RegularPolyCollection(_CollectionWithSizes):
@@ -2279,7 +2271,7 @@ class LineCollection(Collection):
         """
         kwargs.setdefault('facecolors', 'none')
         self._native = _collections.new_line_collection(
-            [] if segments is None else [_path_vertices(seg) for seg in segments])
+            [] if segments is None else _segment_vertices(segments))
         super().__init__(zorder=zorder, **kwargs)
         if self._program_setters:
             _program_classes.replay_setters(self, [("set_segments", (segments,))])
@@ -2287,7 +2279,7 @@ class LineCollection(Collection):
     def set_segments(self, segments):
         if segments is None:
             return
-        _collections.set_segments(self._native, [_path_vertices(seg) for seg in segments])
+        _collections.set_segments(self._native, _segment_vertices(segments))
         # New paths, as matplotlib makes them.
         if _OWN in self.__dict__:
             _own_state.drop(self, "paths")
@@ -2306,16 +2298,19 @@ class LineCollection(Collection):
         segments = []
 
         for path in self.get_paths():
-            vertices = [
-                vertex
-                for vertex, _
-                # Never simplify here, we want to get the data-space values
-                # back and there in no way to know the "right" simplification
-                # threshold so never try.
-                in path.iter_segments(simplify=False)
-            ]
-            vertices = np.asarray(vertices)
-            segments.append(vertices)
+            if (type(path) is Path and path.codes is None and len(path)
+                    and "iter_segments" not in vars(path) and "cleaned" not in vars(path)
+                    and not _program_classes.from_program(Path.iter_segments)
+                    and not _program_classes.from_program(Path.cleaned)):
+                # Without codes, iter_segments yields each cleaned vertex
+                # except the final STOP. An empty result has shape (0,).
+                clean = path.cleaned(remove_nans=True, simplify=False, curves=True)
+                vertices = clean.vertices[:-1]
+                segments.append(vertices.copy() if len(vertices) else np.empty(0))
+            else:
+                segments.append(np.asarray([
+                    vertex for vertex, _ in path.iter_segments(simplify=False)
+                ]))
 
         return segments
 
@@ -2458,6 +2453,8 @@ class EventCollection(LineCollection):
         Collection.__init__(self, linewidths=linewidth, linestyles=linestyle,
                             antialiaseds=antialiased, facecolors='none',
                             zorder=2, **kwargs)
+        if np.ma.is_masked(given):
+            self._put_masked_events_last(positions)
         if self._program_setters:
             # matplotlib's line collection is made empty, then oriented and
             # placed.
@@ -2478,8 +2475,23 @@ class EventCollection(LineCollection):
 
     def set_positions(self, positions):
         """Set the positions of the events."""
-        _collections.set_event_positions(self._native, _event_positions(
-            positions, self.get_lineoffset(), self.get_linelength()))
+        placed = _event_positions(
+            positions, self.get_lineoffset(), self.get_linelength())
+        _collections.set_event_positions(self._native, placed)
+        if np.ma.is_masked(positions):
+            self._put_masked_events_last(placed)
+        _own_state.drop(self, "paths")
+
+    def _put_masked_events_last(self, positions):
+        """Draw the events in the order of *positions*, which matplotlib
+        sorts with the masked ones last. pltrs (Rust) sorts them all."""
+        lineoffset, linelength = _collections.event_lines(self._native)
+        along = 0 if self.is_horizontal() else 1
+        segments = np.empty((len(positions), 2, 2))
+        segments[:, :, along] = positions[:, None]
+        segments[:, 0, 1 - along] = lineoffset + linelength / 2
+        segments[:, 1, 1 - along] = lineoffset - linelength / 2
+        _collections.set_segments(self._native, segments)
 
     def add_positions(self, position):
         """Add one or more events at the specified positions."""
@@ -2513,6 +2525,7 @@ class EventCollection(LineCollection):
             np.fliplr(segment)
         _collections.set_event_orientation(
             self._native, 'vertical' if self.is_horizontal() else 'horizontal')
+        _own_state.drop(self, "paths")
         self.stale = True
 
     def set_orientation(self, orientation):
@@ -2548,6 +2561,7 @@ class EventCollection(LineCollection):
             return
         self._place_lines(self.get_lineoffset(), linelength)
         _collections.set_event_lines(self._native, None, float(linelength))
+        _own_state.drop(self, "paths")
         _values.remember(self, "linelength", linelength)
 
     def get_lineoffset(self):
@@ -2561,6 +2575,7 @@ class EventCollection(LineCollection):
             return
         self._place_lines(lineoffset, self.get_linelength())
         _collections.set_event_lines(self._native, float(lineoffset), None)
+        _own_state.drop(self, "paths")
         _values.remember(self, "lineoffset", lineoffset)
 
     def get_linewidth(self):

@@ -16,7 +16,7 @@ use super::PsRenderer;
 use crate::collection::PathCollection;
 use crate::gc::{CapStyle, GraphicsContext, JoinStyle};
 use crate::image::RgbaImage;
-use crate::vector::{general, hex, segment_ends, trimmed};
+use crate::vector::{general, push_hex, segment_ends, trimmed};
 
 /// `_nums_to_str`: three decimals without trailing zeros, space-separated.
 pub(super) fn nums(values: &[f64]) -> String {
@@ -73,7 +73,14 @@ pub(super) fn color_cmd(rgb: [f64; 3]) -> String {
 /// Lowercase hex of `data` with a line break every 64 bytes
 /// (`bytes.hex("\n", -64)`).
 fn hex_lines(data: &[u8]) -> String {
-    data.chunks(64).map(hex).collect::<Vec<_>>().join("\n")
+    let mut out = String::with_capacity(data.len() * 2 + data.len() / 64);
+    for (i, line) in data.chunks(64).enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        push_hex(&mut out, line);
+    }
+    out
 }
 
 impl PsRenderer {
@@ -128,7 +135,14 @@ impl PsRenderer {
 
     /// `_draw_ps`: wraps the path commands `ps` with the properties of
     /// `gc`, then fills, hatches and strokes as requested.
-    fn draw_ps(&mut self, ps: &str, gc: &GraphicsContext, face: Option<Rgba>, paint: bool) {
+    fn draw_ps(
+        &mut self,
+        ps: &str,
+        gc: &GraphicsContext,
+        face: Option<Rgba>,
+        paint: bool,
+        clip: &mut Option<String>,
+    ) {
         let rgb = gc.stroke_color();
         let might_stroke = gc.linewidth > 0.0 && !self.transparent(Some(rgb));
         let stroke = paint && might_stroke;
@@ -142,8 +156,21 @@ impl PsRenderer {
             self.set_color([rgb.r, rgb.g, rgb.b], true);
         }
         self.body.push_str("gsave\n");
-        let clip = self.clip_cmd(gc);
-        self.body.push_str(&clip);
+        if let Some(cmd) = clip {
+            self.body.push_str(cmd);
+        } else {
+            let cmd = self.clip_cmd(gc);
+            self.body.push_str(&cmd);
+            // A NaN transform never matches a stored clip. Each item must
+            // define a new procedure in that case.
+            if gc
+                .clip_path
+                .as_ref()
+                .is_none_or(|c| c.transform.values().into_iter().all(f64::is_finite))
+            {
+                *clip = Some(cmd);
+            }
+        }
         self.body.push_str(ps.trim());
         self.body.push('\n');
         if let (true, Some(face)) = (fill, face) {
@@ -179,6 +206,7 @@ impl PsRenderer {
         path: &Path,
         transform: Affine2D,
         face: Option<Rgba>,
+        clip_cmd: &mut Option<String>,
     ) {
         let clip = face.is_none() && gc.hatch.is_none();
         let simplify = if clip {
@@ -187,7 +215,7 @@ impl PsRenderer {
             None
         };
         let ps = self.convert(path, transform, clip, simplify);
-        self.draw_ps(&ps, gc, face, true);
+        self.draw_ps(&ps, gc, face, true, clip_cmd);
     }
 
     /// `draw_markers`: a marker procedure `o` called at every vertex.
@@ -236,7 +264,7 @@ impl PsRenderer {
         for at in segment_ends(path, transform, Some(page)) {
             cmd.push(format!("{} {} o", general(at.x), general(at.y)));
         }
-        self.draw_ps(&cmd.join("\n"), gc, face, false);
+        self.draw_ps(&cmd.join("\n"), gc, face, false, &mut None);
     }
 
     /// `draw_path_collection`: one procedure per path when that is
@@ -246,11 +274,14 @@ impl PsRenderer {
         gc: &GraphicsContext,
         collection: &PathCollection<'_>,
     ) {
+        // All items use the same clip. Define it inside the first item's
+        // gsave and repeat the command inside each subsequent gsave.
+        let mut clip = None;
         let len_path = collection.paths.first().map_or(0, |p| p.vertices().len());
         let uses = collection.uses_per_path();
         if len_path + 3 * uses + 3 >= (len_path + 2) * uses {
             for item in collection.items(gc) {
-                self.ps_path(&item.gc, item.path, item.transform, item.fill);
+                self.ps_path(&item.gc, item.path, item.transform, item.fill, &mut clip);
             }
             return;
         }
@@ -271,7 +302,7 @@ impl PsRenderer {
                 general(item.offset.y),
                 names[item.path_index]
             );
-            self.draw_ps(&ps, &item.gc, item.fill, true);
+            self.draw_ps(&ps, &item.gc, item.fill, true, &mut clip);
         }
         self.path_collection_id += 1;
     }
@@ -374,6 +405,22 @@ impl PsRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_lines_wrap_after_64_rgb_bytes() {
+        for (w, h) in [(0, 3), (7, 3), (5, 5), (8, 8), (13, 5)] {
+            let data: Vec<_> = (1..=w * h * 4).map(|i| i as u8).collect();
+            let pixels = data.as_chunks::<4>().0;
+            let rgb: Vec<_> = pixels.iter().flat_map(|p| &p[..3]).copied().collect();
+            let image = RgbaImage::new(w, h, data).unwrap();
+            let mut r = PsRenderer::new(1.0, 1.0, 72.0, crate::PsOptions::default()).unwrap();
+            r.ps_image(&GraphicsContext::default(), Point::ORIGIN, &image, None);
+            assert!(
+                r.body
+                    .ends_with(&format!("colorimage\n{}\ngrestore\n", hex_lines(&rgb)))
+            );
+        }
+    }
 
     #[test]
     fn formatting_helpers() {

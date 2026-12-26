@@ -36,17 +36,8 @@ use crate::binding::prelude::*;
 /// label: it sits at 0 (matplotlib's first tick of an empty axis, and its
 /// `Tick` objects before `_update_ticks` runs).
 fn located(axis: &Axis, minor: bool, index: usize) -> (Option<f64>, String) {
-    let Some(ticks) = axis.placed_ticks() else {
-        return (None, String::new());
-    };
-    let unclipped = if minor {
-        &ticks.minor_unclipped
-    } else {
-        &ticks.major_unclipped
-    };
-    unclipped.get(index).map_or((None, String::new()), |tick| {
-        (Some(tick.loc), tick.label.clone())
-    })
+    axis.placed_tick(minor, index)
+        .map_or((None, String::new()), |tick| (Some(tick.loc), tick.label))
 }
 
 /// The location and label of the major (or `minor`) tick at `index` of

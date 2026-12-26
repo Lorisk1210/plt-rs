@@ -8,7 +8,7 @@ use pltrs_render::{CapStyle, JoinStyle};
 
 use super::shape::PatchShape;
 use super::style::PatchStyle;
-use super::{DisplayPath, PatchArtist, PatchError, PatchProps};
+use super::{DisplayPath, FancyArrow, PatchArtist, PatchError, PatchProps, Polygon};
 use crate::artist::{ArtistHandle, ArtistLookup, LayoutContext, RawHandle, TypedHandle};
 use crate::colors::{Color, ColorError};
 use crate::figure::FigureState;
@@ -369,6 +369,20 @@ impl<S: PatchShape> Patch<S> {
     /// Enables or disables anti-aliasing.
     pub fn set_antialiased(&self, antialiased: bool) -> &Self {
         self.update(|p| p.style.antialiased = Some(antialiased))
+    }
+}
+
+impl Patch<Polygon> {
+    /// Whether the polygon is closed.
+    pub fn is_closed(&self) -> bool {
+        self.read(|patch| patch.shape.is_closed())
+    }
+}
+
+impl Patch<FancyArrow> {
+    /// Whether the arrow's outline is closed.
+    pub fn is_closed(&self) -> bool {
+        self.read(|patch| patch.shape.closed)
     }
 }
 

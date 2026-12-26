@@ -306,6 +306,34 @@ def test_pandas_dates_plot_in_their_zone():
         assert _drawn(dates) == ("Europe/Berlin", "Europe/Berlin", BERLIN_HOURS)
 
 
+@pytest.mark.filterwarnings("error")
+def test_pandas_dates_drop_submicroseconds_only_with_a_time_zone():
+    pd = pytest.importorskip("pandas")
+    ns = np.array([-1001, -1, 999, 1001], dtype="datetime64[ns]")
+    naive = pd.DatetimeIndex(ns)
+    np.testing.assert_array_equal(mdates.date2num(naive), mdates.date2num(ns))
+    local = naive.tz_localize("UTC").tz_convert("Asia/Kolkata")
+    expected = mdates.date2num(np.array([-2, -1, 0, 1], dtype="datetime64[us]"))
+    for dates in (local, pd.Series(local)):
+        np.testing.assert_array_equal(mdates.date2num(dates), expected)
+
+
+def test_pandas_dates_keep_both_occurrences_of_a_repeated_hour():
+    pd = pytest.importorskip("pandas")
+    utc = pd.date_range("2020-10-25 00:30", periods=2, freq="h", tz="UTC")
+    local = utc.tz_convert("Europe/Berlin")
+    expected = mdates.date2num(utc.tz_localize(None))
+    for dates in (local, pd.Series(local)):
+        np.testing.assert_array_equal(mdates.date2num(dates), expected)
+        assert mdates.date2num(dates[:0]).dtype == object
+
+
+def test_pandas_dates_at_nanosecond_limits():
+    pd = pytest.importorskip("pandas")
+    index = pd.DatetimeIndex([pd.Timestamp.min, pd.Timestamp.max], tz="UTC")
+    np.testing.assert_array_equal(mdates.date2num(index), mdates.date2num(index.to_numpy()))
+
+
 def test_axis_units_given_a_zone():
     days = [datetime.datetime(2020, 1, 1), datetime.datetime(2020, 1, 2)]
     tokyo = ["01-01 09", "01-01 12", "01-01 15", "01-01 18", "01-01 21", "01-02 00",

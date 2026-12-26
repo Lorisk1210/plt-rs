@@ -143,6 +143,27 @@ def _dt64_to_ordinalf(d):
                                   np.ascontiguousarray(np.isnat(d)))
 
 
+def _unpack_dates(d):
+    """Get UTC dates from pandas without making a Timestamp for each date."""
+    import sys
+
+    pd = sys.modules.get('pandas')
+    if (pd is not None
+            and (type(d) is getattr(pd, 'DatetimeIndex', None)
+                 or type(d) is getattr(pd, 'Series', None))
+            and type(d.dtype) is pd.DatetimeTZDtype and d.size):
+        # Keep calls to user-defined time zones on the object path.
+        zone = type(d.dtype.tz).__module__.partition('.')[0]
+        if zone in ('datetime', 'zoneinfo', 'pytz'):
+            utc = d.to_numpy(dtype=f'datetime64[{d.dtype.unit}]')
+            # Use full years inside the nanosecond range. Local time can
+            # overflow at either end. NaT also fails these comparisons.
+            if utc.min() >= np.datetime64('1678') and utc.max() < np.datetime64('2262'):
+                # The object path drops fractions of a microsecond.
+                return utc.astype('datetime64[us]', copy=False)
+    return cbook._unpack_to_numpy(d)
+
+
 def date2num(d):
     """
     Convert datetime objects to Matplotlib dates.
@@ -164,8 +185,7 @@ def date2num(d):
     The Gregorian calendar is assumed; this is not universal practice.
     For details see the module docstring.
     """
-    # Unpack in case of e.g. Pandas or xarray object
-    d = cbook._unpack_to_numpy(d)
+    d = _unpack_dates(d)
 
     # make an iterable, but save state to unpack later:
     iterable = np.iterable(d)

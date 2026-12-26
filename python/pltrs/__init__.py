@@ -741,6 +741,41 @@ with _api.suppress_matplotlib_deprecation_warning():
         for key, validator in rcsetup._validators.items()}
 
 
+_FONT_RC_KEYS = (
+    "font.family", "font.style", "font.variant", "font.weight", "font.stretch",
+    "font.size", "font.serif", "font.sans-serif", "font.cursive", "font.fantasy",
+    "font.monospace")
+_FONT_DEFAULTS = tuple(
+    (key, rcParams.validate[key], rcParams._given[key]) for key in _FONT_RC_KEYS)
+
+
+def _font_rc_key():
+    """The font settings in the cache key of `FontManager.findfont`."""
+    rc = rcParams
+    # A custom validator or an invalid edit to a list can change a Python
+    # value without changing the generation of the native parameters.
+    current = type(rc) is RcParams and rc._store is None
+    if current and not rc._lists and all(
+            rc.validate.get(key) is validator for key, validator, _ in _FONT_DEFAULTS):
+        generation = _rcsetup.generation()
+        read = rc._read.get(_FONT_RC_KEYS)
+        if read is not None and read[0] == generation:
+            return read[1]
+    else:
+        generation = None
+    get = rc._get if current else rc.__getitem__
+    values = tuple(tuple(v) if isinstance(v, list) else v
+                   for v in map(get, _FONT_RC_KEYS))
+    # _update_raw can keep a list that the caller can still edit. Reuse
+    # only the original lists and immutable values.
+    if generation is not None and all(
+            key not in rc._given or rc._given[key] is original
+            or type(rc._given[key][0]) in _IMMUTABLE_VALUES
+            for key, _, original in _FONT_DEFAULTS):
+        rc._read[_FONT_RC_KEYS] = generation, values
+    return values
+
+
 def rc(group, **kwargs):
     """
     Set the current `.rcParams`.  *group* is the grouping for the rc, e.g.,

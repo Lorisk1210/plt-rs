@@ -1370,13 +1370,7 @@ class FontManager:
         # its subdirectories. If :envvar:`MPL_IGNORE_SYSTEM_FONTS` is set,
         # then this defaults to the font directory of the data path (the fonts
         # pltrs bundles).
-        # Pass the relevant rcParams to _findfont_cached so as not to use a
-        # stale cache entry after an rcParam was changed.
-        rc_params = tuple(
-            tuple(value) if isinstance(value, list) else value
-            for value in (_rcParams()[f"font.{key}"] for key in [
-                "family", "style", "variant", "weight", "stretch", "size",
-                "serif", "sans-serif", "cursive", "fantasy", "monospace"]))
+        rc_params = mpl._font_rc_key()
         if directory is None and os.getenv('MPL_IGNORE_SYSTEM_FONTS'):
             directory = cbook._get_data_path('fonts')
         ret = self._findfont_cached(

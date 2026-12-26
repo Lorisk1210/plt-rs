@@ -835,7 +835,16 @@ class Path:
                 if len(vertices) < 3:
                     return []
                 elif np.any(vertices[0] != vertices[-1]):
-                    vertices = [*vertices, vertices[0]]
+                    from .transforms import Affine2D
+                    # A custom transform can inspect the list of row views.
+                    # The built-in affine transform only needs their values.
+                    if (type(vertices) is np.ndarray and vertices.dtype == float
+                            and type(transform) is Affine2D
+                            and "transform" not in vars(transform)
+                            and "transform_affine" not in vars(transform)):
+                        vertices = np.concatenate([vertices, vertices[:1]])
+                    else:
+                        vertices = [*vertices, vertices[0]]
 
             if transform is None:
                 return [vertices]

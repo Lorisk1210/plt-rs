@@ -244,6 +244,60 @@ def test_an_image_keeps_the_extent_list_until_set_extent():
     assert np.array_equal(pixels(fig), before)
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_limit_callbacks_can_edit_the_new_image_extent(fail):
+    fig, ax = plt.subplots(figsize=(3, 3), dpi=40)
+    image = ax.imshow(np.ones((2, 2)), extent=(0, 2, 0, 2))
+    old = image.get_extent()
+    seen = []
+
+    def edit(axes):
+        extent = image.get_extent()
+        seen.append(tuple(extent))
+        extent[1] = 3
+        if fail:
+            raise ValueError("stop")
+
+    ax.callbacks.connect("xlim_changed", edit)
+    if fail:
+        with pytest.raises(ValueError, match="stop"):
+            image.set_extent((0, 4, 0, 2))
+    else:
+        image.set_extent((0, 4, 0, 2))
+    assert seen == [(0, 4, 0, 2)]
+    assert old == [0, 2, 0, 2]
+    assert image.get_extent() == [0, 3, 0, 2]
+    ax.relim()
+    assert ax.dataLim.x1 == 3
+
+
+def test_nonuniform_image_limits_come_from_the_grid():
+    fig, ax = small_axes()
+    extent = [0, 3, 0, 3]
+    image = ax.add_image(pltrs.image.NonUniformImage(ax, extent=extent))
+    with pytest.raises(RuntimeError, match="Must set data first"):
+        ax.relim()
+    image.set_data([0, 1, 2], [0, 2], np.arange(6.0).reshape(2, 3))
+    before = pixels(fig)
+    assert image._extent is extent
+    extent[1] = 1
+    ax.relim()
+    assert ax.dataLim.x1 == 2
+    assert np.array_equal(pixels(fig), before)
+
+
+def test_pickled_figure_follows_edits_to_a_shared_extent():
+    fig, ax = small_axes()
+    image = ax.imshow(np.arange(6.0).reshape(2, 3), extent=(0, 3, 0, 2))
+    restored, extent = pickle.loads(pickle.dumps((fig, image.get_extent())))
+    before = pixels(restored)
+    extent[1] = 2
+    assert (pixels(restored) != before).any()
+    restored.axes[0].relim()
+    assert restored.axes[0].dataLim.x1 == 2
+    assert restored.axes[0].images[0].get_extent() is extent
+
+
 @pytest.mark.filterwarnings("ignore:Setting the shape on a NumPy array:DeprecationWarning")
 def test_an_image_without_a_fixed_extent_follows_the_array_shape():
     fig, ax = small_axes()

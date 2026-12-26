@@ -1370,9 +1370,12 @@ def _get_legend_handles(axs, legend_handler_map=None):
                    **(legend_handler_map or {})}
     for ax in axs:
         listed = set()
+        # pltrs (Rust) lists the containers in this order: the next one is
+        # the first that is left.
+        containers = list(ax.containers)
         for native, artist, label in _legend.candidates(ax._native):
             if artist is None:
-                yield _container(ax, native, label)
+                yield _take_container(containers, native, label)
                 continue
             raw, kind = artist
             listed.add(_artist.id(raw))
@@ -1391,13 +1394,14 @@ def _get_legend_handles(axs, legend_handler_map=None):
                 yield from _handled(collection, collection.get_label(), handler_map)
 
 
-def _container(ax, native, label):
-    """The container of *ax* the legend handle *native* shows (one standing
-    for it, labelled *label*, when the axes has no such container object)."""
-    for container in ax.containers:
+def _take_container(containers, native, label):
+    """Take the container the legend handle *native* shows out of
+    *containers*, those of an Axes that are left (one standing for it,
+    labelled *label*, when the Axes has no such container object)."""
+    for index, container in enumerate(containers):
         if (getattr(container, "_native", None) is not None
                 and _legend.shows_container(native, container._native)):
-            return container
+            return containers.pop(index)
     container = Container([], label=label)
     container._legend_entry = native
     return container

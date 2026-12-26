@@ -368,8 +368,14 @@ class ColormapRegistry(Mapping):
         if isinstance(cmap, colors.Colormap):
             return cmap
         if isinstance(cmap, str):
+            # Builtin names are strings and cannot be removed. Once a program
+            # adds keys, sorting them can raise even for a known name.
+            if (self is _colormaps and self._native_mirror and type(cmap) is str
+                    and len(self._cmaps) == len(self._builtin_cmaps)):
+                registered = self._cmaps.get(cmap)
+                if registered is not None:
+                    return registered.copy()
             _api.check_in_list(sorted(_colormaps), cmap=cmap)
-            # otherwise, it must be a string so look it up
             return self[cmap]
         raise TypeError(
             'get_cmap expects None or an instance of a str or Colormap . ' +

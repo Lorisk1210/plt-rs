@@ -1436,10 +1436,6 @@ class EngFormatter(ScalarFormatter):
     of 1000, plus a specified unit, e.g., 10 MHz instead of 1e7.
     """
 
-    # The offset pltrs (Rust) gives its labels, as matplotlib's formatter
-    # gives its own.
-    get_offset = _NativeFormatter.get_offset
-
     # The SI engineering prefixes
     ENG_PREFIXES = {
         -30: "q",
@@ -1534,7 +1530,7 @@ class EngFormatter(ScalarFormatter):
         If there is no currently offset in the data, it returns the best
         engineering formatting that fits the given argument, independently.
         """
-        if len(self._locs) == 0 or self._offset == '':
+        if len(self._locs) == 0 or self.offset == 0:
             if not isinstance(x, numbers.Real):
                 # matplotlib's arithmetic, on what is no number.
                 return self.fix_minus(self.format_data(x))
@@ -1542,7 +1538,7 @@ class EngFormatter(ScalarFormatter):
                 {**self._spec(), "use_offset": False},
                 np.asarray([x], dtype=float), self._axis_info())
             return labels[0]
-        return _NativeFormatter.__call__(self, x, pos)
+        return super().__call__(x, pos)
 
     def format_eng(self, num):
         """Alias to EngFormatter.format_data"""
@@ -1604,6 +1600,11 @@ class EngFormatter(ScalarFormatter):
     def set_locs(self, locs):
         # docstring inherited
         super().set_locs(locs)
+        if len(self._locs) and not self._useOffset and self.offset:
+            # The native engineering formatter only accepts a boolean.
+            # Choose the precision after subtracting the explicit offset.
+            self._format = _scalar_reference.label_format(self, self._locs)
+            self._labels = [ScalarFormatter.__call__(self, x) for x in self._locs]
 
     def _orders_by_view(self):
         # docstring inherited: matplotlib's engineering formatter takes the
@@ -1616,9 +1617,16 @@ class EngFormatter(ScalarFormatter):
         return self._useOffset
 
     def get_offset(self):
-        # docstring inherited; the offset pltrs (Rust) gives its labels, as
-        # matplotlib's formatter gives its own.
-        return _NativeFormatter.get_offset(self)
+        # docstring inherited
+        if not len(self._locs) or not self.offset:
+            return ""
+        offset = self.format_data(self.offset)
+        if self.offset > 0:
+            offset = "+" + offset
+        scale = self.format_data(10 ** self._orderOfMagnitude)
+        if self._useMathText or self._usetex:
+            return self.fix_minus(rf"$\times{scale}{offset}$")
+        return self.fix_minus(scale + offset)
 
 
 class PercentFormatter(_NativeFormatter):

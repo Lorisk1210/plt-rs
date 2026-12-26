@@ -61,7 +61,6 @@ _NATIVE_PARAMETERS = {
     "symlog": lambda base, linthresh, linscale: (
         _real(base) and _real(linthresh) and _real(linscale)
         and base > 1 and linthresh > 0 and linscale > 0),
-    "asinh": lambda linear_width: _real(linear_width) and linear_width > 0,
     "logit": lambda nonpositive: (isinstance(nonpositive, str)
                                   and nonpositive in ("clip", "mask")),
 }
@@ -699,6 +698,15 @@ class SymmetricalLogScale(ScaleBase):
         return bool(result) if arr.ndim == 0 else result
 
 
+def _asinh_transform(values, width, inverse=False):
+    # The native transform reuses the array that division returns. Let
+    # subclasses control their arithmetic and masked arrays keep their masks.
+    if (type(values) is np.ndarray and values.ndim and values.dtype == np.float64
+            and type(width) in (float, int, np.float64) and width > 0):
+        return _scale.asinh(values, width, inverse, np)
+    return width * (np.sinh if inverse else np.arcsinh)(values / width)
+
+
 class AsinhTransform(Transform):
     """Inverse hyperbolic-sine transformation used by `.AsinhScale`"""
     input_dims = output_dims = 1
@@ -711,9 +719,7 @@ class AsinhTransform(Transform):
         self.linear_width = linear_width
 
     def transform_non_affine(self, values):
-        if _maps_natively("asinh", (self.linear_width,), values):
-            return _native_transform("asinh", (self.linear_width,), values)
-        return self.linear_width * np.arcsinh(values / self.linear_width)
+        return _asinh_transform(values, self.linear_width)
 
     def inverted(self):
         return InvertedAsinhTransform(self.linear_width)
@@ -728,10 +734,7 @@ class InvertedAsinhTransform(Transform):
         self.linear_width = linear_width
 
     def transform_non_affine(self, values):
-        if _maps_natively("asinh", (self.linear_width,), values):
-            return _native_transform("asinh", (self.linear_width,), values,
-                                     inverse=True)
-        return self.linear_width * np.sinh(values / self.linear_width)
+        return _asinh_transform(values, self.linear_width, inverse=True)
 
     def inverted(self):
         return AsinhTransform(self.linear_width)

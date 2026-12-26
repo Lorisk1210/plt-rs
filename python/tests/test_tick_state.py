@@ -34,6 +34,30 @@ def matplotlib_defaults():
     plt.close("all")
 
 
+def test_fixed_locator_breaks_ties_by_starting_index():
+    # locs[1::3] wins even though locs[2] reaches magnitude 1 first.
+    locs = np.array([2, 3, 8, 6, -1, 7, 1, 4, 9], dtype=">i4")[::-1]
+    locator = ticker.FixedLocator(locs, nbins=3)
+    fig, ax = plt.subplots()
+    ax.xaxis.set_major_locator(locator)
+    ticks = locator()
+    np.testing.assert_array_equal(ticks, [4, -1, 3])
+    assert ticks.dtype == locs.dtype
+    assert not np.shares_memory(ticks, locs)
+    locs[4] = -5
+    fig.canvas.draw()
+    np.testing.assert_array_equal(ax.get_xticks(), [1, 6, 2])
+    np.testing.assert_array_equal(ticks, [4, -1, 3])
+
+
+def test_fixed_locator_skips_a_subset_with_nan_unless_it_is_first():
+    locs = np.array([9., 4., 1., 7., 0., 6., 8., np.nan])
+    locator = ticker.FixedLocator(locs, nbins=3)
+    np.testing.assert_array_equal(locator(), [1., 6.])
+    locs[0] = np.nan
+    np.testing.assert_array_equal(locator(), [np.nan, 7., 8.])
+
+
 def _million():
     """An axes whose x ticks need an offset and y ticks an order of
     magnitude, with their formatters taken before it is drawn."""

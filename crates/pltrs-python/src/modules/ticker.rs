@@ -129,7 +129,8 @@ pub(super) fn locator(spec: &Bound<'_>) -> PyResult<Box<dyn Locator>> {
                 .with_offset(dict_value(spec, "offset")?),
         ),
         "fixed" => {
-            let locator = FixedLocator::new(dict_value(spec, "locs")?);
+            let locs: NdArray = dict_value(spec, "locs")?;
+            let locator = FixedLocator::new(locs.into_vec()?);
             let nbins: Option<usize> = dict_value(spec, "nbins")?;
             Box::new(match nbins {
                 Some(nbins) => locator.with_nbins(nbins),

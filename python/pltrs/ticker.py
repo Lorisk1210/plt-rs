@@ -23,6 +23,7 @@ offset) are `._tick_state.ticked` attributes, which a helper pltrs (Rust)
 ticks with natively computes again from the last ticks of its axis.
 """
 
+from array import array as _array
 from collections.abc import Mapping
 import locale
 import logging
@@ -2045,8 +2046,21 @@ class FixedLocator(_NativeLocator):
         _tick_helpers.check_native(self)
 
     def _spec(self):
-        return {"kind": "fixed", "locs": [float(v) for v in self._locs],
-                "nbins": self.nbins}
+        # Rust reads the buffer in bulk. The axis also keeps this copy to
+        # compare with later specs, so equality must give a single bool.
+        locs = self._locs
+        values = _array("d")
+        if (type(locs) is np.ndarray and locs.ndim == 1
+                and locs.dtype.kind in "biuf" and locs.itemsize <= 8):
+            if locs.dtype != float or not locs.flags.c_contiguous:
+                # float() accepts signaling NaNs without a warning.
+                with np.errstate(invalid="ignore"):
+                    locs = np.ascontiguousarray(locs, float)
+            values.frombytes(locs.view("B"))
+        else:
+            for value in locs:
+                values.append(float(value))
+        return {"kind": "fixed", "locs": values, "nbins": self.nbins}
 
     def set_params(self, nbins=None):
         """Set parameters within this locator."""

@@ -924,7 +924,10 @@ class Collection(mcolorizer.ColorizingArtist):
         The list contains *None* for elements without a URL. See
         :doc:`/gallery/misc/hyperlinks_sgskip` for an example.
         """
-        # The collection's own list, as matplotlib's ``_urls``.
+        # A draw or pickle checks the list for changes. A read only needs
+        # the list itself. After unpickling, hand_out starts tracking it again.
+        if _values.is_kept(self, "urls") and "urls" in self.__dict__.get(_OWN, ()):
+            return _values.given(self, "urls", None)
         return _own_state.hand_out(self, _state.URLS)
 
     def set_urls(self, urls):

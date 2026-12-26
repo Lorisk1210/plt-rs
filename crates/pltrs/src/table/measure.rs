@@ -9,6 +9,7 @@ use super::cell::{Cell, PlacedCell};
 use super::handle::TableCell;
 use super::layout::AxesMaps;
 use crate::artist::{ArtistHandle, LayoutContext};
+use crate::coords::CoordError;
 use crate::rc::RcParams;
 use crate::text::{Text, TextDrawError};
 use crate::transforms::Transform;
@@ -84,7 +85,7 @@ impl TableCell {
 
     /// The width the cell needs for its text with its padding, in the
     /// fractions of the table's axes (matplotlib's `get_required_width`);
-    /// `None` for a table in no axes.
+    /// `None` for a removed cell or a table in no axes.
     ///
     /// # Errors
     ///
@@ -116,16 +117,21 @@ impl TableCell {
     ///
     /// # Errors
     ///
-    /// When the text cannot be laid out.
+    /// When the text cannot be laid out or the table no longer has this cell.
     pub fn auto_set_font_size(&self) -> Result<f64, TextDrawError> {
         let fitted = self.measured(|cell, _, table, layout, maps| {
             let maps = cell.measurement_maps(layout, maps);
             fitted_size(cell, layout, &table.rc, &maps)
         });
-        let size = match fitted {
-            Some(size) => size?,
-            None => return Ok(self.fontsize()),
+        let Some(size) = fitted else {
+            let (row, column) = self.key();
+            return self
+                .table()
+                .cell(row, column)
+                .map(|cell| cell.fontsize())
+                .ok_or(CoordError::Detached.into());
         };
+        let size = size?;
         self.set_fontsize(size);
         Ok(size)
     }
@@ -227,7 +233,7 @@ mod tests {
 
     use super::*;
     use crate::figure::Figure;
-    use crate::table::TableOptions;
+    use crate::table::{Table, TableLoc, TableOptions};
     use crate::transforms::{Affine2D, Point, PointMap};
 
     #[derive(Debug)]
@@ -267,6 +273,20 @@ mod tests {
         assert_eq!(calls.get(), 0);
         assert!(other.required_width().unwrap().is_some());
         assert_eq!(calls.get(), 1);
+        other.auto_set_font_size().unwrap();
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn font_fit_distinguishes_a_missing_cell_from_a_table_without_axes() {
+        let table = Table::loose(None, TableLoc::Bottom, None);
+        let cell = table.add_cell(0, 0, 0.1, 0.1);
+        cell.set_fontsize(12.0);
+        assert_eq!(cell.auto_set_font_size(), Ok(12.0));
+        assert!(table.remove_cell(0, 0));
+        assert_eq!(cell.auto_set_font_size(), Err(CoordError::Detached.into()));
+        table.add_cell(0, 0, 0.1, 0.1).set_fontsize(8.0);
+        assert_eq!(cell.auto_set_font_size(), Ok(8.0));
     }
 
     #[test]
@@ -288,6 +308,7 @@ mod tests {
         );
         assert!(table.remove_cell(0, 0));
         assert_eq!(plain.required_width().unwrap(), None);
+        assert_eq!(plain.auto_set_font_size(), Err(CoordError::Detached.into()));
         let fitted = cell.required_width().unwrap();
         table.remove();
         assert_eq!(cell.required_width().unwrap(), fitted);

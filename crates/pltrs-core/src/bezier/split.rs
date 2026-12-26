@@ -98,22 +98,45 @@ fn planar(curve: &BezierSegment) -> Vec<Point> {
     curve.points().expect("split keeps the planar dimension")
 }
 
-/// The commands of `path` with their vertices (matplotlib's `ctl_points`
-/// from `iter_segments`), including the stored points of closures.
-fn command_points(path: &Path) -> Vec<(Vec<Point>, PathCode)> {
-    let mut out = Vec::new();
-    let mut vertices = path.vertices().iter().zip(path.resolved_codes());
-    while let Some((&p, code)) = vertices.next() {
-        let mut points = vec![p];
-        points.extend(
-            vertices
-                .by_ref()
-                .take(code.vertex_count() - 1)
-                .map(|(q, _)| *q),
-        );
-        out.push((points, code));
+/// A command consumes up to three vertices. Slot zero holds the previous
+/// endpoint, so the control points of a crossing form one slice.
+struct Command {
+    code: PathCode,
+    points: [Point; 4],
+    count: usize,
+}
+
+impl Command {
+    fn end(&self) -> Point {
+        self.points[self.count]
     }
-    out
+
+    fn control_points(&self) -> &[Point] {
+        &self.points[..=self.count]
+    }
+}
+
+/// Keep the stored point of a closure and any points of a truncated curve.
+/// `Path::iter_segments` discards both.
+fn commands(path: &Path, options: &CleanupOptions) -> impl Iterator<Item = Command> {
+    let mut vertices = path.conditioned(options).fuse();
+    let mut previous = Point::ORIGIN;
+    std::iter::from_fn(move || {
+        let vertex = vertices.next()?;
+        let code = vertex.code;
+        let mut points = [previous, vertex.point, Point::ORIGIN, Point::ORIGIN];
+        let mut count = 1;
+        for next in vertices.by_ref().take(code.vertex_count() - 1) {
+            count += 1;
+            points[count] = next.point;
+        }
+        previous = points[count];
+        Some(Command {
+            code,
+            points,
+            count,
+        })
+    })
 }
 
 /// Splits `path` at the first segment that crosses the boundary of the
@@ -132,26 +155,20 @@ pub fn split_path_inout(
     reorder_inout: bool,
 ) -> Result<(Path, Path), BezierError> {
     let options = CleanupOptions::segment_defaults(path, &SimplifySettings::default());
-    let commands = command_points(&path.cleaned(&options));
-    let ((first, _), rest) = commands.split_first().ok_or(BezierError::NotIntersecting)?;
-    let last_point = |points: &[Point]| *points.last().expect("commands have points");
-    let begin_inside = inside(last_point(first));
-    let mut previous = first;
+    let mut commands = commands(path, &options);
+    let first = commands.next().ok_or(BezierError::NotIntersecting)?;
+    let begin_inside = inside(first.end());
     let mut index = 1;
-    let mut crossing = None;
-    for (points, _) in rest {
+    let (start, crossing) = loop {
+        let command = commands.next().ok_or(BezierError::PathMissesRegion)?;
         let start = index;
-        index += points.len();
-        if inside(last_point(points)) != begin_inside {
-            let mut bezier = vec![last_point(previous)];
-            bezier.extend_from_slice(points);
-            crossing = Some((start, bezier));
-            break;
+        index += command.count;
+        if inside(command.end()) != begin_inside {
+            break (start, command);
         }
-        previous = points;
-    }
-    let (start, bezier) = crossing.ok_or(BezierError::PathMissesRegion)?;
-    let (left, right) = split_bezier_intersecting_with_closedpath(&bezier, &inside, tolerance)?;
+    };
+    let (left, right) =
+        split_bezier_intersecting_with_closedpath(crossing.control_points(), &inside, tolerance)?;
     let code = match left.len() {
         2 => PathCode::LineTo,
         3 => PathCode::Curve3,
@@ -193,21 +210,19 @@ impl Path {
     /// [`CleanupOptions::segment_defaults`] for matplotlib's defaults.
     pub fn iter_bezier(&self, options: &CleanupOptions) -> Vec<(Vec<Point>, PathCode)> {
         let mut first = Point::ORIGIN;
-        let mut previous = Point::ORIGIN;
         let mut out = Vec::new();
-        for (points, code) in command_points(&self.cleaned(options)) {
-            let curve = match code {
+        for command in commands(self, options) {
+            let curve = match command.code {
                 PathCode::MoveTo => {
-                    first = points[0];
+                    first = command.end();
                     vec![first]
                 }
-                PathCode::ClosePoly => vec![previous, first],
-                PathCode::LineTo | PathCode::Curve3 | PathCode::Curve4 => std::iter::once(previous)
-                    .chain(points.iter().copied())
-                    .collect(),
+                PathCode::ClosePoly => vec![command.points[0], first],
+                PathCode::LineTo | PathCode::Curve3 | PathCode::Curve4 => {
+                    command.control_points().to_vec()
+                }
             };
-            previous = *points.last().expect("commands have points");
-            out.push((curve, code));
+            out.push((curve, command.code));
         }
         out
     }
@@ -259,6 +274,41 @@ mod tests {
             split_path_inout(&far, inside_circle(p(0.0, 0.0), 1.0), 0.01, false),
             Err(BezierError::PathMissesRegion)
         );
+    }
+
+    #[test]
+    fn split_uses_the_stored_point_of_a_closure() {
+        let path = Path::closed(vec![p(0.0, 0.0), p(1.0, 0.0), p(5.0, 0.0)]);
+        let (left, right) = split_path_inout(&path, |q| q.x < 3.0, 0.01, false).expect("crosses");
+        assert_eq!(&left.vertices()[..2], &path.vertices()[..2]);
+        assert!((right.vertices()[0].x - 3.0).abs() < 0.01);
+        assert_eq!(right.vertices()[1], p(5.0, 0.0));
+        assert_eq!(
+            right.codes(),
+            Some(&[PathCode::MoveTo, PathCode::LineTo][..])
+        );
+    }
+
+    #[test]
+    fn truncated_cubic_keeps_the_points_from_cleanup() {
+        let path = Path::new(
+            vec![p(2.0, 0.0), p(4.0, 2.0), p(3.0, 4.0)],
+            vec![PathCode::MoveTo, PathCode::Curve4, PathCode::Curve4],
+        )
+        .expect("valid");
+        let options = CleanupOptions {
+            curves: true,
+            ..CleanupOptions::default()
+        };
+        assert_eq!(
+            path.iter_bezier(&options)[1],
+            (path.vertices().to_vec(), PathCode::Curve4)
+        );
+
+        // The NaN remover fills the missing endpoint with the origin.
+        let (_, right) = split_path_inout(&path, |q| q.x > 1.0, 0.01, false).expect("crosses");
+        assert_eq!(right.len(), 4);
+        assert_eq!(right.vertices()[3], Point::ORIGIN);
     }
 
     #[test]

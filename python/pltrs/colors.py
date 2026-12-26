@@ -441,10 +441,11 @@ def to_rgba(c, alpha=None):
             c, alpha = c
         else:
             c = c[0]
-    # Special-case nth color syntax because it should not be cached: pltrs (Rust)
-    # resolves it with the current property cycle.
+    # Resolve the current cycle before caching the color or applying alpha.
     if _is_nth_color(c):
-        return _to_rgba_no_colorcycle(c, alpha)
+        from . import rcParams
+        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
+        c = colors[int(c[1:]) % len(colors)]
     try:
         rgba = _colors_full_map.cache[c, alpha]
     except (KeyError, TypeError):  # Not in cache, or unhashable.
@@ -520,12 +521,7 @@ def _rgba_error(c):
 
 
 def _is_rgb_triple(c):
-    """Whether *c* is, or names, a colour of three components (one of
-    `BASE_COLORS`, or a property cycle colour that is a triple)."""
-    if isinstance(c, str) and _is_nth_color(c):
-        from . import rcParams
-        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
-        c = colors[int(c[1:]) % len(colors)]
+    """Whether *c* is, or names, a color of three components."""
     if isinstance(c, str):
         named = _colors_full_map.get(c)
         if named is None and len(c) != 1:
@@ -648,9 +644,8 @@ def _to_rgba_rows(c):
     """The RGBA rows of the colours of *c* (the colour cycle resolved), by
     pltrs (Rust)."""
     if any(isinstance(cc, tuple) and len(cc) == 2 or cc is np.ma.masked
-           for cc in c):
-        # (color, alpha) pairs and masked entries, which to_rgba resolves
-        # one at a time.
+           or (isinstance(cc, str) and _is_nth_color(cc)) for cc in c):
+        # Resolve pairs, masked entries and cycle colors individually.
         return np.array([to_rgba(cc) for cc in c], float)
     # Validate channels before native conversion can coerce them to floats.
     colors = [cc if isinstance(cc, str) else to_rgba(cc) for cc in c]

@@ -334,6 +334,50 @@ def test_pandas_dates_at_nanosecond_limits():
     np.testing.assert_array_equal(mdates.date2num(index), mdates.date2num(index.to_numpy()))
 
 
+def test_pandas_dates_call_custom_zone_even_in_a_zoneinfo_module():
+    pd = pytest.importorskip("pandas")
+
+    class CustomZone(datetime.tzinfo):
+        __module__ = "zoneinfo.custom"
+        blocked = False
+
+        def utcoffset(self, dt):
+            if self.blocked:
+                raise ValueError("outside calendar")
+            return datetime.timedelta(hours=3)
+
+        def dst(self, dt):
+            return datetime.timedelta(0)
+
+    zone = CustomZone()
+    index = pd.date_range("2020-01-01", periods=2, tz="UTC").tz_convert(zone)
+    zone.blocked = True
+    with pytest.raises(ValueError, match="outside calendar"):
+        mdates.date2num(index)
+
+
+@pytest.mark.parametrize("on_class", [False, True])
+def test_pandas_dates_use_the_given_to_numpy(monkeypatch, on_class):
+    pd = pytest.importorskip("pandas")
+    index = pd.date_range("1970-01-01", periods=3, tz="UTC")
+    values = index[1:].to_numpy()
+    for dates in (index, pd.Series(index)):
+        monkeypatch.setattr(type(dates) if on_class else dates, "to_numpy", lambda *args: values)
+        np.testing.assert_array_equal(mdates.date2num(dates), [1., 2.])
+
+
+def test_date2num_leaves_lazy_pandas_alone(monkeypatch):
+    import sys
+    import types
+
+    class LazyModule(types.ModuleType):
+        def __getattr__(self, name):
+            raise ImportError("pandas unavailable")
+
+    monkeypatch.setitem(sys.modules, "pandas", LazyModule("pandas"))
+    assert mdates.date2num([datetime.date(1970, 1, 1)])[0] == 0
+
+
 def test_axis_units_given_a_zone():
     days = [datetime.datetime(2020, 1, 1), datetime.datetime(2020, 1, 2)]
     tokyo = ["01-01 09", "01-01 12", "01-01 15", "01-01 18", "01-01 21", "01-02 00",

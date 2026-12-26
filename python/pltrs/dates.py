@@ -146,15 +146,20 @@ def _dt64_to_ordinalf(d):
 def _unpack_dates(d):
     """Get UTC dates from pandas without making a Timestamp for each date."""
     import sys
+    import types
 
     pd = sys.modules.get('pandas')
-    if (pd is not None
-            and (type(d) is getattr(pd, 'DatetimeIndex', None)
-                 or type(d) is getattr(pd, 'Series', None))
-            and type(d.dtype) is pd.DatetimeTZDtype and d.size):
-        # Keep calls to user-defined time zones on the object path.
-        zone = type(d.dtype.tz).__module__.partition('.')[0]
-        if zone in ('datetime', 'zoneinfo', 'pytz'):
+    # Read only classes that pandas has already loaded.
+    if (type(pd) is types.ModuleType
+            and (type(d) is vars(pd).get('DatetimeIndex')
+                 or type(d) is vars(pd).get('Series'))
+            and type(d.dtype) is vars(pd).get('DatetimeTZDtype')
+            and d.size and 'to_numpy' not in vars(d)
+            and type(d).to_numpy is pd.Index.to_numpy):
+        from zoneinfo import ZoneInfo
+        # Other zones can run user code when pandas creates each Timestamp.
+        zone = type(d.dtype.tz)
+        if zone is datetime.timezone or zone is ZoneInfo:
             utc = d.to_numpy(dtype=f'datetime64[{d.dtype.unit}]')
             # Use full years inside the nanosecond range. Local time can
             # overflow at either end. NaT also fails these comparisons.
@@ -185,6 +190,7 @@ def date2num(d):
     The Gregorian calendar is assumed; this is not universal practice.
     For details see the module docstring.
     """
+    # Unpack in case of e.g. Pandas or xarray object
     d = _unpack_dates(d)
 
     # make an iterable, but save state to unpack later:

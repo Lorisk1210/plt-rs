@@ -35,6 +35,9 @@ from typing import NamedTuple
 
 import numpy as np
 
+from . import colors, rcParams, rcsetup
+from ._native import rcsetup as _rcsetup
+
 #: No value given (`given`'s default).
 NONE_GIVEN = object()
 
@@ -182,7 +185,6 @@ def same_cycled(value, native):
 def same_color(a, b):
     """Whether *a* and *b* are one colour (NaN components alike: matplotlib
     takes a colour of NaNs, which mne gives a channel without a place)."""
-    from . import colors
     try:
         first, second = colors.to_rgba(a), colors.to_rgba(b)
     except (TypeError, ValueError):
@@ -190,19 +192,67 @@ def same_color(a, b):
     return first == second or np.array_equal(first, second, equal_nan=True)
 
 
+def _axes_cycle(axes):
+    if axes is not None:
+        return axes.__dict__.get("_given_values", {}).get("prop_cycle")
+
+
 def prop_cycle(axes):
     """The property cycle of *axes*: the one set on it, else
     ``axes.prop_cycle``'s."""
-    from . import rcParams
-    cycle = (None if axes is None else axes.__dict__.get("_given_values", {}).get("prop_cycle"))
+    cycle = _axes_cycle(axes)
     return rcParams['axes.prop_cycle'] if cycle is None else cycle
+
+
+_rc_colors = None
+
+
+def _same_palette(cycle, palette):
+    # A program can change the Cycler in place without setting an rc value.
+    if cycle.keys != {"color"} or len(cycle) != len(palette):
+        return False
+    for entry, color in zip(cycle, palette):
+        if entry["color"] is not color:
+            return False
+    return True
+
+
+def _rgb_tuple(color):
+    return (type(color) is tuple and len(color) in (3, 4)
+            and all(type(x) in (float, int) and 0 <= x <= 1 for x in color))
 
 
 def cycle_color(axes, native):
     """The colour of the property cycle of *axes* that *native* is, as the
     cycle holds it (matplotlib's ``tab10`` holds triples), or `given`'s
     default for none."""
-    for color in prop_cycle(axes).by_key().get("color", []):
+    global _rc_colors
+    generation = given = None
+    if (type(native) is tuple and len(native) == 4 and _axes_cycle(axes) is None
+            and rcParams.validate.get("axes.prop_cycle") is rcsetup.validate_cycler):
+        given = rcParams._given.get("axes.prop_cycle", (None,))[0]
+    if type(given) is rcsetup.Cycler:
+        generation = _rcsetup.generation()
+        cached = _rc_colors
+        if cached is not None and cached[0] == generation:
+            _, palette, lookup = cached
+            if _same_palette(given, palette):
+                return lookup.get(native, NONE_GIVEN)
+        _rc_colors = None
+
+    cycle = prop_cycle(axes)
+    palette = cycle.by_key().get("color", [])
+    # Index a validated Cycler of numeric tuples. A cycle parsed from rc
+    # text or a named color can change when a program registers colors.
+    if (generation is not None and cycle is given
+            and cycle.keys == {"color"} and all(map(_rgb_tuple, palette))):
+        lookup = {}
+        for color in palette:
+            lookup.setdefault(colors.to_rgba(color), color)
+        _rc_colors = generation, palette, lookup
+        return lookup.get(native, NONE_GIVEN)
+
+    for color in palette:
         if same_color(color, native):
             return color
     return NONE_GIVEN

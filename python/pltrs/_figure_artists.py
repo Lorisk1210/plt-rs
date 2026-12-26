@@ -38,6 +38,8 @@ def _caught_up(cls):
     def catching_up(method):
         @functools.wraps(method)
         def use(self, *args, **kwargs):
+            if self._figure is None:
+                return getattr(list, method.__name__)(self, *args, **kwargs)
             self._catch_up()
             return method(self, *args, **kwargs)
         return use
@@ -64,6 +66,11 @@ class DrawnList(list):
             if list.__len__(self) != len(artists) or any(
                     map(operator.is_not, list.__iter__(self), artists)):
                 list.__setitem__(self, slice(None), artists)
+
+    def _detach(self):
+        """Keep the artists in this list when the figure replaces it."""
+        self._catch_up()
+        self._listed = self._figure = None
 
     def __init__(self, figure, artists=(), *, texts=False):
         super().__init__(artists)

@@ -121,13 +121,18 @@ impl Obj {
     }
 }
 
-/// A name: bytes outside `!`–`~` as `#xx` (matplotlib's `Name`).
+/// Keep printable ASCII except space. Escape the low byte of each other
+/// character as `#xx`.
 fn name_repr(name: &str) -> Vec<u8> {
-    let mut out = vec![b'/'];
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity(name.len() + 1);
+    out.push(b'/');
     for c in name.chars() {
-        match u32::from(c) {
-            0x21..=0x7e => out.push(c as u8),
-            code => out.extend(format!("#{:02x}", code & 0xff).into_bytes()),
+        if c.is_ascii_graphic() {
+            out.push(c as u8);
+        } else {
+            let byte = usize::from(c as u8);
+            out.extend_from_slice(&[b'#', HEX[byte >> 4], HEX[byte & 15]]);
         }
     }
     out
@@ -231,6 +236,19 @@ mod tests {
         assert_eq!(text(&Obj::Ref(3)), "3 0 R");
         assert!(Obj::Real(f64::NAN).repr().is_err());
         assert_eq!(text_string("é"), Obj::Str(vec![0xfe, 0xff, 0, 0xe9]));
+    }
+
+    #[test]
+    fn name_escapes() {
+        assert_eq!(text(&Obj::name("")), "/");
+        assert_eq!(
+            text(&Obj::name("\0\x01\x0f\x10\x1f !#/%()<>[]{}~\x7f\u{80}ÿ")),
+            "/#00#01#0f#10#1f#20!#/%()<>[]{}~#7f#80#ff"
+        );
+        assert_eq!(
+            text(&Obj::dict([("Höhe über NN", Obj::name("表面温度 (°C)"))])),
+            "<< /H#f6he#20#fcber#20NN /#68#62#29#a6#20(#b0C) >>"
+        );
     }
 
     #[test]

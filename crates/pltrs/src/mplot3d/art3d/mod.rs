@@ -331,10 +331,10 @@ impl Art3D {
         match self {
             Self::Line(points) => {
                 let line = store.get_as_mut::<LineArtist>(id)?;
-                (line.xdata, line.ydata) = (projection.project_clipped_all(points).into_iter())
+                let (x, y) = (projection.project_clipped_all(points).into_iter())
                     .map(|q| q.map_or((f64::NAN, f64::NAN), |q| (q[0], q[1])))
                     .unzip();
-                line.recache();
+                line.set_projected_data(x, y);
                 Some(f64::NAN)
             }
             Self::Text {

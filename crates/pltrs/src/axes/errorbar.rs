@@ -267,10 +267,8 @@ impl BarStyle {
         if let Some(antialiased) = self.base.antialiased {
             bars.set_antialiased(vec![antialiased]);
         }
-        let base = &self.base.base;
-        bars.set_alpha(base.alpha)
-            .set_zorder(base.zorder.unwrap_or(2.0))
-            .set_label("_nolegend_");
+        bars.raw()
+            .with_base_mut(|base| self.base.base.clone().apply(base));
     }
 }
 
@@ -591,5 +589,34 @@ pub(crate) fn without_marker_style(props: LineProps) -> LineProps {
         solid_capstyle: None,
         solid_joinstyle: None,
         ..props
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::figure::Figure;
+
+    #[test]
+    fn error_bars_take_the_artist_properties_of_the_line() {
+        let ax = Figure::new().subplot();
+        let options = ErrorbarOptions {
+            xerr: Some(0.5.into()),
+            yerr: Some(0.5.into()),
+            line: LineProps::default()
+                .visible(false)
+                .clip_on(false)
+                .rasterized(true)
+                .gid("sample"),
+            ..ErrorbarOptions::default()
+        };
+        let errorbar = ax.errorbar([1.0], [2.0], options).unwrap();
+        for bars in errorbar.barlinecols {
+            assert!(!bars.visible());
+            assert!(!bars.clip_on());
+            assert!(bars.rasterized());
+            assert_eq!(bars.gid().as_deref(), Some("sample"));
+            assert_eq!(bars.label(), "_nolegend_");
+        }
     }
 }

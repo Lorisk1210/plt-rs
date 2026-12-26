@@ -81,6 +81,8 @@ def _typed_locs(locator, locs, minor, view):
     if isinstance(locator, StrCategoryLocator) and not minor:
         values = list(locator._units.values())
         return values if np.array_equal(np.asarray(values, float), locs) else locs
+    if type(locator) is mticker.FixedLocator and not minor and locator.nbins is not None:
+        return locator()
     if (isinstance(locator, mticker.FixedLocator)
             and np.issubdtype(locator._locs.dtype, np.number)):
         given = locator._locs
@@ -996,8 +998,12 @@ class Axis(DrawnWith, Artist):
         _api.check_isinstance(mticker.Locator, locator=locator)
         locator.set_axis(self)
         _tick_helpers.install(self, "locator", minor, locator)
-        formatter = self.minor.formatter if minor else self.major.formatter
-        formatter._set_locator(locator)
+        self._locator_changed(minor)
+
+    def _locator_changed(self, minor):
+        """Tell the formatter which locator now supplies its ticks."""
+        level = self.minor if minor else self.major
+        level.formatter._set_locator(level.locator)
         self.stale = True
 
     def minorticks_on(self):
@@ -1017,10 +1023,12 @@ class Axis(DrawnWith, Artist):
         using `minorticks_off()` if drawing speed is a problem.
         """
         _axis.minorticks(*self._args(), True)
+        self._locator_changed(True)
 
     def minorticks_off(self):
         """Remove minor ticks from the Axis."""
         _axis.minorticks(*self._args(), False)
+        self._locator_changed(True)
 
     def get_remove_overlapping_locs(self):
         return _axis.get_remove_overlapping_locs(*self._args())
@@ -1547,11 +1555,11 @@ class Axis(DrawnWith, Artist):
         Update ticks (position and labels) using the current data interval of
         the axes.  Return the list of ticks that will be drawn.
         """
+        from . import _tick_updates
         own = self.__dict__.get("_own_update")
         if own:
             # Called by the program's `_update_ticks` of the object, which
             # pltrs (Rust) ticks the axis through.
-            from . import _tick_updates
             return _tick_updates.own_update(self, *own)
         # Called by the program's `_update_ticks` itself: the axis is
         # ticked meanwhile as if it had none.
@@ -1563,18 +1571,22 @@ class Axis(DrawnWith, Artist):
         finally:
             if placing:
                 del self.__dict__["_own_update"]
-        self._moved_ticks()
+        # place_ticks already called the formatters for the visible levels.
         ticks = []
         for minor in (False, True):
-            locs = self.get_ticklocs(minor=minor)
-            if not len(locs):
+            params = self._minor_tick_kw if minor else self._major_tick_kw
+            if not _held_axis._tick_group_visible(params):
                 continue
-            ticker = self.minor if minor else self.major
-            ticker.formatter.format_ticks(locs)
+            locator = self.get_minor_locator() if minor else self.get_major_locator()
+            if isinstance(locator, NullLocator):
+                continue
+            locs = self.get_ticklocs(minor=minor)
             ticks += self._tick_objects(minor, len(locs))[:len(locs)]
-        view_low, view_high = sorted(self.get_view_interval())
-        return [tick for tick in ticks if view_low <= tick.get_loc() <= view_high
-                or np.isclose(tick.get_loc(), (view_low, view_high)).any()]
+        if not ticks:
+            return []
+        self._moved_ticks()
+        drawn = _tick_updates._drawn(self, [tick.get_loc() for tick in ticks])
+        return [tick for tick, visible in zip(ticks, drawn) if visible]
 
     def _moved_ticks(self):
         """matplotlib's `_update_ticks` moves each tick it places, which
@@ -1877,6 +1889,7 @@ class Axis(DrawnWith, Artist):
             locator = FixedLocator(values)
             _tick_helpers.adopt(self, locator if minor else self._as_major_locator(locator),
                                 "locator", minor)
+        self._locator_changed(minor)
         if labels is not None:
             self.set_ticklabels(labels, minor=minor, **kwargs)
         get_ticks = self.get_minor_ticks if minor else self.get_major_ticks
@@ -2275,16 +2288,24 @@ class Axis(DrawnWith, Artist):
         # The ticks position of an x- or y-axis ("top", "bottom", "left",
         # "right", "default" or "unknown"); matplotlib's base Axis has no
         # get_ticks_position of its own.
+        if self._ticks[False] or self._ticks[True]:
+            # Individual ticks can override the visibility of marks and labels.
+            return _held_axis.function(self, "get_ticks_position")(self)
         return _axis.get_ticks_position(*self._args())
 
     def _set_ticks_position(self, position):
         """Put the ticks where *position* says (natively checked)."""
+        if self.__dict__.get("_switches_reset"):
+            # After a reset, set_tick_params records which sides were set.
+            return _held_axis.function(self, "set_ticks_position")(self, position)
         _axis.set_ticks_position(*self._args(), position)
         self._apply_to_held_ticks((False, True))
         self.stale = True
 
     def _tick_to(self, side):
         """Put the ticks and their labels (if shown) on *side*."""
+        if self.__dict__.get("_switches_reset"):
+            return _held_axis.function(self, f"tick_{side}")(self)
         _axis.tick_to(*self._args(), side)
         self._apply_to_held_ticks((False, True))
 
@@ -2824,10 +2845,11 @@ class Axis(DrawnWith, Artist):
     def _update_native_units(self, data):
         """Have pltrs (Rust), which converts dates and category names,
         take the units of *data*; whether *data* has units."""
-        from .axes._plotting._helpers import axis_values
+        from .axes._plotting._helpers import _is_unicode_array, axis_values
         values = axis_values(data)
         if isinstance(values, list):
-            self._kept_category_names(data)
+            if not _is_unicode_array(data):
+                self._kept_category_names(data)
             if self._category_units is not None:
                 self._follow_category_units(self._category_units)
         return _axis.update_units(*self._args(), values)
@@ -2886,18 +2908,20 @@ class Axis(DrawnWith, Artist):
     def convert_units(self, x):
         if munits._is_natively_supported(x):
             return x
-        if self.__dict__.get("_converter_cleared"):
-            # matplotlib's axis without a converter looks one up first.
+        if self.__dict__.get("_converter_cleared") or (
+                self._converter_is_explicit and self._given_converter is None):
+            # A cleared axis needs a new converter before it can convert x.
+            # An explicit None rejects a replacement.
             self._set_converter(munits.registry.get_converter(x))
-        if self._converter_is_explicit and self._given_converter is None:
-            # Explicitly none: matplotlib's axis looks one up, which the
-            # explicit setting refuses (and with none found, it converts
-            # nothing).
-            self._set_converter(munits.registry.get_converter(x))
-            return x
+            if self._given_converter is None:
+                return x
         from . import category
         converter = self._given_converter
         kind = None if converter is not None else _axis.converter_kind(*self._args())
+        if kind == "dates" and self._native_converter is not None:
+            # The axis already has a date converter. Use it without making
+            # a Python object for each date to check its type.
+            return self._converted(self._native_converter, x)
         if converter is None and kind is None:
             converter = munits.registry.get_converter(x)
             if converter is None:
@@ -2909,22 +2933,26 @@ class Axis(DrawnWith, Artist):
                     # matplotlib has not asked yet, stays without one.
                     return self._converted(converter, x)
                 self._set_converter(converter)
-            elif (isinstance(converter, category.StrCategoryConverter)
-                  and self.units is None):
-                self._set_converter(converter)
+            elif isinstance(converter, category.StrCategoryConverter):
+                if self.units is None:
+                    self._set_converter(converter)
+            else:
+                # A conversion can select the date converter before update_units.
+                self._native_converter = converter
         if self.units is None and isinstance(self.get_converter(), category.StrCategoryConverter):
             # Category names convert with the categories `update_units`
             # gives the axis: matplotlib's converter, set without them,
             # refuses them, whenever it is asked.
             return self._converted(self.get_converter(), x)
-        from .axes._plotting._helpers import _is_dates, axis_values, convert_units
+        from .axes._plotting._helpers import (
+            _is_dates, _is_unicode_array, axis_values, convert_units)
         if kind == "dates" and not _is_dates(np.asarray(x, dtype=object)):
             # The axis' date converter converts what it is given, as
             # matplotlib's does: text parses as dates, not category names,
             # and what is no date (None among numbers) fails.
             return self._converted(self.get_converter(), x)
-        if kind == "category" and (not _category_names(x)
-                                   or isinstance(axis_values(x), tuple)):
+        if kind == "category" and not _is_unicode_array(x) and (
+                not _category_names(x) or isinstance(axis_values(x), tuple)):
             # Nor does the category converter take dates for another
             # converter's, or anything else that is no category names.
             return self._converted(self.get_converter(), x)

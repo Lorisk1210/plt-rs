@@ -129,8 +129,10 @@ class UniformTriRefiner(TriRefiner):
                                   triinterpolator=triinterpolator)
             interp = triinterpolator
         subdiv = _refinements(subdiv)
+        # A cubic interpolator renumbers _z. Rust needs one value per
+        # original node because it applies the mesh mask itself.
         refined, refi_z = _tri.refine_field(
-            self._triangulation._native, np.asarray(interp._z, dtype=float),
+            self._triangulation._native, interp._native_z,
             interp._native_kind, subdiv)
         # A masked array, as matplotlib's interpolators return values.
         return (Triangulation._from_native(refined) if subdiv

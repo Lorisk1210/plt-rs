@@ -267,12 +267,24 @@ class TightLayoutEngine(LayoutEngine):
         """
         # What matplotlib's computes with first (pltrs (Rust) measures with
         # the figure's renderer itself).
-        fig._get_renderer()
-        if _layout_checks.check_tight(fig, self._params):
+        renderer = fig._get_renderer()
+        if not _layout_checks.check_tight(fig, self._params):
+            return
+        rect = self._params["rect"]
+        if rect is not None and all(side is not None for side in rect):
             return self._execute_native(fig)
+        # Only the native parameter fitter accepts unspecified sides.
+        axes = fig.axes
+        params = get_tight_layout_figure(
+            fig, axes, get_subplotspec_list(axes), renderer,
+            **dict(self._params, rect=None if rect is None else tuple(rect)))
+        if params:
+            fig.subplots_adjust(**params)
 
     def _held_natively(self):
-        return _layout_checks.holds_tight(self._params)
+        # A list or array can change between draws without a call to set().
+        return (isinstance(self._params["rect"], tuple)
+                and _layout_checks.holds_tight(self._params))
 
     def _native_spec(self):
         """The engine as pltrs (Rust) takes it."""
@@ -365,7 +377,8 @@ class ConstrainedLayoutEngine(LayoutEngine):
         return self._execute_native(fig)
 
     def _held_natively(self):
-        return _layout_checks.holds_constrained(self._params)
+        return (isinstance(self._params["rect"], tuple)
+                and _layout_checks.holds_constrained(self._params))
 
     def _lays_out_kept_grids(self, fig):
         return _layout_checks.grids_kept(fig)

@@ -84,6 +84,85 @@ fn paths_write_changed_properties_only() {
 }
 
 #[test]
+fn collections_apply_the_clip_inside_each_gsave() {
+    let mut r = renderer(true);
+    let mut gc = GraphicsContext {
+        clip_rect: Some(Bbox::from_bounds(1.0, 2.0, 3.0, 4.0)),
+        clip_path: Some(ClipPath::new(square(), Affine2D::IDENTITY)),
+        ..GraphicsContext::default()
+    };
+    let skipped = Point::new(f64::NAN, 0.0);
+    let mut collection = PathCollection {
+        paths: &[square()],
+        offsets: &[skipped; 3],
+        facecolors: &[Rgba::BLACK, Rgba::WHITE],
+        ..PathCollection::default()
+    };
+    r.draw_path_collection(&gc, &collection);
+    assert!(!r.take_body().contains("clip"));
+
+    let offsets = [skipped, Point::new(1.0, 2.0), Point::new(3.0, 4.0)];
+    collection.offsets = &offsets;
+    r.draw_path_collection(&gc, &collection);
+    let ps = r.take_body();
+    assert!(ps.contains("gsave\n/c0 {"));
+    assert!(ps.contains("} bind def\n1 2 3 4 rectclip\nc0\n1 2 p1_0\n"));
+    assert!(ps.contains("grestore\ngsave\n1 2 3 4 rectclip\nc0\n3 4 p1_0\n"));
+
+    gc.clip_rect = None;
+    gc.clip_path = Some(ClipPath::new(square(), Affine2D::translation(5.0, 6.0)));
+    collection.offsets = &offsets[1..];
+    r.draw_path_collection(&gc, &collection);
+    let inline = r.take_body();
+    assert!(inline.contains("gsave\n/c1 {\n5 6 m\n"));
+    assert_eq!(inline.matches("\nc1\n").count(), 2);
+    assert!(!inline.contains("rectclip"));
+
+    gc.clip_path = Some(ClipPath::new(Path::default(), Affine2D::IDENTITY));
+    r.draw_path_collection(&gc, &collection);
+    let empty = r.take_body();
+    assert!(empty.contains("/c2 {\n\nclip\nnewpath\n} bind def"));
+    assert_eq!(empty.matches("\nc2\n").count(), 2);
+}
+
+#[test]
+fn collections_keep_nonfinite_clip_rules() {
+    let mut r = renderer(true);
+    let collection = PathCollection {
+        paths: &[square()],
+        offsets: &[Point::ORIGIN; 3],
+        facecolors: &[Rgba::BLACK],
+        ..PathCollection::default()
+    };
+    let mut gc = GraphicsContext {
+        clip_rect: Some(Bbox::from_bounds(1.0, 2.0, 3.0, 4.0)),
+        clip_path: Some(ClipPath::new(
+            Path::polyline(vec![Point::new(f64::INFINITY, 0.0)]),
+            Affine2D::IDENTITY,
+        )),
+        ..GraphicsContext::default()
+    };
+    r.draw_path_collection(&gc, &collection);
+    assert_eq!(
+        r.take_body()
+            .matches("gsave\n1 2 3 4 rectclip\n0 0 p0_0")
+            .count(),
+        3
+    );
+
+    gc.clip_path = Some(ClipPath::new(
+        square(),
+        Affine2D::translation(f64::NAN, 0.0),
+    ));
+    r.draw_path_collection(&gc, &collection);
+    let ps = r.take_body();
+    for i in 0..3 {
+        assert!(ps.contains(&format!("gsave\n/c{i} {{")));
+        assert!(ps.contains(&format!("rectclip\nc{i}\n0 0 p1_0")));
+    }
+}
+
+#[test]
 fn markers_are_procedures() {
     let mut r = renderer(true);
     let positions = Path::polyline(vec![Point::new(1.5, 2.0), Point::new(3.0, 4.0)]);
@@ -130,6 +209,57 @@ fn text_embeds_type3_fonts() {
         "/DejaVuSans-0 10.000 selectfont\ngsave\n\n65.8874 23.4183 translate\n0 rotate\n\
          0 0 m /one glyphshow\n6.35938 0 m /period glyphshow\n9.53125 0 m /zero glyphshow\ngrestore\n"
     ));
+}
+
+fn layout(text: &str, family: &str) -> TextRun {
+    TextEngine::global()
+        .layout_line(text, &FontRequest::new(FontQuery::families([family])), 72.0)
+        .expect("bundled font")
+}
+
+#[test]
+fn glyph_names_are_local_to_each_font() {
+    let sans = layout("Λ", "DejaVu Sans");
+    let serif = layout("θ", "DejaVu Serif");
+    assert_eq!(sans.glyphs[0].glyph, serif.glyphs[0].glyph);
+    let mut r = renderer(true);
+    for run in [&sans, &serif, &sans] {
+        r.draw_text(&GraphicsContext::default(), run, Point::new(0.0, 0.0), 0.0);
+    }
+    let ps = document(r).text;
+    assert_eq!(ps.matches("/Lambda glyphshow").count(), 2);
+    assert_eq!(ps.matches("/theta glyphshow").count(), 1);
+}
+
+#[test]
+fn one_glyph_can_belong_to_two_subsets() {
+    let mut r = renderer(true);
+    // Give each spelling of the fi ligature its own subset.
+    r.tracker = CharacterTracker::new(1);
+    for text in ["fi", "\u{fb01}", "fi"] {
+        let run = layout(text, "DejaVu Sans");
+        r.draw_text(&GraphicsContext::default(), &run, Point::new(0.0, 0.0), 0.0);
+    }
+    let ps = document(r).text;
+    assert_eq!(ps.matches("/Encoding [/fi] def").count(), 2);
+    assert_eq!(ps.matches("/DejaVuSans-1 10.000 selectfont").count(), 2);
+    assert_eq!(ps.matches("/DejaVuSans-2 10.000 selectfont").count(), 1);
+    assert_eq!(ps.matches("/fi glyphshow").count(), 3);
+}
+
+#[test]
+fn glyphs_of_two_subsets_keep_their_names() {
+    let mut r = renderer(true);
+    let first_subset: String = ('\u{100}'..='\u{1ff}').collect();
+    for text in [first_subset.as_str(), "★"].repeat(2) {
+        let run = layout(text, "DejaVu Sans");
+        r.draw_text(&GraphicsContext::default(), &run, Point::new(0.0, 0.0), 0.0);
+    }
+    let ps = document(r).text;
+    assert_eq!(ps.matches("/DejaVuSans-1 10.000 selectfont").count(), 2);
+    assert_eq!(ps.matches("/DejaVuSans-2 10.000 selectfont").count(), 2);
+    assert_eq!(ps.matches("/Amacron glyphshow").count(), 2);
+    assert_eq!(ps.matches("/uni2605 glyphshow").count(), 2);
 }
 
 #[test]

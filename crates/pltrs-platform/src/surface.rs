@@ -11,7 +11,7 @@
 //! [`Frame`]).
 
 use crate::error::Error;
-use crate::frame::{Frame, OwnedFrame, rgba_len};
+use crate::frame::{Frame, OwnedFrame, filled_pixels};
 use crate::geometry::{PhysicalRect, PhysicalSize};
 
 /// Bytes per pixel of a surface.
@@ -53,12 +53,7 @@ impl Surface {
     /// An opaque black surface of `size`.
     pub(crate) fn new(size: PhysicalSize, order: ChannelOrder) -> Result<Self, Error> {
         let black = order.opaque([0, 0, 0, 0]);
-        let pixels = black
-            .iter()
-            .copied()
-            .cycle()
-            .take(rgba_len(size)?)
-            .collect();
+        let pixels = filled_pixels(size, black)?;
         Ok(Self {
             order,
             size,

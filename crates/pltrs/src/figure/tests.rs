@@ -111,6 +111,25 @@ fn removed_axes_disappear_from_figure() {
 }
 
 #[test]
+fn axes_stack_checks_the_figure_and_the_parent_frame() {
+    let fig = Figure::new();
+    let ax = fig.subplot();
+    let other = Figure::new().subplot();
+    assert_eq!(ax.id(), other.id());
+    assert!(fig.in_axes_stack(&ax));
+    assert!(!fig.in_axes_stack(&other));
+    assert!(!fig.in_axes_stack(&ax.inset_axes([0.1, 0.1, 0.5, 0.5])));
+
+    let deep = fig.subplot_3d();
+    let plane = deep.projection_plane();
+    assert!(fig.in_axes_stack(&plane));
+    deep.remove();
+    assert!(!fig.in_axes_stack(&plane));
+    fig.attach(&deep).unwrap();
+    assert!(fig.in_axes_stack(&plane));
+}
+
+#[test]
 fn hidden_artists_are_not_drawn() {
     let fig = Figure::new();
     fig.add_axes([0.1, 0.1, 0.8, 0.8])

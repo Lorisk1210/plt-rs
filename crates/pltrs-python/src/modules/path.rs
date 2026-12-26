@@ -7,7 +7,7 @@
 //! goes back as `(vertices, codes)` arrays, `codes` `None` for a polyline.
 
 use pltrs_core::hatch::pattern_path;
-use pltrs_core::path::convert::{CleanupOptions, SimplifySettings, SketchParams, SnapMode};
+use pltrs_core::path::convert::{CleanupOptions, SketchParams, SnapMode};
 use pltrs_core::path::convert::{StringCodes, StringOptions};
 use pltrs_core::path::{CollectionError, CollectionGeometry, PolygonOptions};
 use pltrs_core::{Affine2D, Bbox, Path, PathCode, PathError, Point};
@@ -43,10 +43,23 @@ pub(super) type PathArrays = (NdArray, Option<NdArray<u8>>);
 /// matplotlib's `STOP` code, which ends the paths `cleanup_path` returns.
 const STOP: u8 = 0;
 
-/// A matplotlib `Path` read from Python, with its simplification settings.
+/// A matplotlib `Path` read from Python, with its simplification settings:
+/// its `simplify_threshold` and `should_simplify`, which a program can set
+/// for any path.
 pub(super) struct PyPath {
     pub(super) path: Path,
-    simplify: SimplifySettings,
+    threshold: f64,
+    should_simplify: bool,
+}
+
+impl PyPath {
+    /// The threshold to simplify the path with for the argument
+    /// `simplify`, where `None` follows its `should_simplify`.
+    fn simplification(&self, simplify: Option<bool>) -> Option<f64> {
+        simplify
+            .unwrap_or(self.should_simplify)
+            .then_some(self.threshold)
+    }
 }
 
 impl FromPy<'_> for PyPath {
@@ -55,13 +68,12 @@ impl FromPy<'_> for PyPath {
     fn from_py(object: &Bound<'_>) -> PyResult<Self> {
         let vertices: NdArray = object.getattr("vertices")?.extract()?;
         let codes: Option<NdArray<u8>> = object.getattr("codes")?.extract()?;
-        let simplify = SimplifySettings {
-            enabled: object.getattr("should_simplify")?.extract()?,
-            threshold: object.getattr("simplify_threshold")?.extract()?,
-        };
+        let should_simplify = object.getattr("should_simplify")?.extract()?;
+        let threshold = object.getattr("simplify_threshold")?.extract()?;
         Ok(Self {
             path: path(&vertices, codes.as_ref())?,
-            simplify,
+            threshold,
+            should_simplify,
         })
     }
 }
@@ -147,12 +159,7 @@ fn clip_rect(clip: Option<(f64, f64, f64, f64)>) -> Option<Bbox> {
 fn cleanup_path(py_path: PyPath, trans: Option<NdArray>, options: Owned) -> PyResult<PathArrays> {
     let options = Python::with_gil(|py| -> PyResult<CleanupOptions> {
         let options = options.bind(py);
-        let simplify: Option<bool> = dict_value(&options, "simplify")?;
-        let simplify = match simplify {
-            None => py_path.simplify.for_path(&py_path.path),
-            Some(true) => Some(py_path.simplify.threshold),
-            Some(false) => None,
-        };
+        let simplify = py_path.simplification(dict_value(&options, "simplify")?);
         Ok(CleanupOptions {
             transform: transform(trans.as_ref())?.unwrap_or_default(),
             remove_nans: dict_value(&options, "remove_nans")?,
@@ -238,7 +245,7 @@ fn convert_path_to_polygons(
         width,
         height,
         closed_only,
-        simplify: py_path.simplify,
+        simplify: py_path.simplification(None),
     };
     polygon_arrays(py_path.path.to_polygons(&options))
 }
@@ -344,15 +351,10 @@ fn convert_to_string(
             "convert_to_string needs five command tokens",
         ));
     };
-    let simplify = match simplify {
-        None => py_path.simplify.for_path(&py_path.path),
-        Some(true) => Some(py_path.simplify.threshold),
-        Some(false) => None,
-    };
     let options = StringOptions {
         transform: transform(trans.as_ref())?.unwrap_or_default(),
         clip: clip_rect(clip),
-        simplify,
+        simplify: py_path.simplification(simplify),
         sketch: sketch(sketch_params),
         precision,
         codes: StringCodes {

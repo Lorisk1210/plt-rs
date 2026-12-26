@@ -168,6 +168,80 @@ fn markers_are_defined_once() {
 }
 
 #[test]
+fn collection_clips_only_the_items_it_draws() {
+    let mut r = renderer();
+    let skipped = Point::new(f64::NAN, 1.0);
+    let mut collection = PathCollection {
+        paths: &[Path::unit_circle()],
+        offsets: &[skipped, skipped],
+        facecolors: &[Rgba::WHITE, Rgba::BLACK],
+        urls: &[Some("one".to_owned()), None],
+        ..PathCollection::default()
+    };
+    let mut gc = GraphicsContext {
+        clip_rect: Some(Bbox::UNIT),
+        ..GraphicsContext::default()
+    };
+    r.draw_path_collection(&gc, &collection);
+    gc.clip_path = Some(ClipPath::new(square(), Affine2D::IDENTITY));
+    let offsets = [Point::ORIGIN, Point::new(1.0, 2.0)];
+    collection.offsets = &offsets;
+    r.draw_path_collection(&gc, &collection);
+    let svg = r.finish().expect("document");
+    assert!(!svg.contains("<rect "));
+    assert_eq!(svg.matches("<clipPath ").count(), 1);
+    let (linked, unlinked) = svg.split_once("</a>").expect("first item has a link");
+    for part in [linked, unlinked] {
+        assert_eq!(part.matches("<g clip-path=").count(), 1);
+        assert_eq!(part.matches("<use ").count(), 1);
+    }
+}
+
+#[test]
+fn collection_clip_definitions_match_individual_paths() {
+    fn clips(svg: &str) -> &str {
+        svg.find("<clipPath ").map_or("", |start| &svg[start..])
+    }
+
+    let invalid = Path::polyline(vec![Point::new(f64::NAN, 0.0)]);
+    let shifted = |x| ClipPath::new(square(), Affine2D::translation(x, 0.0));
+    for (clip_path, clip_rect) in [
+        (Some(shifted(f64::NAN)), None),
+        (Some(shifted(f64::INFINITY)), None),
+        (None, Some(Bbox::NULL)),
+        (
+            Some(ClipPath::new(invalid, Affine2D::IDENTITY)),
+            Some(Bbox::UNIT),
+        ),
+        (
+            Some(ClipPath::new(Path::default(), Affine2D::IDENTITY)),
+            Some(Bbox::UNIT),
+        ),
+    ] {
+        let gc = GraphicsContext {
+            clip_rect,
+            clip_path,
+            ..GraphicsContext::default()
+        };
+        let collection = PathCollection {
+            paths: &[Path::unit_circle()],
+            offsets: &[Point::ORIGIN, Point::new(1.0, 2.0)],
+            facecolors: &[Rgba::WHITE],
+            ..PathCollection::default()
+        };
+        let mut batch = renderer();
+        batch.draw_path_collection(&gc, &collection);
+        let mut single = renderer();
+        for item in collection.items(&gc) {
+            single.draw_path(&item.gc, item.path, &item.transform, item.fill);
+        }
+        let svg = batch.finish().expect("collection");
+        assert_eq!(svg.matches("<use ").count(), 2);
+        assert_eq!(clips(&svg), clips(&single.finish().expect("paths")));
+    }
+}
+
+#[test]
 fn images_go_beside_the_document_when_not_inline() {
     let options = SvgOptions {
         hashsalt: Some("plt-rs".into()),

@@ -14,7 +14,7 @@ use super::RasterRenderer;
 use super::condition::{Conditioning, cached_mask, mpl_round, sketch_params, snap_mode};
 use crate::collection::{ItemCycle, PathCollection};
 use crate::filter::FilterFn;
-use crate::gc::GraphicsContext;
+use crate::gc::{GraphicsContext, Hatch};
 use crate::image::RgbaImage;
 use crate::quad_mesh::QuadMesh;
 use crate::renderer::{Renderer, draw_text_as_path};
@@ -46,19 +46,8 @@ impl RasterRenderer {
                     .fill_path(&mut self.pixmap, path, face, FillRule::NonZero, aa, &clip);
             self.record(result);
         }
-        if let Some(tile) = self.hatch_tile(gc) {
-            let clip = Clip {
-                rect,
-                mask: cached_mask(self.clip_cache.as_ref(), masked),
-            };
-            let result = self.painter.fill_path_with_pattern(
-                &mut self.pixmap,
-                path,
-                &tile,
-                FillRule::NonZero,
-                &clip,
-            );
-            self.record(result);
+        if let Some(spec) = &gc.hatch {
+            self.draw_hatch(spec, path, rect, masked);
         }
         if gc.linewidth != 0.0 {
             let style = self.stroke_style(gc);
@@ -78,10 +67,52 @@ impl RasterRenderer {
         }
     }
 
-    /// The hatch tile of `gc`: matplotlib's hatch path (density 6) scaled
+    fn draw_hatch(&mut self, spec: &Hatch, path: &Path, rect: Option<ClipBox>, masked: bool) {
+        let mut fresh = None;
+        let tile = if let Some((_, tile)) = self.hatch_tiles.iter().find(|(key, _)| key == spec) {
+            tile
+        } else {
+            let Some(tile) = self.hatch_tile(spec) else {
+                return;
+            };
+            fresh.insert(tile)
+        };
+        let clip = Clip {
+            rect,
+            mask: cached_mask(self.clip_cache.as_ref(), masked),
+        };
+        let result = self.painter.fill_path_with_pattern(
+            &mut self.pixmap,
+            path,
+            tile,
+            FillRule::NonZero,
+            &clip,
+        );
+        self.record(result);
+
+        // Collections can alternate hatch colors. Keep two tiles of at most
+        // 2 MiB each, enough for a 600 dpi tile and its pattern.
+        if let Some(tile) = fresh
+            && tile.data().len() + spec.pattern.len() <= 2 * 1024 * 1024
+        {
+            if self.hatch_tiles.len() == 2 {
+                self.hatch_tiles.remove(0);
+            }
+            self.hatch_tiles.push((spec.clone(), tile));
+        }
+    }
+
+    // A tile covers one square inch and can exceed the canvas size.
+    // Between draws, limit each of the two entries to half the canvas buffer.
+    fn trim_hatch_tiles(&mut self) {
+        let limit = self.pixmap.data().len() / 2;
+        self.hatch_tiles
+            .retain(|(key, tile)| tile.data().len() + key.pattern.len() <= limit);
+    }
+
+    /// The hatch tile of `spec`: matplotlib's hatch path (density 6) scaled
     /// to an `int(dpi)`-pixel tile, filled and stroked with square caps.
-    fn hatch_tile(&mut self, gc: &GraphicsContext) -> Option<Pixmap> {
-        let spec = gc.hatch.as_ref()?;
+    fn hatch_tile(&mut self, spec: &Hatch) -> Option<Pixmap> {
         let unit = hatch::pattern_path(&spec.pattern, hatch::DEFAULT_DENSITY).ok()?;
         if unit.is_empty() {
             return None;
@@ -259,6 +290,9 @@ impl Renderer for RasterRenderer {
             };
             let face = item.fill.map(|c| item.gc.fill_color(c));
             self.draw_conditioned(&item.gc, path, face, rect, masked);
+        }
+        if gc.hatch.is_some() {
+            self.trim_hatch_tiles();
         }
         self.conditioned = conditioned;
         self.flattened = flattened;
@@ -450,6 +484,9 @@ impl RasterRenderer {
             &mut conditioned,
         );
         self.draw_conditioned(gc, &conditioned, face, rect, masked);
+        if gc.hatch.is_some() {
+            self.trim_hatch_tiles();
+        }
         self.conditioned = conditioned;
     }
 }

@@ -370,7 +370,7 @@ mod tests {
             ..ViolinStats::default()
         };
         let parts = ax.violin(&[stats], ViolinDrawOptions::default()).unwrap();
-        assert!(parts.bodies[0].paths().is_empty());
+        assert_eq!(parts.bodies[0].paths().len(), 0);
         assert_eq!(parts.cbars.unwrap().paths().len(), 1);
     }
 

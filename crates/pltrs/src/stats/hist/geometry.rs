@@ -2,7 +2,7 @@
 
 use pltrs_core::Point;
 
-use super::HistOptions;
+use super::{HistBottom, HistOptions};
 
 /// How `Axes.hist` draws each dataset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,18 +110,23 @@ fn bars(tops: &[Vec<f64>], edges: &[f64], opts: &HistOptions<'_>) -> Vec<HistBar
             HistAlign::Right => *b += t,
         }
     }
-    let mut bases: Vec<f64> = (0..totwidth.len()).map(|i| opts.bottom.at(i)).collect();
+    let mut bases: Vec<f64> = match &opts.bottom {
+        HistBottom::PerBin(values) if totwidth.len() == 1 => values.clone(),
+        _ => (0..totwidth.len()).map(|i| opts.bottom.at(i)).collect(),
+    };
     let mut groups = Vec::with_capacity(tops.len());
     for top in tops {
-        let lengths = top
-            .iter()
+        // A single bar repeats at the same position for each baseline.
+        let bins = (0..bases.len()).map(|i| if top.len() == 1 { 0 } else { i });
+        let lengths = bins
+            .clone()
             .zip(&bases)
-            .map(|(&t, &b)| if stacked { t - b } else { t })
+            .map(|(i, &b)| if stacked { top[i] - b } else { top[i] })
             .collect();
         groups.push(HistBars {
-            positions: edges.iter().zip(&boffset).map(|(e, b)| e + b).collect(),
+            positions: bins.clone().map(|i| edges[i] + boffset[i]).collect(),
             lengths,
-            thickness: thickness.clone(),
+            thickness: bins.map(|i| thickness[i]).collect(),
             bases: bases.clone(),
         });
         if stacked {
@@ -206,7 +211,6 @@ fn mirror(values: &mut [f64], half: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::HistBottom;
 
     fn layout(histtype: HistType) -> HistOptions<'static> {
         HistOptions {

@@ -4,7 +4,6 @@
 use pltrs_core::{Path, Point};
 
 use super::broadcast::{broadcast, common_length};
-use super::children::DataUpdate;
 use super::{Axes, DataLimits, PlotError};
 use crate::artist::{Artist, ArtistHandle};
 use crate::collections::{
@@ -110,17 +109,11 @@ impl Axes {
         let geometry = FillGeometry::new(orientation, (options.step, options.interpolate), curves);
         let mut collection = geometry.collection(curves);
         props.apply(&mut collection);
-        let transform = collection
+        collection
             .base_mut()
             .transform
             .get_or_insert_with(|| self.trans_data());
-        // Only the directions that are data values extend the data limits
-        // (matplotlib's `_update_collection_limits`).
-        let update = DataUpdate {
-            update: transform.data_directions(self.id()),
-            ..DataUpdate::limits(geometry.filled)
-        };
-        Collection::from_raw(self.adopt_collection(collection, &update))
+        Collection::from_raw(self.adopt_measured_collection(collection))
     }
 }
 
@@ -475,6 +468,32 @@ mod tests {
                 .err(),
             Some(PlotError::NotFillBetween)
         );
+    }
+
+    #[test]
+    fn fill_limits_follow_the_transform_before_data_coordinates() {
+        use crate::figure::Figure;
+        use crate::transforms::{Affine2D, Transform};
+
+        let ax = Figure::new().subplot();
+        let affine = Affine2D::scaling(1.25, 2.0).translate(3.0, 4.0);
+        let transform = Transform::Affine(affine).then(ax.trans_data());
+        let options = FillBetweenOptions {
+            props: CollectionProps::default().transform(transform),
+            ..FillBetweenOptions::default()
+        };
+        let fill = ax
+            .fill_between([1.0, 2.0], [3.0, 5.0], [0.0], options)
+            .unwrap();
+        let limits = ax.data_lim();
+        assert_eq!(limits.bbox.p0, Point::new(4.25, 4.0));
+        assert_eq!(limits.bbox.p1, Point::new(5.5, 14.0));
+        assert_eq!(
+            fill.fill_between_limits().unwrap().bbox.p0,
+            Point::new(1.0, 0.0)
+        );
+        ax.relim(false);
+        assert_eq!(ax.data_lim(), limits);
     }
 
     #[test]

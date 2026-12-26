@@ -22,6 +22,7 @@ use crate::events::{CallbackRegistry, CursorShape, LockOwner, PickedAxes, TimerR
 use crate::gridspec::{GridSpecError, SubplotOverrides, SubplotParams};
 use crate::gui::tools::ToolRegistry;
 use crate::layout::LayoutState;
+use crate::mplot3d::Axes3DState;
 use crate::ticker::AxisName;
 use crate::transforms::{ResolvedTransform, TransformContext, unit_to_bbox};
 
@@ -64,9 +65,10 @@ pub(crate) struct FigureState {
     pub(crate) across: SharesAcross,
     /// The layout engine and what it needs to know.
     pub(crate) layout: LayoutState,
-    /// The axes `gca` returns: the last added or made current
-    /// (matplotlib's `_axstack` order).
-    pub(crate) current_axes: Option<ArtistId>,
+    /// The axes in the order they were added or made current: `gca`
+    /// returns the last one that is still in the figure (matplotlib's
+    /// `_axstack` order). A 3-D axes stands here as its projection plane.
+    pub(crate) current_axes: Vec<ArtistId>,
     /// The callbacks of axes limit changes (`Axes::on_limits_changed`).
     pub(crate) limit_callbacks: LimitCallbacks,
     /// The callbacks connected with `Figure::connect`.
@@ -166,6 +168,27 @@ pub(crate) enum Painting {
 }
 
 impl FigureState {
+    /// Puts the axes `id` last in the order of the current axes, and drops
+    /// the axes that no longer exist from it.
+    pub(crate) fn make_current(&mut self, id: ArtistId) {
+        let mut order = std::mem::take(&mut self.current_axes);
+        order.retain(|&other| other != id && self.artist(other).is_some());
+        order.push(id);
+        self.current_axes = order;
+    }
+
+    /// The figure frame the axes `id` is placed on, for a projection plane
+    /// the frame of its 3-D axes; `None` for a removed axes and for one
+    /// placed on another axes.
+    pub(crate) fn frame_of_axes(&self, id: ArtistId) -> Option<ArtistId> {
+        let parent = self.artist(id)?.base().parent?;
+        let frame = match self.artist_as::<Axes3DState>(parent) {
+            Some(axes) => axes.base().parent?,
+            None => parent,
+        };
+        self.artist_as::<FigureFrame>(frame).map(|_| frame)
+    }
+
     /// The subplot parameters of figure frame `frame`.
     pub(crate) fn subplot_params_of(&self, frame: ArtistId) -> Option<SubplotParams> {
         self.store
@@ -242,7 +265,7 @@ impl FigureState {
             shared: ShareGroups::default(),
             across: SharesAcross::default(),
             layout: LayoutState::from_rc(&rc),
-            current_axes: None,
+            current_axes: Vec::new(),
             limit_callbacks: LimitCallbacks::default(),
             callbacks: CallbackRegistry::default(),
             timers: TimerRegistry::default(),
@@ -298,7 +321,7 @@ impl FigureState {
             shared: ShareGroups::default(),
             across: SharesAcross::default(),
             layout: LayoutState::default(),
-            current_axes: None,
+            current_axes: Vec::new(),
             limit_callbacks: LimitCallbacks::default(),
             callbacks: CallbackRegistry::default(),
             timers: TimerRegistry::default(),

@@ -18,8 +18,6 @@ import pytest
 import pltrs
 import pltrs.pyplot as plt
 from pltrs import projections, tri
-from pltrs.figure import Figure
-from pltrs.patches import Rectangle
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
@@ -82,7 +80,7 @@ def test_rcparams_reads_follow_changes():
 ])
 def test_figure_facecolor_keeps_the_patch_component_types(color):
     with pltrs.rc_context({"figure.facecolor": color}):
-        fig = Figure()
+        fig = pltrs.figure.Figure()
         face = fig.get_facecolor()
         assert "_patch" not in vars(fig)
         expected = pltrs.colors.to_rgba(color)
@@ -91,7 +89,7 @@ def test_figure_facecolor_keeps_the_patch_component_types(color):
 
 
 def test_figure_facecolor_follows_changes_to_the_figure_and_patch():
-    fig = Figure()
+    fig = pltrs.figure.Figure()
     with pltrs.rc_context({"figure.facecolor": "red"}):
         assert fig.get_facecolor() == (1, 1, 1, 1)
     fig.set_facecolor("blue")
@@ -103,19 +101,19 @@ def test_figure_facecolor_follows_changes_to_the_figure_and_patch():
 
 
 def test_figure_facecolor_calls_the_programs_patch():
-    class Background(Rectangle):
+    class Background(pltrs.patches.Rectangle):
         def get_facecolor(self):
             return (0.25, 0.5, 0.75, 1)
 
     background = Background((0, 0), 1, 1)
 
-    class WithBackground(Figure):
+    class WithBackground(pltrs.figure.Figure):
         @property
         def patch(self):
             return background
 
     assert WithBackground().get_facecolor() == background.get_facecolor()
-    fig = Figure()
+    fig = pltrs.figure.Figure()
     fig.patch = background
     assert fig.get_facecolor() == background.get_facecolor()
 

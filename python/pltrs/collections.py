@@ -170,6 +170,14 @@ def _drawn_linewidths(widths):
     np.asarray(widths, dtype=float)
 
 
+def _style_array(values, dtype):
+    """Take a snapshot of the widths or flags, even if a draw delays the native call."""
+    if type(values) is np.ndarray and values.ndim == 1 and values.dtype == dtype:
+        return values.copy()
+    # Keep scalar conversions for subclasses, masks and rows of a matrix.
+    return np.asarray([dtype(value) for value in values], dtype=dtype)
+
+
 def _refuse_rank(array):
     """Raise what matplotlib's collections raise for a value *array* of
     more than one dimension (but meshes) when they map it to colours."""
@@ -1094,7 +1102,7 @@ class Collection(mcolorizer.ColorizingArtist):
     def _take_linewidth(self, widths):
         """Hand pltrs (Rust) the line *widths* handed out, which the program
         changed in place."""
-        _collections.set_linewidths(self._native, [float(width) for width in widths])
+        _collections.set_linewidths(self._native, _style_array(widths, float))
 
     def set_linewidth(self, lw):
         """
@@ -1128,12 +1136,12 @@ class Collection(mcolorizer.ColorizingArtist):
             _unusable.keep(self, "linewidth", bcast, functools.partial(
                 _collection_draw_checks.linewidths, self), measured=False)
             with contextlib.suppress(ValueError):
-                _collections.set_linewidths(self._native, [float(w) for w in lw])
+                _collections.set_linewidths(self._native, _style_array(lw, float))
             return
         # Masked widths draw nothing, as NaN ones (and read back masked).
         widths = lw.astype(float).filled(np.nan) if np.ma.isMaskedArray(lw) else lw
         try:
-            widths = [float(w) for w in widths]
+            widths = _style_array(widths, float)
         except (TypeError, ValueError):
             # matplotlib keeps them, and its renderers fail to take them.
             _values.keep(self, "linewidth", lw)
@@ -1141,7 +1149,7 @@ class Collection(mcolorizer.ColorizingArtist):
             return
         _collections.set_linewidths(self._native, widths)
         _values.remember(self, "linewidth", lw)
-        if widths:
+        if len(widths):
             _unusable.drop(self, "linewidth")
         else:
             # matplotlib's PDF renderer fails on no widths (see
@@ -1295,8 +1303,7 @@ class Collection(mcolorizer.ColorizingArtist):
         """
         if aa is None:
             aa = _rcParams()['patch.antialiased']
-        _collections.set_antialiaseds(
-            self._native, [bool(a) for a in np.atleast_1d(aa)])
+        _collections.set_antialiaseds(self._native, _style_array(np.atleast_1d(aa), bool))
         if _OWN in self.__dict__:
             _own_state.drop(self, "antialiaseds")
 

@@ -3,7 +3,7 @@
 //!
 //! Colours cross as the Python side normalises them, as matplotlib keeps
 //! them: `(N, 4)` RGBA arrays, `None` for the default, and the edge
-//! colour `"face"`. Widths and line styles cross as lists.
+//! colour `"face"`. Widths and antialiasing flags arrive as vectors.
 
 use pltrs::artist::{ArtistHandle, RawHandle, TypedHandle};
 use pltrs::collections::{
@@ -134,8 +134,8 @@ fn set_hatchcolors(collection: Collection, colors: Owned) -> PyResult<()> {
 }
 
 /// Sets the edge widths in points.
-fn set_linewidths(collection: Collection, widths: Vec<f64>) -> PyResult<()> {
-    collection.set_linewidths(widths);
+fn set_linewidths(collection: Collection, widths: NdArray) -> PyResult<()> {
+    collection.set_linewidths(widths.into_vec()?);
     Ok(())
 }
 
@@ -148,8 +148,8 @@ fn set_linestyles(collection: Collection, styles: Vec<PyLineStyle>) -> PyResult<
 }
 
 /// Sets per-item antialiasing.
-fn set_antialiaseds(collection: Collection, antialiased: Vec<bool>) -> PyResult<()> {
-    collection.set_antialiased(antialiased);
+fn set_antialiaseds(collection: Collection, antialiased: NdArray<bool>) -> PyResult<()> {
+    collection.set_antialiased(antialiased.into_vec()?);
     Ok(())
 }
 

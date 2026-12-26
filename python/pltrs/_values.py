@@ -197,7 +197,7 @@ def prop_cycle(axes):
     ``axes.prop_cycle``'s."""
     from . import rcParams
     cycle = (None if axes is None else axes.__dict__.get("_given_values", {}).get("prop_cycle"))
-    return rcParams['axes.prop_cycle'] if cycle is None else cycle
+    return rcParams._get("axes.prop_cycle") if cycle is None else cycle
 
 
 def cycle_color(axes, native):

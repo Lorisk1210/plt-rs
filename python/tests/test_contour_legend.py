@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import pltrs.pyplot as plt
-from pltrs import _own_state
+from pltrs import _own_state, colors
 from pltrs.contour import QuadContourSet
 
 from test_smoke import close_figures  # noqa: F401
@@ -54,6 +54,72 @@ def test_legend_reads_overridden_linewidth_at_each_level():
     calls.clear()
     cs.legend_elements()
     assert calls == ["width"] * len(LEVELS)
+
+
+def test_legend_gets_widths_through_dynamic_attribute_lookup():
+    widths = iter([np.ones(len(LEVELS)), np.ones(1)])
+
+    class Contours(QuadContourSet):
+        def __getattribute__(self, name):
+            if name == "get_linewidths":
+                return lambda: next(widths)
+            return super().__getattribute__(name)
+
+    _, ax = plt.subplots()
+    cs = Contours(ax, Z, levels=LEVELS)
+    with pytest.raises(IndexError, match="index 1 is out of bounds"):
+        cs.legend_elements()
+
+
+def test_legend_does_not_inspect_a_callable_getter():
+    class Widths:
+        @property
+        def __code__(self):
+            pytest.fail("inspected the getter")
+
+        def __call__(self):
+            return np.ones(len(LEVELS))
+
+    _, ax = plt.subplots()
+    cs = ax.contour(Z, levels=LEVELS)
+    cs.get_linewidths = Widths()
+    assert len(cs.legend_elements()[0]) == len(LEVELS)
+
+
+def test_legend_sees_getter_replaced_during_color_mapping():
+    class Norm(colors.Normalize):
+        contours = None
+
+        def __call__(self, value, *args, **kwargs):
+            if self.contours is not None:
+                widths = iter([np.ones(len(LEVELS)), np.ones(1)])
+                self.contours.get_linewidths = lambda: next(widths)
+            return super().__call__(value, *args, **kwargs)
+
+    _, ax = plt.subplots()
+    norm = Norm()
+    cs = ax.contour(Z, levels=LEVELS, norm=norm)
+    norm.contours = cs
+    with pytest.raises(IndexError, match="index 1 is out of bounds"):
+        cs.legend_elements()
+
+
+def test_legend_sees_color_change_during_width_lookup():
+    class Widths(np.ndarray):
+        def __getitem__(self, index):
+            if index == 0 and self.change_color:
+                self.change_color = False
+                cs.set_edgecolor("red")
+            return super().__getitem__(index)
+
+    _, ax = plt.subplots()
+    cs = ax.contour(Z, levels=LEVELS)
+    widths = np.ones(len(LEVELS)).view(Widths)
+    widths.change_color = False
+    cs.set_linewidth(widths)
+    widths.change_color = True
+    with pytest.raises(IndexError, match="index 1 is out of bounds"):
+        cs.legend_elements()
 
 
 @pytest.mark.parametrize("filled", [False, True])

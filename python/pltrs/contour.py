@@ -1360,38 +1360,62 @@ class ContourSet(ContourLabeler, mcoll.Collection):
         return (level, np.int64(segment), np.int64(index), np.float64(xmin),
                 np.float64(ymin), np.float64(d2))
 
-    def _check_legend_styles(self):
+    def _can_reuse_legend_styles(self, filled, getters):
         from inspect import getattr_static
+        from types import FunctionType
         from ._program_classes import from_program
+        from .tri import TriContourSet
 
-        if self.filled:
-            count = len(self.get_paths())
-            getters = hooks = ("get_facecolor",)
-            # Hatched bands can call a custom color mapper on each read.
+        # A subclass can change a getter on each attribute lookup. A
+        # custom color mapping can change the styles during a color read.
+        if type(self) not in (ContourSet, QuadContourSet, TriContourSet):
+            return False
+        mapping = vars(self).get("_colorizer")
+        # These norms map values in Rust (colors/mapping.rs).
+        native_norms = (mcolors.Normalize, mcolors.NoNorm, mcolors.BoundaryNorm,
+                        mcolors.LogNorm, mcolors.SymLogNorm, mcolors.AsinhNorm,
+                        mcolors.PowerNorm, mcolors.TwoSlopeNorm, mcolors.CenteredNorm)
+        if (type(mapping) is not mcolorizer.Colorizer
+                or type(mapping.norm) not in native_norms
+                or type(mapping.cmap) not in (mcolors.ListedColormap,
+                                              mcolors.LinearSegmentedColormap)):
+            return False
+        if filled:
             hatches = vars(self).get("_hatches_given")
-            repeat = type(hatches) not in (list, tuple) or self._bands_hatched()
+            if type(hatches) not in (list, tuple) or any(h is not None for h in hatches):
+                return False
+        else:
+            # The plural getters call the singular ones. Edges can use faces.
+            getters += ("get_linewidth", "get_linestyle", "get_facecolor")
+
+        # Inspect only plain functions. A descriptor or a callable object
+        # can run program code when we read its attributes.
+        return all(type(getter) is FunctionType and not from_program(getter)
+                   for name in getters
+                   for getter in (getattr_static(self, name, None),
+                                  vars(mcoll.Collection).get(name)))
+
+    def _check_legend_styles(self):
+        filled = self.filled
+        if filled:
+            count = len(self.get_paths())
+            getters = ("get_facecolor",)
         else:
             count = len(self.levels)
             getters = ("get_edgecolor", "get_linewidths", "get_linestyles")
-            # The plural getters call the singular ones. Edges can use faces.
-            hooks = (*getters, "get_linewidth", "get_linestyle", "get_facecolor")
-            repeat = False
-
-        # A getter rebuilds the whole array. Read it once unless the
-        # program replaced a getter on the set or its base collection.
-        if count > 1 and not repeat:
-            repeat = any(from_program(getattr_static(owner, name, None))
-                         for name in hooks for owner in (self, mcoll.Collection))
+        reuse = count > 1 and self._can_reuse_legend_styles(filled, getters)
         # Index in matplotlib's order so a short array fails at the
         # first missing style, before we ask for the next one.
         styles = {}
         for idx in range(count):
             for name in getters:
-                if repeat:
+                if not reuse:
                     getattr(self, name)()[idx]
                     continue
                 if idx == 0:
                     styles[name] = getattr(self, name)()
+                    # Indexing an array subclass can change other styles.
+                    reuse = type(styles[name]) in (np.ndarray, list)
                 styles[name][idx]
 
     def legend_elements(self, variable_name='x', str_format=str):

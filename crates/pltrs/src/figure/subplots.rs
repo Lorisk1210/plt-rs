@@ -6,7 +6,7 @@ use std::rc::Rc;
 use pltrs_core::{Bbox, Point};
 use pltrs_text::HAlign;
 
-use super::{AxesRectError, Figure, FigureCell, axes_bounds};
+use super::{AxesRectError, Figure, FigureCell, FigureFrame, axes_bounds};
 use crate::artist::{Artist, ArtistHandle, ArtistId, RawHandle};
 use crate::axes::{Axes, AxesState, AxisName, share_free};
 use crate::fonts::FontProperties;
@@ -121,6 +121,21 @@ impl Figure {
     pub fn sca(&self, ax: &Axes) -> &Self {
         self.state.borrow_mut().current_axes = Some(ax.id());
         self
+    }
+
+    /// Whether `ax` is on the axes stack shared by the figure and its
+    /// subfigures. A 3-D axes uses its projection plane on the stack.
+    pub fn in_axes_stack(&self, ax: &Axes) -> bool {
+        if !self.contains_artist(ax) {
+            return false;
+        }
+        let id = crate::mplot3d::Axes3D::of_plane(ax).map_or(ax.id(), |host| host.id());
+        let state = self.state.borrow();
+        state
+            .store
+            .get(id)
+            .and_then(|axes| axes.base().parent)
+            .is_some_and(|parent| state.store.get_as::<FigureFrame>(parent).is_some())
     }
 
     /// Adds axes filling the default subplot area (`fig.add_subplot()`).

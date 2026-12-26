@@ -227,10 +227,13 @@ fn current_axes(figure: Figure) -> PyResult<Option<Axes>> {
     Ok(figure.current_axes())
 }
 
-/// Makes `axes` the current axes.
-fn sca(figure: Figure, axes: Axes) -> PyResult<()> {
+/// Makes `axes` current if it is on the figure's axes stack.
+fn sca(figure: Figure, axes: Axes) -> PyResult<bool> {
+    if !figure.in_axes_stack(&axes) {
+        return Ok(false);
+    }
     figure.sca(&axes);
-    Ok(())
+    Ok(true)
 }
 
 /// The figure's axes, in the order they were added.

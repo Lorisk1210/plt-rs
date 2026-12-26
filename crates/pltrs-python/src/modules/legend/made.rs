@@ -44,6 +44,11 @@ fn container_key(entry: Native<LegendHandle>) -> PyResult<Option<u32>> {
     Ok(entry.borrow().container_artist_id().map(ArtistId::index))
 }
 
+/// The label recorded by the axes, before any Python label changes.
+fn container_label(container: Native<Container>) -> PyResult<String> {
+    Ok(container.borrow().label().unwrap_or_default().to_owned())
+}
+
 /// Whether two handles with the same key show the same container.
 fn same_entry(left: Native<LegendHandle>, right: Native<LegendHandle>) -> PyResult<bool> {
     Ok(*left.borrow() == *right.borrow())
@@ -59,6 +64,7 @@ fn entry_artists(legend: Legend) -> PyResult<Vec<Vec<RawHandle>>> {
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("container_entry", container_entry)?;
     module.add("container_key", container_key)?;
+    module.add("container_label", container_label)?;
     module.add("same_entry", same_entry)?;
     module.add("entry_artists", entry_artists)
 }

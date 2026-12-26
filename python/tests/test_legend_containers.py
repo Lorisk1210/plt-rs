@@ -1,6 +1,7 @@
 """Automatic legend entries for containers on one or more axes."""
 
 import pltrs.pyplot as plt
+from pltrs.container import Container
 from pltrs.legend_handler import HandlerPatch, update_from_first_child
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
@@ -36,15 +37,49 @@ def test_legend_reads_containers_once_per_lookup():
     assert ax.containers.scans == 2
 
 
+def test_legend_stops_after_the_last_native_match():
+    class OtherContainer(Container):
+        def __init__(self, items):
+            super().__init__(items, label="_nolegend_")
+            self._native = object()  # The program's own handle.
+
+    _, ax = plt.subplots()
+    bars = ax.bar(1, 2, label="bars")
+    ax.add_container(OtherContainer([]))
+    handles, labels = ax.get_legend_handles_labels()
+    assert labels == ["bars"]
+    assert handles[0] is bars
+
+
+def test_legend_keeps_the_next_container_if_get_label_removes_the_first():
+    _, ax = plt.subplots()
+    first = ax.bar(1, 2, label="first")
+    second = ax.bar(3, 4, label="second")
+    get_label = first.get_label
+
+    def remove_first():
+        first.get_label = get_label
+        first.remove()
+        return get_label()
+
+    first.get_label = remove_first
+    handles, labels = ax.get_legend_handles_labels()
+    assert labels == ["first", "second"]
+    assert handles[0] is first and handles[1] is second
+    assert ax.get_legend_handles_labels() == ([second], ["second"])
+
+
 def test_legend_distinguishes_empty_containers():
     _, ax = plt.subplots()
     first = ax.bar([], [], label="first")
     second = ax.bar([], [], label="second")
+    horizontal = ax.barh([], [], label="first")
     first.set_label("second")
     handles, labels = ax.get_legend_handles_labels()
-    assert labels == ["second", "second"]
+    assert labels == ["second", "second", "first"]
     assert handles[0] is first
     assert handles[1] is second
+    assert handles[2] is horizontal
 
 
 def test_subfigure_legend_passes_the_original_container_to_its_handler():

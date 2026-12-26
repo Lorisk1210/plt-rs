@@ -49,6 +49,15 @@ def _rcParams():
     return rcParams
 
 
+def _typed_rgba(native, color, alpha=None):
+    """Keep the component types of *color* while it matches the native RGBA."""
+    try:
+        rgba = mcolors.to_rgba(color, alpha)
+    except ValueError:
+        return native
+    return rgba if rgba == tuple(native) else native
+
+
 def _number_text(value):
     """
     *value* as matplotlib's ``%s`` shows the number a patch was made with:
@@ -567,11 +576,7 @@ class Patch(Artist):
         color = self._given_color(name)
         if color is _values.NONE_GIVEN:
             return native
-        try:
-            rgba = mcolors.to_rgba(color, alpha)
-        except ValueError:
-            return native
-        return rgba if rgba == tuple(native) else native
+        return _typed_rgba(native, color, alpha)
 
     def get_hatchcolor(self):
         """Return the hatch color."""

@@ -18,6 +18,8 @@ import pytest
 import pltrs
 import pltrs.pyplot as plt
 from pltrs import projections, tri
+from pltrs.figure import Figure
+from pltrs.patches import Rectangle
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
@@ -73,6 +75,49 @@ def test_rcparams_reads_follow_changes():
     assert pltrs.rcParams["path.simplify_threshold"] == 0.5
     pltrs.rcdefaults()
     assert pltrs.rcParams["path.simplify_threshold"] == 0.111111111111
+
+
+@pytest.mark.parametrize("color", [
+    "white", "k", "none", (0.25, 0.5, 0.75), ("blue", np.float64(0.375)),
+])
+def test_figure_facecolor_keeps_the_patch_component_types(color):
+    with pltrs.rc_context({"figure.facecolor": color}):
+        fig = Figure()
+        face = fig.get_facecolor()
+        assert "_patch" not in vars(fig)
+        expected = pltrs.colors.to_rgba(color)
+        assert face == expected == fig.patch.get_facecolor()
+        assert tuple(map(type, face)) == tuple(map(type, expected))
+
+
+def test_figure_facecolor_follows_changes_to_the_figure_and_patch():
+    fig = Figure()
+    with pltrs.rc_context({"figure.facecolor": "red"}):
+        assert fig.get_facecolor() == (1, 1, 1, 1)
+    fig.set_facecolor("blue")
+    assert fig.get_facecolor() == (0, 0, 1, 1)
+    fig.patch.set_alpha(0.25)
+    assert fig.get_facecolor() == (0, 0, 1, 0.25)
+    fig.patch.set_fill(False)
+    assert fig.get_facecolor() == (0, 0, 1, 0)
+
+
+def test_figure_facecolor_calls_the_programs_patch():
+    class Background(Rectangle):
+        def get_facecolor(self):
+            return (0.25, 0.5, 0.75, 1)
+
+    background = Background((0, 0), 1, 1)
+
+    class WithBackground(Figure):
+        @property
+        def patch(self):
+            return background
+
+    assert WithBackground().get_facecolor() == background.get_facecolor()
+    fig = Figure()
+    fig.patch = background
+    assert fig.get_facecolor() == background.get_facecolor()
 
 
 def test_the_3d_projection_is_registered_at_import():

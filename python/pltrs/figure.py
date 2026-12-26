@@ -41,6 +41,7 @@ from ._figure_interaction import InteractionMixin, RootFigureMixin
 from .layout_engine import (ConstrainedLayoutEngine, LayoutEngine,
                             PlaceHolderLayoutEngine, TightLayoutEngine)
 from .lines import Line2D
+from .patches import _typed_rgba
 from .text import Text
 from .transforms import Bbox, BboxBase
 from ._text_methods import FigureText
@@ -222,6 +223,12 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
 
     def get_facecolor(self):
         """Get the face color of the Figure rectangle."""
+        if type(self) is Figure and "_patch" not in self.__dict__:
+            # A new figure holds an RGBA tuple. Let the patch resolve
+            # color names and (color, alpha) pairs.
+            native = _figure.get_facecolor(self._native)
+            if type(native) is tuple and len(native) == 4:
+                return _typed_rgba(native, rcParams["figure.facecolor"])
         return self.patch.get_facecolor()
 
     def set_facecolor(self, color):

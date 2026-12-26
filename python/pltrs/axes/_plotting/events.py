@@ -60,6 +60,20 @@ def _remember_rows(collections, lineoffsets, linelengths, linewidths):
             _values.remember(collection, "linewidth", np.atleast_1d(width))
 
 
+def _position_rows(positions):
+    """Group event positions into rows before unit conversion."""
+    # A flat array of numbers or dates contains only scalars. An object
+    # array or an ndarray subclass can yield whole rows.
+    if (type(positions) is np.ndarray and positions.ndim == 1
+            and positions.dtype.kind in "biufcMm"):
+        return [positions]
+    if not np.iterable(positions):
+        return [positions]
+    if any(np.iterable(position) for position in positions):
+        return [np.asanyarray(position) for position in positions]
+    return [np.asanyarray(positions)]
+
+
 def _native_rows(axes, positions, orientation, lineoffsets, linelengths, linewidths,
                  colors, alpha, linestyles, kwargs):
     """
@@ -72,14 +86,8 @@ def _native_rows(axes, positions, orientation, lineoffsets, linelengths, linewid
     _api.check_in_list(['horizontal', 'vertical'], orientation=orientation)
     lineoffsets, linelengths = axes._process_unit_info(
         [("y", lineoffsets), ("y", linelengths)], kwargs)
-    if not np.iterable(positions):
-        positions = [positions]
-    elif any(np.iterable(position) for position in positions):
-        positions = [np.asanyarray(position) for position in positions]
-    else:
-        positions = [np.asanyarray(positions)]
     positions = [axes._process_unit_info([("x", position)], kwargs)[0]
-                 for position in positions]
+                 for position in _position_rows(positions)]
     # Each row makes an `EventCollection`, which takes 1D positions.
     if any(np.ndim(position) != 1 for position in positions):
         raise ValueError('positions must be one-dimensional')

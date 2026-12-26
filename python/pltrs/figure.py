@@ -189,13 +189,14 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
         Historically, the only colorable artists were images; hence the name
         ``gci`` (get current image).
         """
-        axes = self.axes
-        if not axes:
-            return None
-        im = self.gca()._gci()
-        if im is not None:
-            return im
-        for ax in reversed(axes):
+        ax = self._current_axes()
+        if ax is not None:
+            im = ax._gci()
+            if im is not None:
+                return im
+        # After removal the stack can have no current Axes even when
+        # the figure still has 3D Axes.
+        for ax in reversed(self.axes):
             im = ax._gci()
             if im is not None:
                 return im

@@ -219,6 +219,52 @@ def test_an_image_removed_from_its_axes_is_freed():
     assert ax._gci() is image
 
 
+def test_gci_asks_the_current_axes_before_listing_the_others(monkeypatch):
+    class ImageAxes(Axes):
+        def _gci(self):
+            return self.images[0]
+
+    def unexpected_list(self):
+        pytest.fail("gci read Figure.axes despite the current image")
+
+    fig = plt.figure()
+    assert plt.gci() is None
+    assert fig.axes == []
+    ax = fig.add_subplot(axes_class=ImageAxes)
+    image = ax.imshow([[1]])
+    monkeypatch.setattr(type(fig), "axes", property(unexpected_list))
+    assert plt.gci() is image
+
+
+def test_gci_shares_the_current_axes_but_searches_each_subfigure_locally():
+    fig = plt.figure()
+    left, right = fig.subfigures(1, 2)
+    first = left.add_subplot(121)
+    image = plt.imshow([[1]])
+    assert right._gci() is image
+    second = left.add_subplot(122)
+    other = plt.imshow([[2]])
+    empty = right.add_subplot()
+    assert plt.gci() is left._gci() is other
+    assert right._gci() is None
+    fig.sca(first)
+    assert plt.gci() is image
+    fig.sca(empty)
+    second.remove()
+    assert plt.gci() is image
+
+
+def test_gci_finds_a_3d_collection_after_removing_the_current_axes():
+    fig = plt.figure()
+    ax = fig.add_subplot(121, projection="3d")
+    points = plt.scatter([0, 1], [1, 2], s=4)
+    assert plt.gci() is points
+    other = fig.add_subplot(122)
+    other.remove()
+    assert plt.gci() is points
+    assert fig.axes == [ax]
+
+
 def test_error_bars_take_one_colour_per_bar():
     fig, ax = plt.subplots()
     colors = np.array(["#000000", "#FF0000", "#00FF00"], dtype=object)

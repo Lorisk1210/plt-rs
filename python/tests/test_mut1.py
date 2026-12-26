@@ -136,6 +136,67 @@ def test_a_scatter_follows_its_offsets_sizes_and_colours():
     assert (pixels(fig) == replaced).all()
 
 
+def test_replacing_urls_on_a_shallow_copy_keeps_the_original_list():
+    import copy
+
+    lines = collections.LineCollection([[(0, 0), (1, 1)]])
+    urls = ["https://example.org/a"]
+    lines.set_urls(urls)
+    other = copy.copy(lines)
+    assert other.get_urls() is urls
+    replacement = []
+    other.set_urls(replacement)
+    assert lines.get_urls() is urls
+    assert other.get_urls() is replacement
+
+
+def test_scatter_urls_follow_the_list_through_a_draw_and_a_pickle():
+    from io import BytesIO
+
+    def svg(fig):
+        data = BytesIO()
+        fig.savefig(data, format="svg")
+        return data.getvalue()
+
+    fig, ax = small_axes()
+    points = ax.scatter([0, 1], [1, 2])
+    other = ax.scatter([1, 2], [2, 1])
+    urls = ["https://example.org/a", None]
+    points.set_urls(urls)
+    other.set_urls(urls)
+    assert points.get_urls() is other.get_urls() is urls
+    urls[0] = "https://example.org/b"
+    assert svg(fig).count(b"https://example.org/b") == 2
+
+    other.set_urls(None)
+    points.update_from(other)
+    assert points.get_urls() is urls
+    assert other.get_urls() == [None]
+    points.get_urls()[:] = [None, "https://example.org/c"]
+    loaded = pickle.loads(pickle.dumps(fig))
+    assert svg(loaded).count(b"https://example.org/c") == 1
+    restored = loaded.axes[0].collections[0]
+    assert restored.get_urls() == urls
+    assert restored.get_urls() is not urls
+    restored.get_urls()[1] = "https://example.org/d"
+    output = svg(loaded)
+    assert b"https://example.org/d" in output
+    assert b"https://example.org/c" not in output
+    assert svg(fig).count(b"https://example.org/c") == 1
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+def test_reading_a_scatter_url_does_not_compare_the_list():
+    _, ax = small_axes()
+    points = ax.scatter([0, 1], [1, 2])
+    urls = ["https://example.org/a", None]
+    points.set_urls(urls)
+    assert hand_overs(points, points.get_urls) == 0
+    urls[1] = "https://example.org/b"
+    assert hand_overs(points, points.get_urls) == 0
+    assert points.get_urls() is urls
+
+
 def test_a_line_shares_one_buffer_between_its_data_and_its_path():
     fig, ax = small_axes()
     line, = ax.plot(np.array([0.0, 1, 2]), np.array([0.0, 1, 0]))

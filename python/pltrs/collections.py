@@ -1833,6 +1833,9 @@ class PolyCollection(_CollectionWithSizes):
         if not closed:
             _collections.set_segments(self._native, _polygon_vertices(verts, closed))
             return
+        if closed is True and _dense_vertices(verts):
+            _collections.set_verts(self._native, verts)
+            return
         polygons = []
         try:
             for vertices in _each_polygon_vertices(verts, closed):
@@ -1852,6 +1855,18 @@ class PolyCollection(_CollectionWithSizes):
         Collection.set_paths(self, [Path(xy, cds) if len(xy) else Path(xy)
                                     for xy, cds in zip(verts, codes)])
         self.stale = True
+
+
+def _dense_vertices(verts):
+    """Whether every row is already an (N, 2) float array in one buffer."""
+    return (type(verts) is np.ndarray and verts.ndim == 3 and verts.shape[2] == 2
+            and verts.dtype == float and verts.flags.c_contiguous)
+
+
+def _segment_vertices(segments):
+    if _dense_vertices(segments):
+        return segments
+    return [_path_vertices(seg) for seg in segments]
 
 
 def _path_vertices(vertices):
@@ -1880,8 +1895,9 @@ def _each_polygon_vertices(verts, closed):
 
 
 def _polygon_vertices(verts, closed):
-    """The (N, 2) float arrays of all the polygons *verts* (see
-    `_each_polygon_vertices`)."""
+    """The polygon vertices as one array or a list of (N, 2) arrays."""
+    if type(closed) is bool and _dense_vertices(verts):
+        return verts
     return list(_each_polygon_vertices(verts, closed))
 
 
@@ -2243,7 +2259,7 @@ class LineCollection(Collection):
         """
         kwargs.setdefault('facecolors', 'none')
         self._native = _collections.new_line_collection(
-            [] if segments is None else [_path_vertices(seg) for seg in segments])
+            [] if segments is None else _segment_vertices(segments))
         super().__init__(zorder=zorder, **kwargs)
         if self._program_setters:
             _program_classes.replay_setters(self, [("set_segments", (segments,))])
@@ -2251,7 +2267,7 @@ class LineCollection(Collection):
     def set_segments(self, segments):
         if segments is None:
             return
-        _collections.set_segments(self._native, [_path_vertices(seg) for seg in segments])
+        _collections.set_segments(self._native, _segment_vertices(segments))
         # New paths, as matplotlib makes them.
         if _OWN in self.__dict__:
             _own_state.drop(self, "paths")

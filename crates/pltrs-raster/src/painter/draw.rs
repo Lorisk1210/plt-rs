@@ -8,7 +8,7 @@ use super::{Painter, Scanlines};
 use crate::clip::Clip;
 use crate::color::Rgba8;
 use crate::error::RasterError;
-use crate::geometry::{feed_path, is_flat};
+use crate::geometry::{PathSink, feed_path, is_flat};
 use crate::mask::Mask;
 use crate::pixmap::Pixmap;
 use crate::render::gouraud::GouraudTriangle;
@@ -109,9 +109,16 @@ impl Painter {
         if points.iter().any(|p| !p.is_finite()) {
             return Ok(());
         }
-        let triangle = GouraudTriangle::new(points, colors.map(Rgba8::from), 0.5);
+        let colors = colors.map(Rgba8::from);
+        let triangle = GouraudTriangle::new(points, colors, 0.5);
         self.begin(target, clip.rect, FillRule::NonZero);
         self.add_polygon(triangle.outline());
+        if colors.iter().all(|color| color.a == 0) {
+            // Nothing to blend. The rasterizer still takes the outline: an
+            // outline whose first point overflows starts from the last one.
+            self.rasterizer.close();
+            return check_mask(target, clip.mask);
+        }
         let mut spans = triangle.spans();
         self.render_with(target, clip.mask, Scanlines::Unpacked, |x, y, out| {
             spans.generate(x, y, out);

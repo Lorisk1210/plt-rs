@@ -288,6 +288,39 @@ fn gouraud_and_transformed_coverage_draw_something() {
 }
 
 #[test]
+fn transparent_triangles_leave_the_rasterizer_as_visible_ones_do() {
+    let first = [p(6.0, 8.0), p(10.0, 6.0), p(12.0, 8.0)];
+    // The first edge overflows when the painter grows this triangle. The
+    // rasterizer skips the point and starts where the last outline ended.
+    let extreme = [p(-f64::MAX, 8.0), p(f64::MAX, 8.0), p(1.0, 13.0)];
+    let drawn_after = |color| {
+        let mut painter = Painter::new();
+        let mut target = Pixmap::new(16, 16).unwrap();
+        painter
+            .gouraud_triangle(&mut target, first, [color; 3], &Clip::NONE)
+            .unwrap();
+        assert_eq!(alpha_sum(&target) > 0, color.a > 0.0);
+        let mut target = Pixmap::new(16, 16).unwrap();
+        painter
+            .gouraud_triangle(&mut target, extreme, [Rgba::BLACK; 3], &Clip::NONE)
+            .unwrap();
+        target
+    };
+    let expected = drawn_after(Rgba::BLACK);
+    assert!(alpha_sum(&expected) > 0);
+    assert_eq!(drawn_after(Rgba::TRANSPARENT), expected);
+
+    let mask = Mask::new(8, 8).unwrap();
+    let clip = Clip {
+        rect: None,
+        mask: Some(&mask),
+    };
+    let mut target = Pixmap::new(16, 16).unwrap();
+    let result = Painter::new().gouraud_triangle(&mut target, first, [Rgba::TRANSPARENT; 3], &clip);
+    assert!(matches!(result, Err(RasterError::MaskSize { .. })));
+}
+
+#[test]
 fn hatch_tile_and_errors() {
     let mut painter = Painter::new();
     let diagonal = Path::polyline(vec![p(0.0, 8.0), p(8.0, 0.0)]);

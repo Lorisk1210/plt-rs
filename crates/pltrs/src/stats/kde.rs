@@ -139,26 +139,42 @@ impl GaussianKde {
         if dim == 1 {
             return Ok(self.evaluate_1d(points.row(0)));
         }
-        let kernel = |sample: usize, point: usize| {
-            let diff = |r: usize| self.dataset[(r, sample)] - points[(r, point)];
-            let energy = (0..dim).fold(0.0, |acc, r| {
-                let t = (0..dim).fold(0.0, |s, c| s + self.inv_cov[(r, c)] * diff(c));
-                acc + diff(r) * t
-            }) / 2.0;
-            (-energy).exp()
+        // Each step runs over all the samples, as matplotlib's arrays do.
+        let mut diffs = vec![vec![0.0; n]; dim];
+        let mut scaled = vec![0.0; n];
+        let mut kernels = vec![0.0; n];
+        let mut density = |point: usize| {
+            for (r, diff) in diffs.iter_mut().enumerate() {
+                let at = points[(r, point)];
+                for (d, sample) in diff.iter_mut().zip(self.dataset.row(r)) {
+                    *d = sample - at;
+                }
+            }
+            kernels.fill(0.0);
+            for (r, diff) in diffs.iter().enumerate() {
+                scaled.fill(0.0);
+                for (inv, diff) in self.inv_cov.row(r).iter().zip(&diffs) {
+                    for (t, d) in scaled.iter_mut().zip(diff) {
+                        *t += inv * d;
+                    }
+                }
+                for ((energy, d), t) in kernels.iter_mut().zip(diff).zip(&scaled) {
+                    *energy += d * t;
+                }
+            }
+            for k in &mut kernels {
+                *k = (-(*k / 2.0)).exp();
+            }
+            // matplotlib loops over whichever of samples and points is
+            // fewer, which fixes the summation order.
+            let sum = if m >= n {
+                kernels.iter().fold(0.0, |acc, k| acc + k)
+            } else {
+                pairwise_sum(&kernels)
+            };
+            sum / self.norm_factor
         };
-        // matplotlib loops over whichever of samples and points is fewer,
-        // which fixes the summation order.
-        let sums: Vec<f64> = if m >= n {
-            (0..m)
-                .map(|j| (0..n).fold(0.0, |acc, i| acc + kernel(i, j)))
-                .collect()
-        } else {
-            (0..m)
-                .map(|j| pairwise_sum(&(0..n).map(|i| kernel(i, j)).collect::<Vec<_>>()))
-                .collect()
-        };
-        Ok(sums.into_iter().map(|s| s / self.norm_factor).collect())
+        Ok((0..m).map(&mut density).collect())
     }
 
     /// [`Self::evaluate_grid`] of a one-dimensional estimate: the same
@@ -308,5 +324,35 @@ mod tests {
         let pts = Grid::from_rows([[0.5, -0.5], [0.0, 0.0]]).unwrap();
         let v = kde.evaluate_grid(&pts).unwrap();
         assert!((v[0] - v[1]).abs() < 1e-15);
+    }
+
+    #[test]
+    fn several_dimensions_sum_the_kernels_of_the_samples_in_order() {
+        let samples = Grid::from_fn(2, 200, |r, i| ((i * 37 + r * i * i) % 101) as f64 / 7.0);
+        let kde = GaussianKde::from_grid(samples.clone(), BandwidthMethod::Scott).unwrap();
+        let inv = kde.inv_cov();
+        // Fewer points than samples (pairwise sums) and more (in order).
+        for m in [3, 201] {
+            let points = Grid::from_fn(2, m, |r, j| (j * 5 % 17 + r) as f64);
+            let expected: Vec<f64> = (0..m)
+                .map(|j| {
+                    let kernels: Vec<f64> = (0..200)
+                        .map(|i| {
+                            let [x, y] = [0, 1].map(|r| samples[(r, i)] - points[(r, j)]);
+                            let along = |r| inv[(r, 0)] * x + inv[(r, 1)] * y;
+                            let energy = x * along(0) + y * along(1);
+                            (-(energy / 2.0)).exp()
+                        })
+                        .collect();
+                    let sum = if m >= 200 {
+                        kernels.iter().fold(0.0, |acc, k| acc + k)
+                    } else {
+                        pairwise_sum(&kernels)
+                    };
+                    sum / kde.norm_factor()
+                })
+                .collect();
+            assert_eq!(kde.evaluate_grid(&points).unwrap(), expected);
+        }
     }
 }

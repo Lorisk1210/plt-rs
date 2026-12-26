@@ -401,7 +401,8 @@ class Path:
         """
         if not args:
             return Path(np.empty([0, 2], dtype=np.float32))
-        vertices = np.concatenate([path.vertices for path in args])
+        parts = [path.vertices for path in args]
+        vertices = np.concatenate(parts)
         codes = np.empty(len(vertices), dtype=cls.code_type)
         i = 0
         for path in args:
@@ -414,6 +415,10 @@ class Path:
                 codes[i:i+size] = path.codes
             i += size
         not_stop_mask = codes != cls.STOP  # Remove STOPs, as internal STOPs are a bug.
+        # Boolean indexing makes a C-order copy even when it keeps every row.
+        if (cls is Path and not_stop_mask.all()
+                and all(type(part) is np.ndarray for part in parts)):
+            return cls(np.ascontiguousarray(vertices), codes)
         return cls(vertices[not_stop_mask], codes[not_stop_mask])
 
     def __repr__(self):

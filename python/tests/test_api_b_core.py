@@ -232,6 +232,50 @@ def test_mathtext_loads_each_new_glyph_once(monkeypatch):
         np.testing.assert_equal(font.get_path(), paths[position[0]])
 
 
+def test_mathtext_keeps_an_outline_if_the_input_map_changes():
+    ttp = textpath.TextToPath()
+    prop = fm.FontProperties()
+    _, paths, _ = ttp.get_glyphs_mathtext(prop, "$xy$")
+    x, y = paths
+
+    class GlyphMap(dict):
+        def __contains__(self, key):
+            if key == y:
+                self[x] = paths[x]
+            return super().__contains__(key)
+
+    _, new, _ = ttp.get_glyphs_mathtext(
+        prop, "$xyx$", GlyphMap({y: paths[y]}), return_new_glyphs_only=True)
+    assert list(new) == [x]
+    np.testing.assert_equal(new[x], paths[x])
+
+
+@pytest.mark.parametrize("new_only", [False, True])
+def test_mathtext_calls_a_custom_glyph_name_for_each_position(new_only):
+    class NumberedGlyphs(textpath.TextToPath):
+        def _get_glyph_repr(self, font, index):
+            return next(names)
+
+    names = iter(["first", "second"])
+    positions, paths, _ = NumberedGlyphs().get_glyphs_mathtext(
+        fm.FontProperties(), "$xx$", return_new_glyphs_only=new_only)
+    assert [pos[0] for pos in positions] == list(paths) == ["first", "second"]
+
+
+def test_mathtext_accepts_a_glyph_iterator(monkeypatch):
+    ttp = textpath.TextToPath()
+    parse = ttp.mathtext_parser.parse
+
+    def parse_once(*args):
+        result = parse(*args)
+        return result._replace(glyphs=iter(result.glyphs))
+
+    monkeypatch.setattr(ttp.mathtext_parser, "parse", parse_once)
+    positions, paths, _ = ttp.get_glyphs_mathtext(
+        fm.FontProperties(), "$xyx$", return_new_glyphs_only=True)
+    assert len(positions) == 3 and len(paths) == 2
+
+
 def test_mathtext_reuses_the_missing_glyph(caplog):
     ttp = textpath.TextToPath()
     prop = fm.FontProperties()

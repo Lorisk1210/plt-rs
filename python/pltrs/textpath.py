@@ -202,32 +202,41 @@ class TextToPath:
         prop = prop.copy()
         prop.set_size(self.FONT_SCALE)
 
-        width, height, descent, glyphs, rects = self.mathtext_parser.parse(
-            s, self.DPI, prop)
+        parse = self.mathtext_parser.parse
+        width, height, descent, glyphs, rects = parse(s, self.DPI, prop)
 
         if not glyph_map:
             glyph_map = OrderedDict()
 
-        if return_new_glyphs_only:
-            glyph_map_new = OrderedDict()
+        glyph_map_new = OrderedDict() if return_new_glyphs_only else glyph_map
+
+        # A custom parser can return an iterator. Custom names and map
+        # lookups can change between occurrences of the same glyph.
+        get_name = self._get_glyph_repr
+        reuse = (type(glyph_map) in (dict, OrderedDict)
+                 and getattr(parse, "__func__", None) is MathTextParser.parse
+                 and getattr(get_name, "__func__", None) is TextToPath._get_glyph_repr)
+        last = {}
+        if reuse and glyph_map_new is not glyph_map:
             # Keep the first occurrence in the map, but load each glyph
             # at its last use so each font keeps its final glyph.
             last = {(font, index): i
                     for i, (font, _, _, index, _, _) in enumerate(glyphs)}
-        else:
-            glyph_map_new = glyph_map
 
         names = {}
         positions = []
         for i, (font, fontsize, ccode, glyph_index, ox, oy) in enumerate(glyphs):
-            key = font, glyph_index
-            if key not in names:
-                names[key] = self._get_glyph_repr(font, glyph_index)
-            glyph_repr = names[key]
+            if reuse:
+                key = font, glyph_index
+                if key not in names:
+                    names[key] = get_name(font, glyph_index)
+                glyph_repr = names[key]
+            else:
+                glyph_repr = get_name(font, glyph_index)
             positions.append((glyph_repr, ox, oy, fontsize / self.FONT_SCALE))
             if glyph_repr in glyph_map:
                 continue
-            if return_new_glyphs_only and last[key] != i:
+            if last and last[key] != i:
                 glyph_map_new[glyph_repr] = None
                 continue
             font.clear()

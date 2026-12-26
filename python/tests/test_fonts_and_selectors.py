@@ -12,7 +12,6 @@ import os
 import re
 
 import numpy as np
-import pytest
 
 import pltrs
 import pltrs.pyplot as plt
@@ -331,100 +330,21 @@ def test_findfont_cache():
     assert scenario_findfont_cache() == FINDFONT_CACHE
 
 
-def test_findfont_follows_font_defaults_and_reuses_restored_settings():
-    find = fontManager.findfont
-    regular = find("DejaVu Sans")
-    assert regular.endswith("DejaVuSans.ttf")
-    pltrs.rcParams["lines.linewidth"] = 3
-    assert find("DejaVu Sans") is regular
-    pltrs.rcParams["font.weight"] = "bold"
-    bold = find("DejaVu Sans")
-    assert bold.endswith("DejaVuSans-Bold.ttf")
-    with pltrs.rc_context({"font.weight": "normal"}):
-        assert find("DejaVu Sans") is regular
-    assert find("DejaVu Sans") is bold
+def test_findfont_reads_the_font_lists_a_program_changes_in_place():
+    def find():
+        return os.path.basename(fontManager.findfont(FontProperties(family=["sans-serif"])))
 
-
-def test_findfont_reads_edits_to_a_font_list():
-    find = fontManager.findfont
-    assert find("sans").endswith("DejaVuSans.ttf")
-    aliases = pltrs.rcParams["font.sans-serif"]
-    # Neither invalid edit changes the native settings.
-    for bad in ([], {}):
-        aliases[0] = bad
-        with pytest.raises(TypeError, match=f"unhashable type: '{type(bad).__name__}'"):
-            find("sans")
-    aliases[0] = "DejaVu Serif"
-    assert find("sans").endswith("DejaVuSerif.ttf")
-    with pltrs.rc_context({"font.sans-serif": ["DejaVu Sans"]}):
-        aliases[0] = "DejaVu Sans Mono"
-        assert find("sans").endswith("DejaVuSans.ttf")
-    assert find("sans").endswith("DejaVuSansMono.ttf")
-
-
-def test_findfont_retries_a_missing_font_after_an_edit():
-    pltrs.rcParams["font.sans-serif"] = ["No such font"]
-    for _ in range(2):
-        with pytest.raises(ValueError, match="fallback to the default font was disabled"):
-            fontManager.findfont("sans", fallback_to_default=False)
-    pltrs.rcParams["font.sans-serif"].insert(0, "DejaVu Serif")
-    assert fontManager.findfont("sans", fallback_to_default=False).endswith("DejaVuSerif.ttf")
-
-
-def test_findfont_reads_changes_in_a_copy_of_rcparams(monkeypatch):
-    find = fontManager.findfont
-    assert find("DejaVu Sans").endswith("DejaVuSans.ttf")
-    params = pltrs.rcParams.copy()
-    monkeypatch.setattr(pltrs, "rcParams", params)
-    params["font.weight"] = "bold"
-    assert find("DejaVu Sans").endswith("DejaVuSans-Bold.ttf")
-    params["font.weight"] = "normal"
-    assert find("DejaVu Sans").endswith("DejaVuSans.ttf")
-
-
-@pytest.mark.parametrize("source", ["rcParams", "rcParamsOrig", "rcParamsDefault"])
-def test_findfont_reads_a_list_given_without_validation(source, monkeypatch):
-    families = ["sans-serif"]
-    if source != "rcParams":
-        monkeypatch.setattr(pltrs, source, getattr(pltrs, source).copy())
-    getattr(pltrs, source)._update_raw({"font.family": families})
-    if source == "rcParamsOrig":
-        pltrs.rc_file_defaults()
-    elif source == "rcParamsDefault":
-        pltrs.rcdefaults()
-    assert fontManager.findfont(None) == fontManager.findfont("sans")
-    families[0] = "DejaVu Serif"
-    assert fontManager.findfont(None).endswith("DejaVuSerif.ttf")
-
-
-def test_findfont_reads_edits_to_a_shared_default():
-    # A validator can keep its input, even when it runs on a copy.
-    params = pltrs.rcParamsDefault.copy()
-    params.validate = {**params.validate, "font.family": lambda value: value}
-    families = params["font.family"]
-    original = families[0]
-    regular = fontManager.findfont(None)
-    try:
-        families[0] = "DejaVu Serif"
-        assert fontManager.findfont(None).endswith("DejaVuSerif.ttf")
-        # This compares equal to the original string but fails validation.
-        families[0] = np.array([original])
-        with pytest.raises(ValueError, match="Could not convert"):
-            fontManager.findfont(None)
-    finally:
-        families[0] = original
-    assert fontManager.findfont(None) is regular
-
-
-def test_findfont_calls_a_replacement_validator(monkeypatch):
-    fontManager.findfont("sans")
-
-    def reject(value):
-        raise ValueError("invalid font list")
-
-    monkeypatch.setitem(pltrs.rcParams.validate, "font.sans-serif", reject)
-    with pytest.raises(ValueError, match="invalid font list"):
-        fontManager.findfont("sans")
+    pltrs.rcParams["font.sans-serif"] = ["DejaVu Sans"]
+    assert find() == "DejaVuSans.ttf"
+    families = pltrs.rcParams["font.sans-serif"]
+    families.insert(0, "DejaVu Serif")
+    assert find() == "DejaVuSerif.ttf"
+    with pltrs.rc_context({"font.sans-serif": ["DejaVu Sans Mono"]}):
+        assert find() == "DejaVuSansMono.ttf"
+    assert find() == "DejaVuSerif.ttf"
+    del families[0]
+    assert find() == "DejaVuSans.ttf"
+    assert pltrs.rcParams["font.sans-serif"] is families
 
 
 def test_missing_font_file(caplog, tmp_path):

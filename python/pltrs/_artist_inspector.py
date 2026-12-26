@@ -496,9 +496,8 @@ def setp(obj, *args, file=None, **kwargs):
     if not objs:
         return
 
-    insp = ArtistInspector(objs[0])
-
     if not kwargs and len(args) < 2:
+        insp = ArtistInspector(objs[0])
         if args:
             print(insp.pprint_setters(prop=args[0]), file=file)
         else:

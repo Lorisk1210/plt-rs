@@ -645,7 +645,7 @@ class FontProperties:
         """
         Return the name of the font that best matches the font properties.
         """
-        return fontManager._family_name(findfont(self))
+        return get_font(findfont(self)).family_name
 
     def get_style(self):
         """
@@ -1370,7 +1370,13 @@ class FontManager:
         # its subdirectories. If :envvar:`MPL_IGNORE_SYSTEM_FONTS` is set,
         # then this defaults to the font directory of the data path (the fonts
         # pltrs bundles).
-        rc_params = mpl._font_rc_key()
+        # Pass the relevant rcParams to _findfont_cached so as not to use a
+        # stale cache entry after an rcParam was changed.
+        rc_params = tuple(
+            tuple(value) if isinstance(value, list) else value
+            for value in (_rcParams()._get(f"font.{key}") for key in [
+                "family", "style", "variant", "weight", "stretch", "size",
+                "serif", "sans-serif", "cursive", "fantasy", "monospace"]))
         if directory is None and os.getenv('MPL_IGNORE_SYSTEM_FONTS'):
             directory = cbook._get_data_path('fonts')
         ret = self._findfont_cached(
@@ -1569,11 +1575,6 @@ class FontManager:
                 )
             )
         return fpaths
-
-    def _family_name(self, fpath):
-        """The family name of the font at *fpath*."""
-        return next((entry.name for entry in self.ttflist
-                     if entry.fname == fpath), Path(fpath).stem)
 
 
 # matplotlib looks its font list up in the cache directory as the module

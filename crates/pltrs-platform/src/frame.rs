@@ -23,6 +23,15 @@ pub(crate) fn rgba_len(size: PhysicalSize) -> Result<usize, Error> {
         .ok_or(Error::InvalidArgument("frame dimensions overflow"))
 }
 
+/// Fills a buffer with whole pixels and keeps the allocation as bytes.
+pub(crate) fn filled_pixels(size: PhysicalSize, pixel: [u8; 4]) -> Result<Vec<u8>, Error> {
+    let len = rgba_len(size)?;
+    if len > isize::MAX as usize {
+        return Err(Error::InvalidArgument("frame dimensions overflow"));
+    }
+    Ok(vec![pixel; len / BYTES_PER_PIXEL].into_flattened())
+}
+
 /// A borrowed premultiplied RGBA8 image to present to a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame<'a> {
@@ -94,8 +103,7 @@ impl OwnedFrame {
 
     /// A frame of `size` filled with one RGBA colour.
     pub fn filled(size: PhysicalSize, rgba: [u8; 4]) -> Result<Self, Error> {
-        let len = rgba_len(size)?;
-        let pixels = rgba.iter().copied().cycle().take(len).collect();
+        let pixels = filled_pixels(size, rgba)?;
         Ok(Self { size, pixels })
     }
 
@@ -179,6 +187,30 @@ mod tests {
             Frame::new(u32::MAX, u32::MAX, &[]),
             Err(Error::InvalidArgument(_) | Error::BufferSize { .. })
         ));
+        for size in [
+            PhysicalSize::new(u32::MAX, u32::MAX),
+            PhysicalSize::new(1 << 31, 1 << 30),
+        ] {
+            assert_eq!(
+                OwnedFrame::filled(size, [0; 4]),
+                Err(Error::InvalidArgument("frame dimensions overflow"))
+            );
+        }
+    }
+
+    #[test]
+    fn filled_frames_repeat_whole_pixels() {
+        for (width, height) in [(0, 7), (9, 0), (1, 1), (17, 13), (1921, 1081)] {
+            let size = PhysicalSize::new(width, height);
+            for rgba in [[3, 91, 127, 128], [0; 4]] {
+                let frame = OwnedFrame::filled(size, rgba).unwrap();
+                assert_eq!(frame.size(), size);
+                let (pixels, rest) = frame.pixels().as_chunks::<4>();
+                assert_eq!(rest, []);
+                assert_eq!(pixels.len(), size.area() as usize);
+                assert!(pixels.iter().all(|&pixel| pixel == rgba));
+            }
+        }
     }
 
     #[test]

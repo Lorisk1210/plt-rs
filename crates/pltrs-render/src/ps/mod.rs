@@ -31,12 +31,13 @@ mod state;
 mod text;
 mod type42;
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use pltrs_core::path::convert::SimplifySettings;
 use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 use pltrs_text::tex::{TexError, TexText};
-use pltrs_text::{AfmDirectory, TextRun};
+use pltrs_text::{AfmDirectory, FontId, GlyphId, TextRun};
 
 use crate::collection::PathCollection;
 use crate::gc::{CapStyle, ClipPath, GraphicsContext, JoinStyle};
@@ -154,6 +155,9 @@ pub struct PsRenderer {
     path_collection_id: usize,
     tracker: CharacterTracker,
     fonts: FontCache,
+    /// The names for `selectfont` and `glyphshow` in each font subset. A
+    /// name can take a scan of the font's name table.
+    glyph_name_cache: HashMap<(FontId, usize, GlyphId), (String, String)>,
     options: PsOptions,
     /// The `\psfrag` commands of the usetex texts tagged so far.
     psfrags: Vec<String>,
@@ -185,6 +189,7 @@ impl PsRenderer {
             path_collection_id: 0,
             tracker: CharacterTracker::new(options.fonttype.subset_size()),
             fonts: FontCache::default(),
+            glyph_name_cache: HashMap::new(),
             options,
             psfrags: Vec::new(),
             tex_drawn_as_plain: false,
@@ -365,7 +370,7 @@ impl Renderer for PsRenderer {
         transform: &Affine2D,
         fill: Option<Rgba>,
     ) {
-        self.ps_path(gc, path, *transform, fill);
+        self.ps_path(gc, path, *transform, fill, &mut None);
     }
 
     fn draw_markers(

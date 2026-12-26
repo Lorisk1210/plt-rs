@@ -50,7 +50,7 @@ import math
 import numbers
 
 import numpy as np
-from numpy.linalg import inv  # noqa: F401  (matplotlib's transforms has it)
+from numpy.linalg import inv
 from . import _api, _docstring, _program_classes
 from ._native import transforms as _transforms
 from ._path import affine_transform, count_bboxes_overlapping_bbox  # noqa: F401  (also matplotlib's names)
@@ -543,12 +543,14 @@ class BboxBase(TransformNode):
         --------
         .Axes.set_anchor
         """
-        # matplotlib reads the container's bounds, then its own, then the
-        # coefficients.
-        container.bounds  # noqa: B018
+        x, y, w, h = container.bounds
+        left, bottom, width, height = self.bounds
         cx, cy = self.coefs[c] if isinstance(c, str) else c
-        return Bbox(_transforms.anchored(
-            self.get_points(), (cx, cy), np.asarray(container.get_points(), float)))
+        if type(self) is Bbox and type(container) is Bbox:
+            return Bbox(_transforms.anchored(self._points, (cx, cy), container._points))
+        # A subclass can report bounds that differ from its stored points.
+        return Bbox(self._points + [x + cx * (w - width) - left,
+                                    y + cy * (h - height) - bottom])
 
     def shrunk(self, mx, my):
         """
@@ -575,10 +577,9 @@ class BboxBase(TransformNode):
             raise ValueError("'box_aspect' and 'fig_aspect' must be positive")
         if container is None:
             container = self
-        # The container's size, which matplotlib reads.
-        container.size  # noqa: B018
+        size = container.size
         return Bbox(_transforms.shrunk_to_aspect(
-            self.get_points(), box_aspect, container.get_points(), fig_aspect))
+            self.get_points(), box_aspect, np.array([[0, 0], size], float), fig_aspect))
 
     def splitx(self, *args):
         """
@@ -1874,6 +1875,11 @@ class AffineBase(Transform):
         return self
 
 
+def _double_matrix(matrix):
+    """The native operations use float64. NumPy keeps other matrix types."""
+    return type(matrix) is np.ndarray and matrix.dtype == float
+
+
 class Affine2DBase(AffineBase):
     """
     The base class of all 2D affine transformations.
@@ -1943,8 +1949,8 @@ class Affine2DBase(AffineBase):
             shorthand_name = None
             if self._shorthand_name:
                 shorthand_name = '(%s)-1' % self._shorthand_name
-            self._inverted = Affine2D(_transforms.invert(mtx),
-                                      shorthand_name=shorthand_name)
+            inverse = _transforms.invert(mtx) if _double_matrix(mtx) else inv(mtx)
+            self._inverted = Affine2D(inverse, shorthand_name=shorthand_name)
             self._invalid = 0
         return self._inverted
 
@@ -2407,6 +2413,7 @@ class CompositeGenericTransform(Transform):
     transformations.
     """
     pass_through = True
+    _affine_bytes = None
 
     def __init__(self, a, b, **kwargs):
         """
@@ -2508,12 +2515,17 @@ class CompositeGenericTransform(Transform):
         # docstring inherited
         if not self._b.is_affine:
             return self._b.get_affine()
-        if self._affine is None:
+        # A caller can edit the returned affine or its matrix in place.
+        # Those edits do not change either part of this composite.
+        if (self._affine is None or self._affine._invalid
+                or self._affine.get_matrix().tobytes() != self._affine_bytes):
             a = self._a.get_affine().get_matrix()
             b = self._b.get_affine().get_matrix()
             if _NOTED is not None:
                 _NOTED[id(self._a)] = a
                 _NOTED[id(self._b)] = b
+            if not (_double_matrix(a) and _double_matrix(b)):
+                return Affine2D(np.dot(b, a))
             affine = Affine2D(_transforms.compose(a, b))
             if not _transforms.tame(a, b) or _asks_program(self):
                 # A product numpy may warn about is made at every call, as
@@ -2522,6 +2534,7 @@ class CompositeGenericTransform(Transform):
                 # matplotlib asks it.
                 return affine
             self._affine = affine
+            self._affine_bytes = affine.get_matrix().tobytes()
         return self._affine
 
     def inverted(self):
@@ -2618,7 +2631,10 @@ class CompositeAffine2D(Affine2DBase):
             if _NOTED is not None:
                 _NOTED[id(self._a)] = a
                 _NOTED[id(self._b)] = b
-            self._mtx = _transforms.compose(a, b)
+            if _double_matrix(a) and _double_matrix(b):
+                self._mtx = _transforms.compose(a, b)
+            else:
+                self._mtx = np.dot(b, a)
             self._inverted = None
             self._invalid = 0
         return self._mtx

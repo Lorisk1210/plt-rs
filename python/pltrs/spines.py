@@ -73,8 +73,11 @@ def _transforms_read():
 def _position_pair(position):
     """The ``(kind, amount)`` pair of the spine position *position*
     (``'center'`` and ``'zero'`` spelled out), as pltrs (Rust) keeps it."""
-    kind, amount = {'center': ('axes', 0.5),
-                    'zero': ('data', 0.0)}.get(position, position)
+    if position == 'center':
+        return 'axes', 0.5
+    if position == 'zero':
+        return 'data', 0.0
+    kind, amount = position
     return kind, float(amount)
 
 

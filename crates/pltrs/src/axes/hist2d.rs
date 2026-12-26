@@ -131,6 +131,23 @@ mod tests {
     }
 
     #[test]
+    fn a_single_edge_gives_a_mesh_without_cells() {
+        let ax = Figure::new().subplot();
+        let options = Hist2dOptions {
+            histogram: Histogram2dOptions {
+                bins: [AxisBins::Edges(vec![3.0]), AxisBins::Edges(vec![4.0])],
+                ..Histogram2dOptions::default()
+            },
+            ..Hist2dOptions::default()
+        };
+        let h = ax.hist2d([1.0, 3.0], [1.0, 4.0], options).unwrap();
+        assert_eq!(h.counts.shape(), (0, 0));
+        assert_eq!(h.xedges, [3.0]);
+        assert_eq!(h.yedges, [4.0]);
+        assert_eq!(h.mesh.mesh_shape(), Some((1, 1)));
+    }
+
+    #[test]
     fn meshes_of_too_many_cells_are_refused() {
         // Found by fuzzing: 2^20 × 12 cells took more than 16 GB to save
         // as PGF.

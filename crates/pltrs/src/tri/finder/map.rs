@@ -5,8 +5,8 @@
 //!
 //! Points, edges, trapezoids and nodes live in arenas and refer to each
 //! other by index; the identity comparisons of the C++ pointers are
-//! comparisons of indices. Nodes and trapezoids a step replaces stay in
-//! their arenas unused.
+//! comparisons of indices. All parents of a leaf see its replacement at
+//! the same index. Only the search tree needs to survive construction.
 
 use pltrs_core::Point;
 
@@ -61,12 +61,15 @@ enum Node {
         below: usize,
         above: usize,
     },
-    /// A trapezoid.
-    Leaf(usize),
+    /// Edge insertion needs the trapezoid. Point queries need only its triangle.
+    Leaf {
+        trapezoid: usize,
+        triangle: Option<usize>,
+    },
 }
 
 /// The trapezoid map of a triangulation's edges.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct TrapezoidMap {
     points: Vec<Point>,
     /// The triangle a search ending on each point returns.
@@ -74,8 +77,6 @@ pub(super) struct TrapezoidMap {
     edges: Vec<Edge>,
     trapezoids: Vec<Trapezoid>,
     nodes: Vec<Node>,
-    parents: Vec<Vec<usize>>,
-    root: usize,
 }
 
 /// The trapezoids replacing one an edge crosses.
@@ -109,14 +110,13 @@ impl TrapezoidMap {
             edges,
             trapezoids: Vec::new(),
             nodes: Vec::new(),
-            parents: Vec::new(),
-            root: 0,
         };
         let first = map.new_trapezoid(corners, corners + 1, 0, 1);
-        map.root = map.new_leaf(first);
+        map.new_leaf(first);
         for edge in 2..map.edges.len() {
             map.add_edge(edge)?;
         }
+        map.trapezoids = Vec::new();
         Ok(map)
     }
 
@@ -128,7 +128,7 @@ impl TrapezoidMap {
                 let edge = &self.edges[edge];
                 edge.triangle_above.or(edge.triangle_below)
             }
-            Node::Leaf(trapezoid) => self.edges[self.trapezoids[trapezoid].below].triangle_above,
+            Node::Leaf { triangle, .. } => triangle,
         }
     }
 
@@ -136,7 +136,7 @@ impl TrapezoidMap {
     /// lies on, or a trapezoid.
     #[expect(clippy::float_cmp, reason = "matplotlib's exact point test")]
     fn search_point(&self, xy: Point) -> usize {
-        let mut node = self.root;
+        let mut node = 0;
         loop {
             node = match self.nodes[node] {
                 Node::X { point, left, right } => {
@@ -151,7 +151,7 @@ impl TrapezoidMap {
                     side if side < 0 => above,
                     _ => below,
                 },
-                Node::Leaf(_) => return node,
+                Node::Leaf { .. } => return node,
             };
         }
     }
@@ -161,7 +161,7 @@ impl TrapezoidMap {
     #[expect(clippy::float_cmp, reason = "matplotlib's exact slope tests")]
     fn search_edge(&self, edge: usize) -> Option<usize> {
         let e = self.edges[edge];
-        let mut node = self.root;
+        let mut node = 0;
         loop {
             node = match self.nodes[node] {
                 Node::X { point, left, right } => {
@@ -206,7 +206,7 @@ impl TrapezoidMap {
                         if side < 0 { above } else { below }
                     }
                 }
-                Node::Leaf(trapezoid) => return Some(trapezoid),
+                Node::Leaf { trapezoid, .. } => return Some(trapezoid),
             };
         }
     }
@@ -364,36 +364,31 @@ impl TrapezoidMap {
         };
         let below_node = leaf(self, below, previous[0]);
         let above_node = leaf(self, above, previous[1]);
-        let mut top = self.new_node(Node::Y {
+        let mut top = Node::Y {
             edge,
             below: below_node,
             above: above_node,
-        });
+        };
         let Edge {
             left: p, right: q, ..
         } = self.edges[edge];
         if let Some(right) = right {
             let right = self.new_leaf(right);
-            top = self.new_node(Node::X {
+            top = Node::X {
                 point: q,
-                left: top,
+                left: self.new_node(top),
                 right,
-            });
+            };
         }
         if let Some(left) = left {
             let left = self.new_leaf(left);
-            top = self.new_node(Node::X {
+            top = Node::X {
                 point: p,
                 left,
-                right: top,
-            });
+                right: self.new_node(top),
+            };
         }
-        let old_node = self.trapezoids[old].node;
-        if old_node == self.root {
-            self.root = top;
-        } else {
-            self.replace_with(old_node, top);
-        }
+        self.nodes[self.trapezoids[old].node] = top;
     }
 
     fn new_trapezoid(&mut self, left: usize, right: usize, below: usize, above: usize) -> usize {
@@ -412,53 +407,18 @@ impl TrapezoidMap {
     }
 
     fn new_leaf(&mut self, trapezoid: usize) -> usize {
-        let node = self.new_node(Node::Leaf(trapezoid));
+        let triangle = self.edges[self.trapezoids[trapezoid].below].triangle_above;
+        let node = self.new_node(Node::Leaf {
+            trapezoid,
+            triangle,
+        });
         self.trapezoids[trapezoid].node = node;
         node
     }
 
-    /// Adds `node`, the parent of its children.
     fn new_node(&mut self, node: Node) -> usize {
-        let index = self.nodes.len();
         self.nodes.push(node);
-        self.parents.push(Vec::new());
-        match node {
-            Node::X { left, right, .. } => {
-                self.parents[left].push(index);
-                self.parents[right].push(index);
-            }
-            Node::Y { below, above, .. } => {
-                self.parents[below].push(index);
-                self.parents[above].push(index);
-            }
-            Node::Leaf(_) => {}
-        }
-        index
-    }
-
-    /// Puts `new` in the place of `old` in each of its parents.
-    fn replace_with(&mut self, old: usize, new: usize) {
-        while let Some(&parent) = self.parents[old].first() {
-            match &mut self.nodes[parent] {
-                Node::X { left, right, .. } => {
-                    if *left == old {
-                        *left = new;
-                    } else {
-                        *right = new;
-                    }
-                }
-                Node::Y { below, above, .. } => {
-                    if *below == old {
-                        *below = new;
-                    } else {
-                        *above = new;
-                    }
-                }
-                Node::Leaf(_) => {}
-            }
-            self.parents[old].remove(0);
-            self.parents[new].push(parent);
-        }
+        self.nodes.len() - 1
     }
 
     fn set_lower_left(&mut self, trapezoid: usize, other: Option<usize>) {

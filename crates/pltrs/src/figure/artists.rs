@@ -181,10 +181,11 @@ impl Figure {
             }
         }
         if state.store.get_as::<AxesState>(artist.id()).is_some() {
-            state.current_axes = Some(artist.id());
+            state.make_current(artist.id());
         } else if let Some(axes3d) = state.store.get_as::<Axes3DState>(artist.id()) {
             // A 3-D axes is current through its projection plane.
-            state.current_axes = Some(axes3d.plane);
+            let plane = axes3d.plane;
+            state.make_current(plane);
         }
         Ok(artist)
     }

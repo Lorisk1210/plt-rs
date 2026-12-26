@@ -349,11 +349,16 @@ impl Limits {
 
     /// matplotlib's `Normalize.autoscale_None`.
     fn autoscale_none(&mut self, data: &[Option<f64>]) {
-        self.fill_from(data_range(data.iter().flatten()));
+        if !data.is_empty() {
+            self.fill_from(data_range(data.iter().flatten()));
+        }
     }
 
     /// [`autoscale_none`](Self::autoscale_none) of the unmasked `values`.
     fn autoscale_none_unmasked(&mut self, values: &[f64], mask: &[bool]) {
+        if values.is_empty() {
+            return;
+        }
         let unmasked = values
             .iter()
             .zip(mask)
@@ -361,12 +366,12 @@ impl Limits {
         self.fill_from(data_range(unmasked));
     }
 
-    /// Sets the unset limits to the data's `range`, if there is one.
+    /// Matplotlib converts a fully masked array's minimum and maximum
+    /// to zero. An empty array never reaches this step.
     fn fill_from(&mut self, range: Option<(f64, f64)>) {
-        if let Some((min, max)) = range {
-            self.vmin.get_or_insert(min);
-            self.vmax.get_or_insert(max);
-        }
+        let (min, max) = range.unwrap_or((0.0, 0.0));
+        self.vmin.get_or_insert(min);
+        self.vmax.get_or_insert(max);
     }
 
     /// Both limits, or [`NormError::Unscaled`].
@@ -473,9 +478,19 @@ mod tests {
         masked.autoscale_none(&data);
         assert_eq!(direct, masked);
         assert_eq!((direct.vmin, direct.vmax), (Some(-1.0), Some(5.0)));
-        let mut nothing = Limits::new(None, None);
-        nothing.autoscale_none_unmasked(&values, &[true; 4]);
-        assert_eq!((nothing.vmin, nothing.vmax), (None, None));
+    }
+
+    #[test]
+    fn fully_masked_data_sets_missing_limits_to_zero() {
+        let mut norm = Normalize::default();
+        norm.autoscale_none(&[]);
+        norm.autoscale_none_unmasked(&[], &[]);
+        assert_eq!((norm.vmin(), norm.vmax()), (None, None));
+        norm.autoscale_none_unmasked(&[4.0, 5.0], &[true, true]);
+        assert_eq!((norm.vmin(), norm.vmax()), (Some(0.0), Some(0.0)));
+        let mut half = Normalize::default().with_vmax(5.0);
+        half.autoscale_none(&[None, None]);
+        assert_eq!((half.vmin(), half.vmax()), (Some(0.0), Some(5.0)));
     }
 
     #[test]

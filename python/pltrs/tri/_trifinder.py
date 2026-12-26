@@ -42,9 +42,20 @@ class TrapezoidMapTriFinder(TriFinder):
     this should not be relied upon.
     """
 
+    _map = None
+
     def __init__(self, triangulation):
         super().__init__(triangulation)
         self._initialize()
+
+    def __getstate__(self):
+        # The triangulation and finder can unpickle in either order. The
+        # first query restores the map after both objects are ready.
+        state = super().__getstate__()
+        if isinstance(state, tuple):  # A subclass also has slots.
+            attrs, slots = state
+            return {**attrs, "_map": None}, slots
+        return {**state, "_map": None}
 
     def __call__(self, x, y):
         """
@@ -57,6 +68,13 @@ class TrapezoidMapTriFinder(TriFinder):
 
         Returns integer array with the same shape and *x* and *y*.
         """
+        if self._map is None:
+            self._initialize()
+        # Cursor coordinates are already doubles. Let numpy convert subclasses.
+        if ((type(x) is float or type(x) is np.float64)
+                and (type(y) is float or type(y) is np.float64)):
+            index = _tri.find_one(self._triangulation._native, x, y)
+            return np.array([index], dtype=np.int32).reshape(())
         x = np.asarray(x, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
         if x.shape != y.shape:
@@ -69,6 +87,4 @@ class TrapezoidMapTriFinder(TriFinder):
         Initialize the underlying C++ object.  Can be called multiple times if,
         for example, the triangulation is modified.
         """
-        # pltrs (Rust) builds the map for each call; building it once here
-        # refuses an invalid triangulation where matplotlib's does.
-        _tri.find(self._triangulation._native, np.empty(0), np.empty(0))
+        self._map = _tri.initialize_finder(self._triangulation._native)

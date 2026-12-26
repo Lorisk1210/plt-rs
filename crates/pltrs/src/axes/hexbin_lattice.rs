@@ -176,7 +176,7 @@ pub(super) fn accumulate(
     values: Option<&[f64]>,
     reduce: &HexReduce,
     mincnt: Option<usize>,
-) -> Vec<f64> {
+) -> Result<Vec<f64>, ImageError> {
     let Some(values) = values else {
         let mut counts = vec![0_usize; lattice.len()];
         for (&x, &y) in tx.iter().zip(ty) {
@@ -184,7 +184,7 @@ pub(super) fn accumulate(
                 counts[k] += 1;
             }
         }
-        return counts
+        return Ok(counts
             .into_iter()
             .map(|count| {
                 let count = count as f64;
@@ -194,7 +194,7 @@ pub(super) fn accumulate(
                     count
                 }
             })
-            .collect();
+            .collect());
     };
     let mut members: Vec<Vec<f64>> = vec![Vec::new(); lattice.len()];
     for ((&x, &y), &value) in tx.iter().zip(ty).zip(values) {
@@ -206,10 +206,13 @@ pub(super) fn accumulate(
     members
         .iter()
         .map(|m| {
-            if m.len() >= min {
-                reduce.apply(m)
-            } else {
-                f64::NAN
+            if m.len() < min {
+                return Ok(f64::NAN);
+            }
+            match reduce {
+                HexReduce::Max if m.is_empty() => Err(ImageError::EmptyHexagon("maximum")),
+                HexReduce::Min if m.is_empty() => Err(ImageError::EmptyHexagon("minimum")),
+                _ => Ok(reduce.apply(m)),
             }
         })
         .collect()
@@ -298,10 +301,10 @@ mod tests {
         let lattice = unit_lattice();
         let x = [0.0, 0.1, 0.5];
         let y = [0.0, 0.0, 0.5];
-        let counts = accumulate(&lattice, &x, &y, None, &HexReduce::Mean, None);
+        let counts = accumulate(&lattice, &x, &y, None, &HexReduce::Mean, None).unwrap();
         assert_eq!(counts[0], 2.0);
         assert_eq!(counts[1], 0.0, "empty hexagons are kept without mincnt");
-        let sparse = accumulate(&lattice, &x, &y, None, &HexReduce::Mean, Some(2));
+        let sparse = accumulate(&lattice, &x, &y, None, &HexReduce::Mean, Some(2)).unwrap();
         assert!(sparse[6].is_nan());
         let means = accumulate(
             &lattice,
@@ -310,7 +313,8 @@ mod tests {
             Some(&[1.0, 3.0, 5.0]),
             &HexReduce::Mean,
             None,
-        );
+        )
+        .unwrap();
         assert_eq!((means[0], means[6]), (2.0, 5.0));
         assert!(means[1].is_nan(), "hexagons without points have no value");
     }

@@ -110,6 +110,17 @@ fn get_lines(axes: Axes) -> PyResult<Vec<Line2D>> {
     Ok(axes.lines())
 }
 
+/// The length of `ax.lines`.
+fn line_count(axes: Axes) -> PyResult<usize> {
+    Ok(axes.line_count())
+}
+
+/// One line (`ax.lines[index]`).
+fn line_at(axes: Axes, index: isize) -> PyResult<Line2D> {
+    axes.line_at(index)
+        .ok_or_else(|| PyErr::new(ExceptionKind::IndexError, "list index out of range"))
+}
+
 /// A horizontal (`orientation` `"h"`) or vertical (`"v"`) line across the
 /// axes at data position `at`, from axes fraction `start` to `end`
 /// (`axhline`, `axvline`).
@@ -154,5 +165,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("get_xlim", get_xlim)?;
     module.add("set_lim", set_lim)?;
     module.add("get_ylim", get_ylim)?;
+    module.add("line_count", line_count)?;
+    module.add("line_at", line_at)?;
     module.add("get_lines", get_lines)
 }

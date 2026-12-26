@@ -181,6 +181,91 @@ def test_autoscaling_waits_for_the_draw():
         ax.set_zlim((0, np.inf))
 
 
+def test_inaxes_uses_figure_order_for_mixed_axes_with_equal_zorder():
+    fig = plt.figure(figsize=(4, 4), dpi=100)
+    rect = (0.1, 0.1, 0.8, 0.8)
+    first = fig.add_axes(rect)
+    inset = fig.add_axes(rect, projection="3d")
+    point = (200, 200)
+    assert fig.canvas.inaxes(point) is inset
+    last = fig.add_axes(rect)
+    assert fig.canvas.inaxes(point) is last
+    inset.set_zorder(2)
+    assert fig.canvas.inaxes(point) is inset
+    inset.set_visible(False)
+    assert fig.canvas.inaxes(point) is last
+    fig.delaxes(first)
+    fig.add_axes(first)
+    assert fig.canvas.inaxes(point) is first
+
+
+def test_inaxes_follows_the_patch_and_position_in_a_mixed_figure():
+    fig = plt.figure(figsize=(4, 4), dpi=100)
+    inset = fig.add_axes((0, 0, 1, 1), projection="3d")
+    assert fig.canvas.inaxes((200, 200)) is inset
+    ax = fig.add_axes((0.1, 0.1, 0.8, 0.8))
+    assert fig.canvas.inaxes((200, 40)) is inset
+    assert fig.canvas.inaxes((200, 41)) is ax
+    ax.set_position((0.25, 0.25, 0.5, 0.5))
+    assert fig.canvas.inaxes((200, 99)) is inset
+    ax.patch.set_picker(10)
+    assert fig.canvas.inaxes((200, 99)) is ax
+    ax.patch.set_picker(None)
+    ax.patch.set_width(0.25)
+    assert fig.canvas.inaxes((200, 200)) is inset
+    ax.patch = mpatches.Circle((0.5, 0.5), 0.4, transform=ax.transAxes)
+    assert fig.canvas.inaxes((200, 200)) is ax
+    assert fig.canvas.inaxes((110, 110)) is inset
+
+
+def test_inaxes_checks_polar_and_custom_patches_in_a_mixed_figure(monkeypatch):
+    fig = plt.figure(figsize=(4, 4), dpi=100)
+    rect = (0, 0, 1, 1)
+    inset = fig.add_axes(rect, projection="3d")
+    polar = fig.add_axes(rect, projection="polar")
+    assert fig.canvas.inaxes((210, 210)) is polar
+    assert fig.canvas.inaxes((10, 10)) is inset
+    fig.add_axes(rect)
+    monkeypatch.setattr(mpatches.Rectangle, "contains_point", lambda self, xy: False)
+    assert fig.canvas.inaxes((10, 10)) is None
+
+
+def test_inaxes_keeps_the_patch_transform_when_transaxes_changes():
+    fig = plt.figure(figsize=(4, 4), dpi=100)
+    ax = fig.add_axes((0.1, 0.1, 0.4, 0.4))
+    fig.add_axes((0.7, 0.7, 0.25, 0.25), projection="3d")
+    fig.canvas.draw()
+    assert fig.canvas.inaxes((100, 100)) is ax
+    old = ax.transAxes
+    ax.transAxes = pltrs.transforms.Affine2D().scale(600)
+    assert fig.canvas.inaxes((250, 160)) is None
+    old.get_matrix()[0, 2] += 200
+    assert fig.canvas.inaxes((250, 160)) is ax
+
+
+def test_inaxes_uses_overridden_rectangle_transform(monkeypatch):
+    fig = plt.figure(figsize=(4, 4), dpi=100)
+    ax = fig.add_axes((0.1, 0.1, 0.4, 0.4))
+    fig.add_axes((0.7, 0.7, 0.25, 0.25), projection="3d")
+    monkeypatch.setattr(mpatches.Rectangle, "get_patch_transform",
+                        lambda self: pltrs.transforms.Affine2D().scale(0.5))
+    assert fig.canvas.inaxes((135, 135)) is None
+    assert fig.canvas.inaxes((50, 70)) is ax
+
+
+def test_inaxes_uses_patch_overrides_after_a_hit():
+    fig = plt.figure(figsize=(4, 4), dpi=100)
+    ax = fig.add_axes((0.1, 0.1, 0.4, 0.4))
+    fig.add_axes((0.7, 0.7, 0.25, 0.25), projection="3d")
+    assert fig.canvas.inaxes((100, 100)) is ax
+    ax.patch.get_bbox = lambda: pltrs.transforms.Bbox.from_bounds(0, 0, 0.25, 0.25)
+    assert fig.canvas.inaxes((100, 100)) is None
+    del ax.patch.get_bbox
+    ax.patch.contains_point = lambda xy: xy == (5, 5)
+    assert fig.canvas.inaxes((100, 100)) is None
+    assert fig.canvas.inaxes((5, 5)) is ax
+
+
 def test_mouse_and_toolbar_navigation():
     fig, ax = _axes3d()
     ax.scatter(0, 0, 0)

@@ -1,5 +1,7 @@
 //! Categorical axes (matplotlib's `category` module).
 
+use std::collections::HashMap;
+
 use crate::ticker::{FormattedTicks, Formatter, Locator, TickContext, TickerError};
 
 /// Category names of one axis in order of first appearance; the n-th
@@ -42,16 +44,45 @@ impl Categories {
 
     /// Positions of `names`, adding the unknown ones as new categories.
     pub fn convert(&mut self, names: &[String]) -> Vec<f64> {
-        names
-            .iter()
-            .map(|name| {
-                let index = self.position(name).unwrap_or_else(|| {
-                    self.names.push(name.clone());
-                    self.names.len() - 1
-                });
-                index as f64
-            })
-            .collect()
+        let mut positions = vec![0.0; names.len()];
+        // A short search costs less than a hash lookup. On an existing
+        // axis, wait until long searches cost about as much as an index.
+        let mut comparisons_left = self.names.len().saturating_mul(16);
+        for (i, name) in names.iter().enumerate() {
+            let index = self.position(name).unwrap_or_else(|| {
+                self.names.push(name.clone());
+                self.names.len() - 1
+            });
+            positions[i] = index as f64;
+            if index < 32 {
+                continue;
+            }
+            comparisons_left = comparisons_left.saturating_sub(index);
+            let next = i + 1;
+            if comparisons_left == 0 && names.len() - next >= 32 {
+                self.convert_indexed(&names[next..], &mut positions[next..]);
+                break;
+            }
+        }
+        positions
+    }
+
+    fn convert_indexed(&mut self, names: &[String], positions: &mut [f64]) {
+        let mut indices = HashMap::with_capacity(self.names.len());
+        for (i, name) in self.names.iter().enumerate() {
+            indices.entry(name).or_insert(i);
+        }
+        // The index borrows the old names. Append new names after the last lookup.
+        let mut added = Vec::new();
+        for (name, position) in names.iter().zip(positions) {
+            let index = indices.entry(name).or_insert_with(|| {
+                let i = self.names.len() + added.len();
+                added.push(name);
+                i
+            });
+            *position = *index as f64;
+        }
+        self.names.extend(added.into_iter().cloned());
     }
 }
 
@@ -155,6 +186,38 @@ mod tests {
         assert_eq!(categories.convert(&names(&["west", "north"])), [3.0, 0.0]);
         assert_eq!(categories.position("west"), Some(3));
         assert_eq!(categories.position("up"), None);
+    }
+
+    #[test]
+    fn large_batches_keep_old_positions_and_add_each_new_name_once() {
+        let labels: Vec<_> = (0..128).rev().map(|i| format!("station {i}")).collect();
+        let mut categories = Categories::default();
+        let positions: Vec<_> = (0..128).map(f64::from).collect();
+        assert_eq!(categories.convert(&labels), positions);
+
+        let mut batch = labels.clone();
+        batch.reverse();
+        batch.extend(names(&["東", "", "station 127", "東", "station 0", ""]));
+        let mut expected = positions;
+        expected.reverse();
+        expected.extend([128.0, 129.0, 0.0, 128.0, 127.0, 129.0]);
+        assert_eq!(categories.convert(&batch), expected);
+        assert_eq!(categories.convert(&batch), expected);
+        assert_eq!(categories.convert(&[]), Vec::<f64>::new());
+        assert_eq!(&categories.names()[..128], labels);
+        assert_eq!(&categories.names()[128..], ["東", ""]);
+    }
+
+    #[test]
+    fn repeated_names_in_an_archive_keep_their_first_position() {
+        let mut categories = Categories {
+            names: (0..128).map(|i| i.to_string()).collect(),
+        };
+        categories.names.push("0".to_owned());
+        let mut batch = categories.names.clone();
+        batch.push("new".to_owned());
+        let positions = categories.convert(&batch);
+        assert_eq!(&positions[128..], [0.0, 129.0]);
     }
 
     #[test]

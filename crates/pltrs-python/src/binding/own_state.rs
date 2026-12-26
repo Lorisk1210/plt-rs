@@ -162,13 +162,24 @@ pub(crate) const PASSING_BY: &[(&str, &str, &str)] = &[
         "writes the offsets, and a display offset transform where there is none (`set_offsets` \
          and an assigned `_offsets` forget the offsets kept)",
     ),
+    (
+        "lines",
+        "get",
+        "reads line and marker styles (the mutable marker selection has its own getter)",
+    ),
     ("lines", "get_drawstyle", "reads the draw style"),
+    ("lines", "is_dashed", "reads the line style"),
     (
         "lines",
         "update",
         "writes the style properties named; a draw style or interpolation steps make the path \
          anew from the numbers pltrs (Rust) holds, as the next hand-over of the numbers does \
          again (`set_markevery` forgets or keeps the markers given)",
+    ),
+    (
+        "patches",
+        "get_closed",
+        "reads the closure flag, which edits to path vertices and codes leave unchanged",
     ),
     (
         "patches",

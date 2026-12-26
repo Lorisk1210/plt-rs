@@ -213,6 +213,18 @@ class Path:
             pth._steps = 1
         return pth
 
+    @classmethod
+    def _from_native(cls, vertices, codes):
+        """The path of the arrays *vertices* and *codes* that pltrs (Rust)
+        made for it, which need none of the constructor's checks."""
+        path = cls.__new__(cls)
+        path._vertices = vertices
+        path._codes = codes
+        path._steps = 1
+        path._readonly = False
+        path._update_values()
+        return path
+
     #: The native artist's getter and setter of the interpolation steps,
     #: for the path an artist draws (`_drawn_path_of`); None for any other.
     _steps_of = None
@@ -713,12 +725,21 @@ class Path:
             if len(xys):
                 return Bbox([xys.min(axis=0), xys.max(axis=0)])
             return Bbox.null()
-        if kwargs:
-            # matplotlib iterates the curves with them (`iter_segments`
-            # refuses those it does not take).
-            next(self.iter_bezier(**kwargs), None)
+        cls = type(self)
+        if (kwargs or self.should_simplify
+                or cls.iter_segments is not Path.iter_segments
+                or cls.iter_bezier is not Path.iter_bezier):
+            # The native bounds use the original curves. Measure the segments
+            # that the cleanup options, the simplification or a program's
+            # iteration give instead.
+            points = []
+            for curve, _ in self.iter_bezier(**kwargs):
+                _, roots = curve.axis_aligned_extrema()
+                points.append(curve([0, *roots, 1]))
+            xys = np.concatenate(points)
+            return Bbox([xys.min(axis=0), xys.max(axis=0)])
         extents = Bbox(_native_path.get_extents(self, None))
-        if extents.x0 == np.inf and next(self.iter_bezier(**kwargs), None) is None:
+        if extents.x0 == np.inf and next(self.iter_bezier(), None) is None:
             # matplotlib concatenates the extents of the path's curves, of
             # which there are none (every vertex NaN): it fails.
             np.concatenate([])

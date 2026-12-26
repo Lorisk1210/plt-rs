@@ -20,7 +20,7 @@ use pltrs_core::{Affine2D, Path, Point};
 
 use super::lines::{PyLineStyle, cap_style, join_style};
 use super::path::{PathArrays, PyPath, path_arrays};
-use super::transforms::{affine, matrix, points, points_array};
+use super::transforms::{affine, matrix, points};
 use crate::binding::dict_items;
 use crate::binding::prelude::*;
 
@@ -488,15 +488,15 @@ fn set_circle(
     Ok(())
 }
 
-/// The vertices (`(N, 2)`, closed polygons repeating the first) and
-/// whether the polygon is closed.
-fn polygon(patch: Patch<Polygon>) -> PyResult<(NdArray, bool)> {
-    let shape = patch.shape();
-    let vertices = shape.vertices();
-    Ok((
-        points_array(vertices, vec![vertices.len(), 2])?,
-        shape.is_closed(),
-    ))
+/// Whether a polygon or a fancy arrow is closed (`Polygon.get_closed`).
+fn get_closed(patch: RawHandle) -> PyResult<bool> {
+    if let Some(polygon) = patch.downcast::<Patch<Polygon>>() {
+        return Ok(polygon.is_closed());
+    }
+    if let Some(arrow) = patch.downcast::<Patch<FancyArrow>>() {
+        return Ok(arrow.is_closed());
+    }
+    Err(PyErr::type_error("expected a polygon or a fancy arrow"))
 }
 
 /// Sets a polygon's vertices and closedness.
@@ -612,41 +612,16 @@ fn step_patch_horizontal(patch: Patch<StepPatch>) -> PyResult<bool> {
     Ok(patch.shape().orientation() == pltrs::orientation::Orientation::Horizontal)
 }
 
-/// Replaces the values, edges and baseline of a step patch, its steps
-/// running as `horizontal` says (matplotlib's `_update_path` reads the
-/// orientation then); `None` keeps a part, and `keep_baseline` keeps the
-/// baseline.
+/// Replaces the step data together. Python supplies the previous values
+/// for any arguments the caller omitted.
 fn set_step_patch(
     patch: Patch<StepPatch>,
-    values: Option<NdArray>,
-    edges: Option<NdArray>,
-    (keep_baseline, baseline): (bool, Option<NdArray>),
+    values: NdArray,
+    edges: NdArray,
+    baseline: Option<NdArray>,
     horizontal: bool,
 ) -> PyResult<()> {
-    let shape = patch.shape();
-    let baseline = if keep_baseline {
-        shape.baseline().clone()
-    } else {
-        match baseline {
-            None => StepBaseline::None,
-            Some(base) if base.shape.is_empty() => StepBaseline::Value(base.data[0]),
-            Some(base) => StepBaseline::PerStep(base.into_vec()?),
-        }
-    };
-    let orientation = if horizontal {
-        pltrs::orientation::Orientation::Horizontal
-    } else {
-        pltrs::orientation::Orientation::Vertical
-    };
-    let updated = shape
-        .with_data(
-            values.map(NdArray::into_vec).transpose()?,
-            edges.map(NdArray::into_vec).transpose()?,
-        )
-        .and_then(|shape| shape.with_baseline(baseline))
-        .map_err(|err| PyErr::value_error(err.to_string()))?
-        .with_orientation(orientation);
-    patch.set_shape(updated);
+    patch.set_shape(new::step_shape(values, edges, baseline, horizontal)?);
     Ok(())
 }
 
@@ -704,7 +679,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("update_style_from", update_style_from)?;
     module.add("circle", circle)?;
     module.add("set_circle", set_circle)?;
-    module.add("polygon", polygon)?;
+    module.add("get_closed", get_closed)?;
     module.add("set_polygon", set_polygon)?;
     module.add("wedge", wedge)?;
     module.add("set_wedge", set_wedge)?;

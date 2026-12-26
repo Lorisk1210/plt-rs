@@ -94,6 +94,26 @@ def test_changing_a_formatter_after_a_draw_keeps_what_the_draw_computed():
     assert x.get_offset() == '+1e6'
 
 
+def test_percent_labels_follow_the_current_view_and_settings():
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, 100)
+    formatter = ticker.PercentFormatter()
+    ax.xaxis.set_major_formatter(formatter)
+    locs = [0, 1.25]
+    assert formatter.format_ticks(locs) == ['0%', '1%']
+
+    ax.set_xlim(2, 1)
+    assert formatter(1.25, 1) == '1.25%'
+    formatter.symbol = ' pct'
+    formatter.decimals = 1
+    assert formatter(1.25) == '1.2 pct'
+
+    locs[0] = -2.5
+    with pltrs.rc_context({'axes.unicode_minus': False}):
+        assert formatter(-2.5) == '-2.5 pct'
+    assert formatter(-2.75) == '\N{MINUS SIGN}2.8 pct'
+
+
 def test_minor_and_log_formatters():
     fig, ax = plt.subplots()
     ax.plot([0, 5e5], [0, 1])

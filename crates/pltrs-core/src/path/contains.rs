@@ -6,12 +6,19 @@ use super::outline::{Contour, Outline, Stroke};
 use super::{Path, PathCode};
 use crate::{Affine2D, Point};
 
+// Limit the sorted (index, point) pairs to 768 KiB on 64-bit targets.
+const POINTS_PER_BATCH: usize = 1 << 15;
+
 /// The crossing-number test of `point_in_path_impl` (after Eric Haines).
 /// A point is inside if any sub-path contains it. A closure or the end of
 /// the stream closes the sub-path. A move leaves it open.
 /// Points with a non-finite coordinate are never inside.
-fn crossings<I: VertexSource>(points: &[Point], path: &mut I, vertices: usize) -> Vec<bool> {
-    let mut inside = vec![false; points.len()];
+fn crossings<I: VertexSource>(
+    points: &[Point],
+    path: &mut I,
+    vertices: usize,
+    inside: &mut [bool],
+) {
     let mut subpath = vec![false; points.len()];
     let mut by_y = Vec::new();
     let mut edges = 0_usize;
@@ -64,7 +71,7 @@ fn crossings<I: VertexSource>(points: &[Point], path: &mut I, vertices: usize) -
         }
         let mut all_inside = true;
         if by_y.is_empty() {
-            for ((p, hit), &flag) in points.iter().zip(&mut inside).zip(&subpath) {
+            for ((p, hit), &flag) in points.iter().zip(inside.iter_mut()).zip(&subpath) {
                 *hit |= flag;
                 all_inside &= *hit || !p.is_finite();
             }
@@ -79,7 +86,6 @@ fn crossings<I: VertexSource>(points: &[Point], path: &mut I, vertices: usize) -
         }
         subpath.fill(false);
     }
-    inside
 }
 
 fn sorted_points(points: &[Point]) -> Vec<(usize, Point)> {
@@ -160,20 +166,28 @@ impl Path {
         transform: Option<&Affine2D>,
         radius: f64,
     ) -> Vec<bool> {
+        let mut inside = vec![false; points.len()];
         if self.len() < 3 {
-            return vec![false; points.len()];
+            return inside;
         }
-        let stream = self.containment_stream(transform.unwrap_or(&Affine2D::IDENTITY));
-        if radius == 0.0 {
-            let mut stream = stream;
-            crossings(points, &mut stream, self.len())
-        } else {
-            crossings(
-                points,
-                &mut Outline::new(stream, Contour::new(radius)),
-                self.len(),
-            )
+        for (batch, hits) in points
+            .chunks(POINTS_PER_BATCH)
+            .zip(inside.chunks_mut(POINTS_PER_BATCH))
+        {
+            // Each batch needs a fresh stream, even if the last one stopped early.
+            let mut stream = self.containment_stream(transform.unwrap_or(&Affine2D::IDENTITY));
+            if radius == 0.0 {
+                crossings(batch, &mut stream, self.len(), hits);
+            } else {
+                crossings(
+                    batch,
+                    &mut Outline::new(stream, Contour::new(radius)),
+                    self.len(),
+                    hits,
+                );
+            }
         }
+        inside
     }
 
     /// Whether this path contains every vertex of `other` transformed by
@@ -202,11 +216,14 @@ impl Path {
     /// collections).
     pub fn stroke_contains_point(&self, point: Point, transform: &Affine2D, radius: f64) -> bool {
         let stream = self.containment_stream(transform);
+        let mut inside = [false];
         crossings(
             &[point],
             &mut Outline::new(stream, Stroke::new(radius * 2.0)),
             self.len(),
-        )[0]
+            &mut inside,
+        );
+        inside[0]
     }
 }
 
@@ -267,11 +284,26 @@ mod tests {
         let path = Path::compound([&square; 20]);
         let mut stream = path.iter_vertices();
         let points = [p(0.5, 0.5), p(f64::NAN, 0.5)].repeat(32);
-        assert_eq!(
-            crossings(&points, &mut stream, path.len()),
-            [true, false].repeat(32)
-        );
+        let mut inside = vec![false; points.len()];
+        crossings(&points, &mut stream, path.len(), &mut inside);
+        assert_eq!(inside, [true, false].repeat(32));
         assert_eq!(stream.count(), path.len() - square.len());
+    }
+
+    #[test]
+    fn batches_restart_the_path_after_an_early_exit() {
+        let circle = Path::unit_circle();
+        let path = Path::compound([&Path::unit_rectangle(), &circle, &circle, &circle]);
+        // The first batch stops at the rectangle. The second needs the circle.
+        let mut points = vec![p(0.5, 0.5); POINTS_PER_BATCH];
+        points.extend([p(-0.5, 0.0), p(f64::NAN, 1.0)].repeat(POINTS_PER_BATCH / 2));
+        points.extend([p(2.0, 0.0), p(0.9, 0.9)]);
+        let mut expected = vec![true; POINTS_PER_BATCH];
+        expected.extend([true, false].repeat(POINTS_PER_BATCH / 2));
+        expected.extend([false, true]);
+        for radius in [0.0, -0.1, 0.1] {
+            assert_eq!(path.contains_points(&points, None, radius), expected);
+        }
     }
 
     #[test]

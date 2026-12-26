@@ -6,6 +6,8 @@ use pltrs_core::numeric::np_clip;
 use pltrs_core::{Path, Point};
 
 use super::{ContourError, ContourSet};
+use crate::artist::ArtistHandle;
+use crate::collections::CollectionArtist;
 use crate::transforms::ResolvedTransform;
 
 /// Where [`ContourSet::find_nearest_contour`] measures distances.
@@ -69,48 +71,67 @@ impl ContourSet {
         if self.filled() {
             return Err(ContourError::FilledUnsupported);
         }
-        let paths = self.paths();
-        let indices: Vec<usize> = match levels {
-            Some(levels) => {
-                if let Some(&index) = levels.iter().find(|&&i| i >= paths.len()) {
-                    return Err(ContourError::LevelIndex {
-                        index,
-                        levels: paths.len(),
-                    });
-                }
-                levels.to_vec()
+        if let Some(levels) = levels {
+            let count = self.with_line_paths(<[_]>::len);
+            if let Some(&index) = levels.iter().find(|&&i| i >= count) {
+                return Err(ContourError::LevelIndex {
+                    index,
+                    levels: count,
+                });
             }
-            None => (0..paths.len()).collect(),
-        };
+        }
         let map = match space {
             NearestIn::Display => self.display_transform()?,
             NearestIn::Coordinates => ResolvedTransform::identity(),
         };
-        let levels = indices.iter().map(|&i| (i, &paths[i]));
-        let Some(closest) = closest_on_lines(levels, |p| map.transform_point(p), point) else {
-            return Ok(None);
+        let search = |paths: &[Path]| {
+            let project = |p| map.transform_point(p);
+            let closest = match levels {
+                Some(indices) => {
+                    closest_on_lines(indices.iter().map(|&i| (i, &paths[i])), project, point)
+                }
+                None => closest_on_lines(paths.iter().enumerate(), project, point),
+            }?;
+            Some(closest.on_level(&paths[closest.key]))
         };
+        if map.is_affine() {
+            Ok(self.with_line_paths(search))
+        } else {
+            // A custom transform can change the figure while it maps a point.
+            Ok(search(&self.paths()))
+        }
+    }
+
+    /// Line contours keep all levels in one collection.
+    fn with_line_paths<R>(&self, read: impl FnOnce(&[Path]) -> R) -> R {
+        match self.collections() {
+            [lines] => lines.raw().with::<CollectionArtist, _>(|c| read(&c.paths)),
+            _ => read(&self.paths()),
+        }
+    }
+}
+
+impl Closest<usize> {
+    /// Convert the vertex index in the level to an index in its line.
+    fn on_level(&self, path: &Path) -> NearestContour {
         // The line holding the vertex: numpy's `searchsorted(..., "right")`
         // over the cumulative line lengths.
-        let ends: Vec<usize> = components(&paths[closest.key])
+        let ends: Vec<usize> = components(path)
             .iter()
             .scan(0, |end, line| {
                 *end += line.vertices().len();
                 Some(*end)
             })
             .collect();
-        let line = ends
-            .iter()
-            .take_while(|&&end| end <= closest.vertex)
-            .count();
+        let line = ends.iter().take_while(|&&end| end <= self.vertex).count();
         let start = line.checked_sub(1).map_or(0, |previous| ends[previous]);
-        Ok(Some(NearestContour {
-            level: closest.key,
+        NearestContour {
+            level: self.key,
             line,
-            vertex: closest.vertex - start,
-            point: closest.point,
-            distance_squared: closest.distance_squared,
-        }))
+            vertex: self.vertex - start,
+            point: self.point,
+            distance_squared: self.distance_squared,
+        }
     }
 }
 
@@ -254,6 +275,48 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(outer.level, 1, "only the listed levels count");
+    }
+
+    #[test]
+    fn nearest_breaks_ties_in_level_order_across_a_mask() {
+        let z = Grid::from_fn(3, 7, |i, _| i as f64);
+        let field = QuadField::new(z).with_mask(Grid::from_fn(3, 7, |_, j| j == 3));
+        let options = ContourOptions {
+            levels: Levels::Values(vec![0.5, 1.5]),
+            ..ContourOptions::default()
+        };
+        let cs = Figure::new().subplot().contour(&field, options).unwrap();
+        let target = Point::new(4.5, 1.0);
+        let nearest = |levels: Option<&[usize]>| {
+            cs.find_nearest_contour(target, levels, NearestIn::Coordinates)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(nearest(None).level, 0);
+        let near = nearest(Some(&[1, 0, 1]));
+        assert_eq!((near.level, near.line, near.vertex), (1, 1, 1));
+        assert_eq!(near.point, Point::new(4.5, 1.5));
+    }
+
+    #[test]
+    fn nearest_validates_the_current_paths_before_the_display_transform() {
+        use crate::transforms::{Affine2D, Transform};
+
+        let cs = circles(false);
+        cs.set_paths(vec![Path::polyline(vec![Point::ORIGIN])]);
+        let singular = Transform::Affine(Affine2D::scaling(0.0, 1.0)).inverted();
+        cs.collections()[0].set_transform(singular);
+        assert_eq!(
+            cs.find_nearest_contour(Point::ORIGIN, Some(&[0, 2, 1]), NearestIn::Display),
+            Err(ContourError::LevelIndex {
+                index: 2,
+                levels: 1
+            })
+        );
+        assert!(matches!(
+            cs.find_nearest_contour(Point::ORIGIN, Some(&[]), NearestIn::Display),
+            Err(ContourError::Transform(_))
+        ));
     }
 
     #[test]

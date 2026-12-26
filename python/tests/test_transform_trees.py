@@ -87,27 +87,47 @@ def test_composites_check_each_leaf_once(monkeypatch, method):
     assert visits == 1
 
 
+class _Offset(transforms.Transform):
+    input_dims = output_dims = 2
+    dx = 0
+
+    def get_affine(self):
+        return transforms.Affine2D().translate(self.dx, 0)
+
+    def inverted(self):
+        return self.get_affine().inverted()
+
+
 def test_composites_check_a_replacement_for_program_methods():
-    class Offset(transforms.Affine2D):
-        dx = 0
-
-        def get_affine(self):
-            return transforms.Affine2D().translate(self.dx, 0)
-
-        def inverted(self):
-            return self.get_affine().inverted()
-
     child = transforms.TransformWrapper(transforms.Affine2D())
     tree = child + transforms.Affine2D().scale(2) + transforms.Affine2D().translate(1, 0)
     assert tree.transform((1, 2)).tolist() == [3, 4]
     assert tree.inverted().transform((3, 4)).tolist() == [1, 2]
 
-    offset = Offset()
+    offset = _Offset()
     child.set(offset)
     for dx in (2, 5):
         offset.dx = dx
         assert tree.transform((1, 2)).tolist() == [3 + 2 * dx, 4]
         assert tree.inverted().transform((3, 4)).tolist() == [1 - dx, 2]
+
+
+def test_composites_check_methods_of_a_restored_child():
+    class Saved(transforms.Affine2D):
+        def __reduce__(self):
+            return _Offset, (), self.__getstate__()
+
+    child = Saved()
+    tree = transforms.CompositeGenericTransform(transforms.Affine2D(), child)
+    tree.get_affine()
+    offset, restored = pickle.loads(pickle.dumps((child, tree)))
+    # The restored child is non-affine. Its get_affine() supplies a new
+    # result each time, even though the pickle contains an affine cache.
+    outer = restored + transforms.Affine2D().scale(2)
+    for dx in (2, 5):
+        offset.dx = dx
+        assert outer.transform((1, 2)).tolist() == [2 * (1 + dx), 4]
+        assert restored.inverted().transform((1, 2)).tolist() == [1 - dx, 2]
 
 
 def test_subfigures_polar_and_geographic_trees():

@@ -2509,13 +2509,15 @@ class CompositeGenericTransform(Transform):
         if not self._b.is_affine:
             return self._b.get_affine()
         if self._affine is None:
-            a = self._a.get_affine().get_matrix()
-            b = self._b.get_affine().get_matrix()
+            first = self._a.get_affine()
+            a = first.get_matrix()
+            second = self._b.get_affine()
+            b = second.get_matrix()
             if _NOTED is not None:
                 _NOTED[id(self._a)] = a
                 _NOTED[id(self._b)] = b
             affine = Affine2D(_transforms.compose(a, b))
-            if not _transforms.tame(a, b) or _asks_program(self):
+            if not _transforms.tame(a, b) or _asks_program(self, first, second):
                 # A product numpy may warn about is made at every call, as
                 # matplotlib makes every product, warning each time; and a
                 # part of the program's is asked at every call, as
@@ -2527,9 +2529,10 @@ class CompositeGenericTransform(Transform):
     def inverted(self):
         # docstring inherited
         if self._inverse is None:
-            inverse = CompositeGenericTransform(
-                self._b.inverted(), self._a.inverted())
-            if _asks_program(self):
+            b = self._b.inverted()
+            a = self._a.inverted()
+            inverse = CompositeGenericTransform(b, a)
+            if _asks_program(self, a, b):
                 return inverse
             self._inverse = inverse
         return self._inverse
@@ -2547,20 +2550,23 @@ def _class_asked(cls):
     return any(_program_classes.takes_from_program(cls, name) for name in _ASKED_OF_PARTS)
 
 
-def _asks_program(transform):
-    """Whether *transform*, or a part of it, answers what a composite asks
-    of its parts through code of the program's: a composite holding one
-    keeps no answer (matplotlib's composes anew at every call, asking the
-    program's part each time). Asked only where a composite would keep
-    one, so that transforms of pltrs' own cost nothing more."""
-    # A composite keeps either result only if this check already passed
-    # for the whole subtree. A change to either child clears both results.
-    if type(transform) is CompositeGenericTransform and (
-            transform._affine is not None or transform._inverse is not None):
-        return False
+def _asks_program(transform, *results):
+    """Whether a composite must call the program again at each use.
+
+    The caller supplies the results of its two children in tree order.
+    For deeper nodes we have no results, so check all their children.
+    """
     if _class_asked(type(transform)):
         return True
-    return any(_asks_program(part) for part in _parts(transform))
+    for part, result in itertools.zip_longest(_parts(transform), results):
+        # Skip a child only if it returned the cached result we used.
+        # A pickle can restore the other cache with different child methods.
+        if result is not None and type(part) is CompositeGenericTransform and (
+                result is part._affine or result is part._inverse):
+            continue
+        if _asks_program(part):
+            return True
+    return False
 
 
 def _parts(transform):

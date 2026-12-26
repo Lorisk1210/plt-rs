@@ -2326,6 +2326,20 @@ class FigureCanvasBase:
         """
         _print_targets.check(fmt, filename_or_obj)
         printed = []
+        raw_buffer = fmt == "raw" and not isinstance(filename_or_obj, (str, os.PathLike))
+
+        def render():
+            on_draw = self._draw_event_sender()
+            if raw_buffer and self._print_area(None) is not None:
+                # Only the renderer used during the draw has the cropped size.
+                on_draw = on_draw or self.get_renderer
+            data = _backends.print_figure(
+                self.figure._native, fmt, self._print_settings(**kwargs), on_draw)
+            if raw_buffer:
+                width, height = self.renderer.get_canvas_width_height()
+                data = np.frombuffer(data, np.uint8).reshape(height, width, 4)
+            printed.append(data)
+
         with self._program_drawing(kwargs.get("bbox_inches_restore")):
             # Through the figure's class' own draw, if it has one, with the
             # renderer of the print (`._figure_draws`).
@@ -2335,9 +2349,7 @@ class FigureCanvasBase:
                 lambda: installed_renderer() or self.figure._get_renderer())
             _figure_draws.draw(
                 self.figure,
-                lambda: printed.append(_backends.print_figure(
-                    self.figure._native, fmt, self._print_settings(**kwargs),
-                    self._draw_event_sender())),
+                render,
                 lambda: installed_renderer() or self.figure._get_renderer())
         _write_bytes(printed[0], filename_or_obj, fmt)
 

@@ -2,9 +2,8 @@
 //! triangulations, point location, interpolation, refinement and mesh
 //! analysis, done by `pltrs::tri`.
 //!
-//! A triangulation crosses as a native value; interpolators, finders,
-//! refiners and analyzers borrow it in pltrs (Rust), so each query here
-//! makes the one it needs from the triangulation the Python object keeps.
+//! The Python triangulation holds the native triangulation. Its finders
+//! and interpolators share the same search map.
 
 use pltrs::tri::{
     CubicKind, CubicTriInterpolator, LinearTriInterpolator, TriAnalyzer, TriContourGenerator,
@@ -204,19 +203,32 @@ fn plane_coefficients(tri: Native<Triangulation>, z: NdArray) -> PyResult<NdArra
     NdArray::with_shape(planes.into_iter().flatten().collect(), vec![rows, 3])
 }
 
+/// Build the map now so invalid triangles fail when Python creates the finder.
+fn initialize_finder(tri: Native<Triangulation>) -> PyResult<()> {
+    tri.borrow().trifinder()?;
+    Ok(())
+}
+
+fn triangle_index(finder: &TriFinder<'_>, x: f64, y: f64) -> i64 {
+    finder
+        .find(x, y)
+        .map_or(-1, |t| i64::try_from(t).unwrap_or(i64::MAX))
+}
+
+/// A single point needs no input or output buffers.
+fn find_one(tri: Native<Triangulation>, x: f64, y: f64) -> PyResult<i64> {
+    Ok(triangle_index(&tri.borrow().trifinder()?, x, y))
+}
+
 /// The triangle holding each point `(x[i], y[i])`, `-1` outside.
 fn find(tri: Native<Triangulation>, x: NdArray, y: NdArray) -> PyResult<NdArray<i64>> {
     let tri = tri.borrow();
-    let finder = TriFinder::new(&tri)?;
+    let finder = tri.trifinder()?;
     Ok(NdArray::from_vec(
         x.data
             .iter()
             .zip(&y.data)
-            .map(|(&x, &y)| {
-                finder
-                    .find(x, y)
-                    .map_or(-1, |t| i64::try_from(t).unwrap_or(i64::MAX))
-            })
+            .map(|(&x, &y)| triangle_index(&finder, x, y))
             .collect(),
     ))
 }
@@ -423,6 +435,8 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("neighbors", neighbors)?;
     module.add("is_delaunay", is_delaunay)?;
     module.add("plane_coefficients", plane_coefficients)?;
+    module.add("initialize_finder", initialize_finder)?;
+    module.add("find_one", find_one)?;
     module.add("find", find)?;
     module.add("interpolate", interpolate)?;
     module.add("refine", refine)?;

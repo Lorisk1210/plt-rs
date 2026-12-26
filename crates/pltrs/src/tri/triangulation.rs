@@ -6,6 +6,7 @@ use pltrs_core::numeric::{CONTRACTION, Contraction, FusedProduct, difference_of_
 use pltrs_core::{Path, Point};
 
 use super::edge_map::EdgeMap;
+use super::finder::FinderCache;
 use super::{TriError, TriFinder, delaunay};
 
 /// An unstructured triangular grid (matplotlib's `Triangulation`).
@@ -29,6 +30,7 @@ pub struct Triangulation {
     mask: Option<Vec<bool>>,
     neighbors: Vec<[Option<usize>; 3]>,
     is_delaunay: bool,
+    pub(super) finder: FinderCache,
 }
 
 /// A triangle edge: `(triangle, edge)` where edge `e` runs from vertex `e`
@@ -85,6 +87,7 @@ impl Triangulation {
             mask: None,
             neighbors: Vec::new(),
             is_delaunay: false,
+            finder: FinderCache::default(),
         })
     }
 
@@ -106,6 +109,7 @@ impl Triangulation {
             mask: None,
             neighbors: delaunay.neighbors,
             is_delaunay: true,
+            finder: FinderCache::default(),
         })
     }
 
@@ -125,6 +129,7 @@ impl Triangulation {
                 actual: mask.len(),
             });
         }
+        self.finder = FinderCache::default();
         self.mask = mask;
         self.neighbors = self.compute_neighbors();
         Ok(self)

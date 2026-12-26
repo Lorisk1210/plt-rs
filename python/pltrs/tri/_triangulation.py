@@ -3,6 +3,8 @@ The `Triangulation` class (matplotlib's ``tri._triangulation``): an
 unstructured triangular grid, kept as a pltrs (Rust) triangulation.
 """
 
+import weakref as _weakref
+
 import numpy as np
 
 from .. import _api
@@ -83,10 +85,14 @@ class Triangulation:
         # again from the points, triangles and mask (`__setstate__`).
         state = self.__dict__.copy()
         del state["_native"]
+        if (ref := state.pop("_trifinder_ref", None)) is not None:
+            state["_trifinder"] = ref()
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        if (finder := self.__dict__.pop("_trifinder", None)) is not None:
+            self._trifinder_ref = _weakref.ref(finder)
         triangles = (None if self.is_delaunay
                      else np.array(self.triangles, dtype=np.int64, order='C'))
         self._native = _tri.new(self.x, self.y, triangles, None)
@@ -218,11 +224,16 @@ class Triangulation:
         triangulation, creating it if necessary.  This allows the same
         TriFinder object to be easily shared.
         """
-        if getattr(self, "_trifinder", None) is None:
+        ref = getattr(self, "_trifinder_ref", None)
+        finder = ref() if ref is not None else None
+        if finder is None:
             from ._trifinder import TrapezoidMapTriFinder
             self._turn_clockwise_triangles()
-            self._trifinder = TrapezoidMapTriFinder(self)
-        return self._trifinder
+            finder = TrapezoidMapTriFinder(self)
+            # The finder keeps this triangulation alive. A strong reference
+            # back would keep the map until the next cyclic collection.
+            self._trifinder_ref = _weakref.ref(finder)
+        return finder
 
     @property
     def neighbors(self):
@@ -257,6 +268,5 @@ class Triangulation:
         if getattr(self, "_cpp_triangulation", None) is not None:
             self._cpp_triangulation.set_mask(
                 self.mask if self.mask is not None else ())
-        # Recalculate TriFinder if it exists.
-        if getattr(self, "_trifinder", None) is not None:
-            self._trifinder._initialize()
+        if getattr(self, "_trifinder_ref", None) is not None:
+            _tri.initialize_finder(self._native)

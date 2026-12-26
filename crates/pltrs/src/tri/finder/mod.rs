@@ -7,12 +7,32 @@
 mod map;
 mod shuffle;
 
+use std::sync::OnceLock;
+
 use pltrs_core::Point;
 use pltrs_core::numeric::{CONTRACTION, Contraction};
 
 use self::map::{Edge, TrapezoidMap, is_right_of};
 use self::shuffle::{Mt19937, shuffle};
 use super::{TriError, Triangulation};
+
+/// The map depends only on the triangulation and its current mask.
+/// A copy of the triangulation starts without a map.
+#[derive(Debug, Default)]
+pub(super) struct FinderCache(OnceLock<Result<Box<TrapezoidMap>, map::Invalid>>);
+
+impl Clone for FinderCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for FinderCache {
+    fn eq(&self, _: &Self) -> bool {
+        // Building the map does not change the triangulation.
+        true
+    }
+}
 
 /// Finds the unmasked triangle containing a point, with matplotlib's
 /// trapezoid map (de Berg et al., "Computational Geometry", 2nd edition).
@@ -25,16 +45,39 @@ use super::{TriError, Triangulation};
 #[derive(Clone, Debug)]
 pub struct TriFinder<'a> {
     tri: &'a Triangulation,
-    map: TrapezoidMap,
+    map: &'a TrapezoidMap,
 }
 
 impl<'a> TriFinder<'a> {
-    /// Builds the trapezoid map of the unmasked triangles of `tri`.
+    /// Builds the trapezoid map on first use. All finders on `tri` share
+    /// it until [`Triangulation::set_mask`] changes the mask.
     ///
     /// Fails with [`TriError::InvalidTriangulation`] where matplotlib's
     /// does ("Triangulation is invalid"): an edge the map cannot place,
     /// as those of duplicate or overlapping triangles.
     pub fn new(tri: &'a Triangulation) -> Result<Self, TriError> {
+        let map = tri
+            .finder
+            .0
+            .get_or_init(|| TrapezoidMap::build(tri).map(Box::new))
+            .as_deref()
+            .map_err(|_| TriError::InvalidTriangulation)?;
+        Ok(Self { tri, map })
+    }
+
+    /// The triangulation being searched.
+    pub fn triangulation(&self) -> &'a Triangulation {
+        self.tri
+    }
+
+    /// The index of the triangle containing `(x, y)`, if any.
+    pub fn find(&self, x: f64, y: f64) -> Option<usize> {
+        self.map.find(Point::new(x, y))
+    }
+}
+
+impl TrapezoidMap {
+    fn build(tri: &Triangulation) -> Result<Self, map::Invalid> {
         let (points, corners) = map_points(tri);
         let mut point_triangles = vec![None; points.len()];
         let mut edges = vec![
@@ -70,19 +113,7 @@ impl<'a> TriFinder<'a> {
             }
         }
         shuffle(&mut edges[2..], &mut Mt19937::new(1234));
-        let map = TrapezoidMap::new(points, point_triangles, edges, corners)
-            .map_err(|_| TriError::InvalidTriangulation)?;
-        Ok(Self { tri, map })
-    }
-
-    /// The triangulation being searched.
-    pub fn triangulation(&self) -> &'a Triangulation {
-        self.tri
-    }
-
-    /// The index of the triangle containing `(x, y)`, if any.
-    pub fn find(&self, x: f64, y: f64) -> Option<usize> {
-        self.map.find(Point::new(x, y))
+        Self::new(points, point_triangles, edges, corners)
     }
 }
 
@@ -280,6 +311,24 @@ mod tests {
         let finder = tri.trifinder().unwrap();
         let points = [(1.6, 0.3), (1.3, 0.8), (0.0, 2.0), (0.2, 1.9)];
         assert_eq!(found(&finder, &points), [Some(2), None, None, None]);
+    }
+
+    #[test]
+    fn finders_share_the_map_until_a_valid_mask_change() {
+        let mut tri = grid3(None);
+        let map = std::ptr::from_ref(tri.trifinder().unwrap().map);
+        assert!(std::ptr::eq(map, TriFinder::new(&tri).unwrap().map));
+        let copy = tri.clone();
+        assert_eq!(tri, copy);
+        assert!(copy.finder.0.get().is_none());
+
+        assert!(tri.set_mask(Some(vec![true])).is_err());
+        assert!(std::ptr::eq(map, tri.trifinder().unwrap().map));
+        tri.set_mask(Some(vec![true; tri.ntri()])).unwrap();
+        assert!(tri.finder.0.get().is_none());
+        assert_eq!(tri.trifinder().unwrap().find(0.3, 0.1), None);
+        tri.set_mask(None).unwrap();
+        assert_eq!(tri.trifinder().unwrap().find(0.3, 0.1), Some(0));
     }
 
     #[test]

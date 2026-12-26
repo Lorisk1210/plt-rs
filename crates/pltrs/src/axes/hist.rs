@@ -211,8 +211,12 @@ impl Axes {
             broadcast("color", &options.color, datasets.len())?
         };
         let mut layout = options.binning();
+        let rc = crate::rc::params();
         if layout.bins.is_none() {
-            layout.bins = Some(rc_bins(&crate::rc::params().hist_bins)?);
+            layout.bins = Some(rc_bins(&rc.hist_bins)?);
+        }
+        if rc.internal_classic_mode && datasets.len() > 1 && layout.rwidth.is_none() {
+            layout.rwidth = Some(0.8);
         }
         let computed = hist(datasets.as_slice(), layout).map_err(PlotError::Stats)?;
         let artists = match computed.patches {
@@ -362,6 +366,32 @@ mod tests {
 
     fn three_datasets() -> Vec<Vec<f64>> {
         vec![vec![0.0, 1.0], vec![1.0, 2.0], vec![2.0, 3.0]]
+    }
+
+    #[test]
+    fn classic_mode_leaves_space_between_stacked_bins() {
+        crate::rc::context(|| {
+            crate::rc::set("_internal.classic_mode", "True").unwrap();
+            let width = |datasets: &[Vec<f64>], histtype, stacked, rwidth| {
+                let options = HistPlotOptions {
+                    bins: Some(Bins::Edges(vec![0.0, 1.0, 2.0, 3.0])),
+                    histtype,
+                    stacked,
+                    rwidth,
+                    ..HistPlotOptions::default()
+                };
+                let plot = Figure::new().subplot().hist(datasets, options).unwrap();
+                let HistArtists::Bars(bars) = plot.artists else {
+                    panic!("expected bars");
+                };
+                bars[0].patches[0].shape().width
+            };
+            let data = three_datasets();
+            assert!((width(&data, HistType::BarStacked, false, None) - 0.8).abs() < 1e-14);
+            assert!((width(&data, HistType::Bar, true, None) - 0.8).abs() < 1e-14);
+            assert!((width(&data, HistType::Bar, true, Some(0.6)) - 0.6).abs() < 1e-14);
+            assert!((width(&data[..1], HistType::Bar, true, None) - 1.0).abs() < 1e-14);
+        });
     }
 
     #[test]

@@ -20,7 +20,8 @@
 use std::collections::BTreeMap;
 
 use super::Axis;
-use super::tick_set::{Labelling, TickSet};
+use super::axis::AxisState;
+use super::tick_set::{Labelling, Tick, TickSet};
 use crate::artist::DrawContext;
 use crate::ticker::{AxisName, TickerError};
 
@@ -252,6 +253,17 @@ impl TickSet {
     }
 }
 
+impl AxisState {
+    /// The last placement, if the axis has placed its ticks successfully.
+    fn placed_ticks(&self) -> Option<&TickSet> {
+        if self.ticks_placed.get() {
+            self.ticks.as_ref().ok()
+        } else {
+            None
+        }
+    }
+}
+
 impl Axis {
     /// The gid of `group` in SVG output, which names the group it draws
     /// in: the axis, its label, its offset text, one of its ticks or a
@@ -346,12 +358,14 @@ impl Axis {
     /// `Tick` objects stand until `_update_ticks` moves them; `None` when
     /// they were never placed or their computation failed.
     pub fn placed_ticks(&self) -> Option<TickSet> {
-        self.read(|axis| {
-            axis.ticks_placed
-                .get()
-                .then(|| axis.ticks.as_ref().ok().cloned())
-                .flatten()
-        })
+        self.read(|axis| axis.placed_ticks().cloned())
+    }
+
+    /// The major (or `minor`) tick at `index` in the last placement,
+    /// including ticks outside the view. Returns `None` if the axis did
+    /// not place that tick.
+    pub fn placed_tick(&self, minor: bool, index: usize) -> Option<Tick> {
+        self.read(|axis| axis.placed_ticks()?.unclipped(minor).get(index).cloned())
     }
 
     /// The number of the tick update that placed the axis' ticks last,
@@ -375,6 +389,37 @@ impl Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placed_tick_uses_the_unclipped_index_of_each_level() {
+        use crate::figure::Figure;
+        use crate::ticker::LogLocator;
+
+        let ax = Figure::new().subplot();
+        let axis = ax.xaxis();
+        axis.set_ticks([0.0, 1.0]).set_minor_ticks([0.5, 1.5]);
+        axis.set_ticklabels(["a", "b"]).unwrap();
+        axis.set_minor_ticklabels(["c", "d"]).unwrap();
+        ax.set_xlim(0.75, 1.25).unwrap();
+        assert_eq!(axis.ticklocs(false).unwrap(), [0.0, 1.0]);
+        assert_eq!(axis.placed_tick(false, 0), None);
+
+        axis.place_ticks().unwrap();
+        let ticks = axis.placed_ticks().unwrap();
+        for minor in [false, true] {
+            let level = ticks.unclipped(minor);
+            assert_eq!(level.len(), 2);
+            for (index, tick) in level.iter().enumerate() {
+                assert_eq!(axis.placed_tick(minor, index).as_ref(), Some(tick));
+            }
+            assert_eq!(axis.placed_tick(minor, level.len()), None);
+        }
+
+        ax.set_xlim(-2.0, -1.0).unwrap();
+        axis.set_major_locator(LogLocator::default());
+        assert!(axis.place_ticks().is_err());
+        assert_eq!(axis.placed_tick(false, 0), None);
+    }
 
     #[test]
     fn formatters_keep_their_last_labelling_until_replaced() {

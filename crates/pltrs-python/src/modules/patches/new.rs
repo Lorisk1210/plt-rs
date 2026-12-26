@@ -5,9 +5,9 @@
 
 use pltrs::orientation::Orientation;
 use pltrs::patches::{
-    Annulus, Arc, Arrow, ArrowShape, Circle, CirclePolygon, Ellipse, FancyArrow, FancyArrowPatch,
-    FancyBboxPatch, Patch, PatchProps, PathShape, Polygon, Rectangle, RegularPolygon, Shadow,
-    ShadowError, StepBaseline, StepPatch, Wedge,
+    Annulus, Arc, Arrow, ArrowShape, Circle, Ellipse, FancyArrow, FancyArrowPatch, FancyBboxPatch,
+    Patch, PatchProps, PathShape, Polygon, Rectangle, RegularPolygon, Shadow, ShadowError,
+    StepBaseline, StepPatch, Wedge,
 };
 
 use super::super::patch_styles::{PyArrowStyle, PyBoxStyle, PyConnectionStyle};
@@ -75,18 +75,6 @@ fn regular_polygon(
     let mut shape = RegularPolygon::new(xy, sides, radius);
     shape.orientation = orientation;
     Ok(Patch::loose(shape, PatchProps::default()))
-}
-
-/// A loose polygonal circle of `resolution` sides.
-fn circle_polygon(
-    xy: (f64, f64),
-    radius: f64,
-    resolution: usize,
-) -> PyResult<Patch<CirclePolygon>> {
-    Ok(Patch::loose(
-        CirclePolygon::new(xy, radius).with_resolution(resolution),
-        PatchProps::default(),
-    ))
 }
 
 /// A loose elliptical arc from `theta1` to `theta2` degrees.
@@ -172,6 +160,17 @@ fn step_patch(
     baseline: Option<NdArray>,
     horizontal: bool,
 ) -> PyResult<Patch<StepPatch>> {
+    let shape = step_shape(values, edges, baseline, horizontal)?;
+    Ok(Patch::loose(shape, PatchProps::default()))
+}
+
+/// Check the baseline against the values that the patch will draw.
+pub(super) fn step_shape(
+    values: NdArray,
+    edges: NdArray,
+    baseline: Option<NdArray>,
+    horizontal: bool,
+) -> PyResult<StepPatch> {
     let baseline = match baseline {
         None => StepBaseline::None,
         Some(base) if base.shape.is_empty() => StepBaseline::Value(base.data[0]),
@@ -185,7 +184,7 @@ fn step_patch(
         } else {
             Orientation::Vertical
         });
-    Ok(Patch::loose(shape, PatchProps::default()))
+    Ok(shape)
 }
 
 /// A loose fancy box (matplotlib's `FancyBboxPatch`): the box style as its
@@ -241,7 +240,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("new_wedge", wedge)?;
     module.add("new_path_patch", path_patch)?;
     module.add("new_regular_polygon", regular_polygon)?;
-    module.add("new_circle_polygon", circle_polygon)?;
     module.add("new_arc", arc)?;
     module.add("new_annulus", annulus)?;
     module.add("new_arrow", arrow)?;

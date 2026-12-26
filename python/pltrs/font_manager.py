@@ -23,7 +23,6 @@ from io import BytesIO
 import dataclasses
 from functools import cache, lru_cache
 import functools
-import itertools
 import json
 import logging
 from numbers import Integral
@@ -646,7 +645,7 @@ class FontProperties:
         """
         Return the name of the font that best matches the font properties.
         """
-        return fontManager._family_name(findfont(self))
+        return get_font(findfont(self)).family_name
 
     def get_style(self):
         """
@@ -1011,28 +1010,6 @@ def _afm_directory(directory):
     return False
 
 
-def _bundled_afm_paths(fonts, limit, bundled=None):
-    """Regular files directly inside the two AFM directories. Skip links."""
-    paths = set()
-    # Scoring an earlier font may have redirected the whole directory.
-    if bundled is not None and fonts.resolve() != bundled:
-        return paths
-    for name in ('pdfcorefonts', 'afm'):
-        folder = fonts / name
-        try:
-            if folder.is_symlink() or folder.is_junction():
-                continue
-            with os.scandir(folder) as entries:
-                # Bound the scan even if the directory holds unrelated files.
-                files = itertools.islice(entries, limit)
-                paths.update(entry.path for entry in files
-                             if entry.is_file(follow_symlinks=False))
-        except OSError:
-            # Resolve unlisted paths individually, as we do for links.
-            pass
-    return paths
-
-
 def _entries(fontext):
     """The `FontEntry` of every font pltrs (Rust) has in the list *fontext*."""
     return [FontEntry(fname=_data_font_path(fname, fontext), index=index,
@@ -1042,6 +1019,12 @@ def _entries(fontext):
                       stretch=stretch, size='scalable')
             for fname, index, name, (style, variant, weight, stretch)
             in _font_manager.font_list(fontext)]
+
+
+@cache
+def _bundled_afm_files():
+    """The files of the AFM fonts pltrs (Rust) bundles, as `_entries` names them."""
+    return frozenset(entry.fname for entry in _entries('afm'))
 
 
 def _native_entry(entry):
@@ -1524,26 +1507,12 @@ class FontManager:
         matches better: matplotlib scores the fonts of ``afmlist`` in
         order, the bundled ones first, keeping the first best one.
         """
-        fonts = cbook._get_data_path('fonts')
-        afmlist = self.afmlist
-        if type(afmlist) is list:
-            paths = bundled = None
-        else:
-            # A custom iterator can change files as it yields entries.
-            paths = set()
-            bundled = fonts.resolve()
+        bundled = Path(cbook._get_data_path('fonts')).resolve()
+        bundled_files = _bundled_afm_files()
         best_score = 1e64 if best is None else best[1]
-        for font in afmlist:
-            if type(font) is FontEntry and type(font.fname) is str:
-                if paths is None and font.fname.startswith(str(fonts)):
-                    paths = _bundled_afm_paths(fonts, len(afmlist), bundled)
-                if paths and font.fname in paths:
-                    continue
-            if paths:
-                # Scoring a custom font can change links later in the list.
-                paths.clear()
-            if bundled is None:
-                bundled = fonts.resolve()
+        for font in self.afmlist:
+            if font.fname in bundled_files:
+                continue
             parents = Path(font.fname).resolve().parents
             if bundled in parents or (
                     directory is not None
@@ -1615,11 +1584,6 @@ class FontManager:
                 )
             )
         return fpaths
-
-    def _family_name(self, fpath):
-        """The family name of the font at *fpath*."""
-        return next((entry.name for entry in self.ttflist
-                     if entry.fname == fpath), Path(fpath).stem)
 
 
 # matplotlib looks its font list up in the cache directory as the module

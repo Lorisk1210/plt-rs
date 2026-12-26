@@ -17,6 +17,10 @@ impl PsRenderer {
     fn glyph_names(&mut self, run: &TextRun, glyph: &PlacedGlyph) -> (String, String) {
         let chars = glyph_chars(run, glyph);
         let (subset, _) = self.tracker.track(glyph.font, &chars, glyph.glyph);
+        let key = (glyph.font, subset, glyph.glyph);
+        if let Some(names) = self.glyph_name_cache.get(&key) {
+            return names.clone();
+        }
         let names = self.fonts.get(glyph.font).map(|font| {
             let ps_name: String = font
                 .postscript_name()
@@ -25,10 +29,11 @@ impl PsRenderer {
                 .collect();
             (format!("{ps_name}-{subset}"), font.glyph_name(glyph.glyph))
         });
-        match self.problems.record(names.map_err(Into::into)) {
-            Some(names) => names,
-            None => (format!("UNAVAILABLE-{subset}"), ".notdef".to_owned()),
-        }
+        let Some(names) = self.problems.record(names.map_err(Into::into)) else {
+            return (format!("UNAVAILABLE-{subset}"), ".notdef".to_owned());
+        };
+        self.glyph_name_cache.insert(key, names.clone());
+        names
     }
 
     /// `draw_text` for plain text laid out in points: one block per run of

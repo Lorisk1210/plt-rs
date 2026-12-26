@@ -15,13 +15,34 @@ import functools
 from numbers import Real
 import types
 
-from . import _unusable
+from . import _lazy_imports, _unusable
 from ._native import patches as _patches
-from ._patch_styles import _native_spec
+from ._patch_styles import _Described, _native_spec, calls_program
 
+_own_state = _lazy_imports.module(globals(), "._own_state")
 
 #: No mutation scale kept (see `FancyStylesMixin.set_mutation_scale`).
 _NOT_KEPT = object()
+
+_STYLE_ACCESSORS = {
+    "_bbox_transmuter": (_patches.get_boxstyle, _patches.set_boxstyle),
+    "_arrow_transmuter": (_patches.get_arrowstyle, _patches.set_arrowstyle),
+    "_connector": (_patches.get_connectionstyle, _patches.set_connectionstyle),
+}
+
+
+@functools.cache
+def _style_state(key):
+    """Track edits while the patch still uses this style."""
+    get, set_style = _STYLE_ACCESSORS[key]
+
+    def take(patch, style):
+        if get(patch._native) == patch.__dict__[key][1]:
+            set_style(patch._native, style._spec())
+            patch.__dict__[key] = (style, get(patch._native))
+
+    return _own_state.State(key, lambda patch: patch.__dict__[key][0], take,
+                            key=lambda style: style._spec())
 
 
 def call_style(style):
@@ -40,7 +61,13 @@ def native_aspect(aspect):
 def _style_object(style, registry, **kwargs):
     """*style* as an object of *registry*: a name (with *kwargs*) makes
     one, an object is kept as it is."""
-    return registry(style, **kwargs) if isinstance(style, str) else style
+    if isinstance(style, str):
+        style = registry(style, **kwargs)
+        if isinstance(style, _Described):
+            # Only the patch holds a style made from a name until a getter
+            # hands it out. No need to compare it at each native call.
+            style._from_name = True
+    return style
 
 
 class FancyStylesMixin:
@@ -57,6 +84,22 @@ class FancyStylesMixin:
                 if name not in vars(cls):
                     setattr(cls, name, _owned(vars(FancyStylesMixin)[name], cls))
 
+    def _watch_style(self, key, style):
+        if (isinstance(style, _Described) and not getattr(style, "_from_name", False)
+                and not calls_program(style)):
+            if _own_state.kept(self, key) is not style:
+                _own_state.keep(self, _style_state(key), style)
+        elif "_own_state" in self.__dict__:
+            _own_state.drop(self, key)
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        from . import _pickling
+        for key in _STYLE_ACCESSORS:
+            if key in state:
+                _pickling.when_readable(
+                    self, lambda key=key: self._watch_style(key, state[key][0]))
+
     def _set_style(self, key, style, registry, native_set, native_get):
         """Give the patch *style* of *registry*, set by *native_set* and
         described back by *native_get*; return the style object. A style
@@ -68,6 +111,7 @@ class FancyStylesMixin:
             native_set(self._native, _native_spec(style, registry, self))
             self.__dict__[key] = (style, native_get(self._native))
             _unusable.drop(self, key)
+        self._watch_style(key, style)
         self.stale = True
         return style
 
@@ -81,6 +125,10 @@ class FancyStylesMixin:
         if kept != description:
             style = registry(description)
             self.__dict__[key] = (style, description)
+        if isinstance(style, _Described) and (
+                _own_state.kept(self, key) is style or not _own_state._read_by_package(self)):
+            style.__dict__.pop("_from_name", None)
+            self._watch_style(key, style)
         return style
 
     def _keep_mutation(self, scale, aspect):

@@ -55,28 +55,28 @@ def _native_bins(bins):
     return floats(bins)
 
 
-def _narrow_edges(x, bins, bin_range, weights):
+def _histogram_bins(x, bins, bin_range, weights):
     """
-    The edges of *bins* (a count or a strategy name) for the datasets *x*
-    when their values are floats narrower than ``float64`` or complex
-    numbers, which numpy's `~numpy.histogram` computes in their type
-    (matplotlib then makes them floats, numpy warning of the imaginary
-    parts it drops); None otherwise, for pltrs (Rust) to compute in
-    ``float64``.
+    Return the bin specification and whether the estimator has integer
+    samples. numpy uses the common type of all datasets to choose the edges.
+    For narrow floats and complex numbers, compute the edges in that type
+    before the samples become doubles.
     """
     arrays = [np.asarray(xi) for xi in x]
     dtype = np.result_type(*[a.dtype for a in arrays]) if arrays else None
+    if dtype is not None and dtype.kind in "iu":
+        return bins, isinstance(bins, str) and bins in _ESTIMATORS
     if (dtype is None or dtype.kind not in "fc"
             or dtype.kind == "f" and dtype.itemsize >= 8
             or np.iterable(bins) and not isinstance(bins, str)):
-        return None
+        return bins, False
     data = np.concatenate([a.ravel() for a in arrays])
     if bin_range is None and np.isfinite(data).any():
         bin_range = (np.nanmin(data), np.nanmax(data))
     if weights is not None:
         weights = np.concatenate([np.asarray(wi, float) for wi in weights])
     edges = np.histogram_bin_edges(data, _native_bins(bins), bin_range, weights)
-    return np.array(edges, float) if dtype.kind == "c" else edges
+    return (np.array(edges, float) if dtype.kind == "c" else edges), False
 
 
 #: The names of numpy's bin estimators (`numpy.histogram_bin_edges`).
@@ -89,7 +89,7 @@ def _plain_histogram(x, bins, bin_range, weights):
     an estimator's name or edges, and a *bin_range* of two numbers."""
     def numbers(values):
         return np.asarray(values).dtype.kind in "iuf"
-    # (Complex values are binned as numpy bins them, see `_narrow_edges`.)
+    # (Complex values are binned as numpy bins them, see `_histogram_bins`.)
     return (all(np.asarray(xi).dtype.kind in "iufc" for xi in x)
             and all(wi is None or numbers(wi) for wi in weights)
             and (bins is None
@@ -341,8 +341,11 @@ such objects
         (``plt.stairs(*np.histogram(data))``), or by setting *histtype* to
         'step' or 'stepfilled' rather than 'bar' or 'barstacked'.
         """
-        if takes_any_from_program(type(self), ('bar', 'barh', 'fill')):
-            # matplotlib's makes what it plots through these.
+        # A step needs one edge. To shift it left or right, matplotlib
+        # reads a second edge. Let its code raise before it adds a patch.
+        if (takes_any_from_program(type(self), ('bar', 'barh', 'fill'))
+                or (histtype in ('step', 'stepfilled') and np.ndim(bins) == 1
+                    and len(bins) < (1 if align == 'mid' else 2))):
             return _composed_reference.hist(self, x, bins, range, density, weights, cumulative,
                 bottom, histtype, align, orientation, rwidth, log, color, label, stacked,
                 **kwargs)
@@ -404,10 +407,8 @@ such objects
         if histtype.startswith('bar') and rwidth is not None:
             # matplotlib clips the relative width of the bars with numpy.
             np.clip(rwidth, 0, 1)
-        edges = _narrow_edges(x, bins, bin_range,
-                              None if weights is None else w)
-        if edges is not None:
-            bins = edges
+        bins, integer_samples = _histogram_bins(
+            x, bins, bin_range, None if weights is None else w)
         x = [floats(xi) for xi in x]
         if color is None:
             colors = []
@@ -428,7 +429,7 @@ such objects
             None if weights is None else [floats(wi) for wi in w],
             (_native_bins(bins),
              None if bin_range is None else tuple(map(float, bin_range)),
-             bool(density), cumulative, bool(stacked)),
+             bool(density), cumulative, bool(stacked), integer_samples),
             (histtype, align, orientation,
              None if rwidth is None else float(rwidth),
              None if bottom is None else floats(bottom), bool(log)),
@@ -443,9 +444,9 @@ such objects
                 for bar in bars:
                     # matplotlib's bars are made of the float arrays of the
                     # histogram: their geometry is numpy floats.
-                    _values.remember_all(bar, dict(zip(
-                        ("x", "y", "width", "height"),
-                        np.float64(bar._fields()[:4]))), ("x", "y", "width", "height"))
+                    fields = np.float64(mpatches._rectangle_fields(bar, 4))
+                    for name, value in zip(bar._UNIT_FIELDS, fields):
+                        _values.remember(bar, name, value)
                 container = BarContainer(
                     bars,
                     datavalues=np.asarray(values),

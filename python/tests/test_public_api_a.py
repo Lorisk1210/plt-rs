@@ -105,6 +105,30 @@ def test_collection_names():
     assert [p.codes for p in paths] == [None]
 
 
+def test_scatter_style_getters_follow_changes_to_edges_and_hatches():
+    _, ax = plt.subplots()
+    points = ax.scatter([0, 1], [1, 0], c=["red", "blue"], edgecolors="face",
+                        linewidths=[1, 2], linestyle=(0, (3, 1)))
+    points.set_hatchcolor("edge")
+    assert points.get_hatchcolor() is points.get_edgecolor() is points.get_facecolor()
+    assert (points.get_hatch(), points.get_capstyle(), points.get_joinstyle()) == (None,) * 3
+
+    points.set(hatch="//", hatch_linewidth=0.25, capstyle="round", joinstyle="bevel",
+               antialiased=[True, False], edgecolor="black")
+    assert points.get_hatchcolor() is points.get_edgecolor()
+    assert points.get_edgecolor().tolist() == [[0, 0, 0, 1]]
+    assert (points.get_hatch(), points.get_hatch_linewidth()) == ("//", 0.25)
+    assert (points.get_capstyle(), points.get_joinstyle()) == ("round", "bevel")
+    assert points.get_antialiased().tolist() == [True, False]
+    assert list(points.get_linewidth()) == [1, 2]
+    assert points.get_linestyle() == [(0, [3, 1]), (0, [6, 2])]
+
+    points.set_hatchcolor("yellow")
+    points.set_edgecolor(None)
+    assert points.get_edgecolor().shape == (0, 4)
+    assert points.get_hatchcolor().tolist() == [[1, 1, 0, 1]]
+
+
 @pytest.mark.parametrize("cls, vertices, count, sums, codes", [
     (hatch.HorizontalHatch, 12, 6, [6, 6], 18),
     (hatch.VerticalHatch, 12, 6, [6, 6], 18),

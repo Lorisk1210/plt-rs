@@ -256,7 +256,20 @@ impl Axes {
             .transform
             .get_or_insert_with(|| self.trans_data())
             .clone();
-        let points = grid_points_in_data(Some(&transform), self.id(), mesh.finite_points());
+        let mut points = mesh.finite_points();
+        let (x_data, y_data) = transform.data_directions(self.id());
+        if (x_data || y_data) && !transform.contains_branch(&self.trans_data()) {
+            // A mesh in a blend also contributes limits along the axis
+            // given in fractions. Map those fractions through the view.
+            self.unstale_view();
+            let to_data = transform.then(self.trans_data().inverted());
+            let resolved = to_data.resolve(&*self.raw().figure_state().borrow());
+            if let Ok(map) = resolved {
+                map.transform_points(&mut points);
+            }
+        } else {
+            points = grid_points_in_data(Some(&transform), self.id(), points);
+        }
         let span = |coord: fn(&Point) -> f64| {
             let values = points.iter().map(coord);
             let min = values.clone().fold(f64::INFINITY, f64::min);
@@ -314,6 +327,30 @@ mod tests {
             .unwrap();
         assert_eq!(mesh.sticky_edges(), (vec![0.0, 30.0], vec![0.0, 20.0]));
         assert_eq!((ax.xlim(), ax.ylim()), ((0.0, 30.0), (0.0, 20.0)));
+    }
+
+    #[test]
+    fn a_blended_mesh_maps_axes_fractions_into_the_current_view() {
+        for polygons in [true, false] {
+            let ax = Figure::new().subplot();
+            ax.set_ylim(25.0, 45.0).unwrap();
+            let options = PcolorOptions {
+                props: CollectionProps::default().transform(ax.trans_xaxis()),
+                ..PcolorOptions::default()
+            };
+            let grid = Mesh::from_coords([1.0, 3.0], [0.0, 1.0], counting_field(1, 1));
+            let mesh = if polygons {
+                ax.pcolor(grid, options)
+            } else {
+                ax.pcolormesh(grid, options)
+            }
+            .unwrap();
+            let (x, y) = mesh.sticky_edges();
+            assert!((x[0] - 1.0).abs() < 1e-12 && (x[1] - 3.0).abs() < 1e-12);
+            assert!((y[0] - 25.0).abs() < 1e-12 && (y[1] - 45.0).abs() < 1e-12);
+            assert!((ax.data_lim().bbox.y0() - 25.0).abs() < 1e-12);
+            assert!((ax.data_lim().bbox.y1() - 45.0).abs() < 1e-12);
+        }
     }
 
     #[test]

@@ -354,6 +354,23 @@ def test_findfont_cache():
     assert scenario_findfont_cache() == FINDFONT_CACHE
 
 
+def test_findfont_reads_the_font_lists_a_program_changes_in_place():
+    def find():
+        return os.path.basename(fontManager.findfont(FontProperties(family=["sans-serif"])))
+
+    pltrs.rcParams["font.sans-serif"] = ["DejaVu Sans"]
+    assert find() == "DejaVuSans.ttf"
+    families = pltrs.rcParams["font.sans-serif"]
+    families.insert(0, "DejaVu Serif")
+    assert find() == "DejaVuSerif.ttf"
+    with pltrs.rc_context({"font.sans-serif": ["DejaVu Sans Mono"]}):
+        assert find() == "DejaVuSansMono.ttf"
+    assert find() == "DejaVuSerif.ttf"
+    del families[0]
+    assert find() == "DejaVuSans.ttf"
+    assert pltrs.rcParams["font.sans-serif"] is families
+
+
 def test_missing_font_file(caplog, tmp_path):
     assert scenario_missing_font_file(caplog, tmp_path) == MISSING_FONT_FILE
 

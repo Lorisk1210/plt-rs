@@ -1492,8 +1492,15 @@ class CheckButtons(_Buttons):
         """
         Return a list of the status (True/False) of all of the check buttons.
         """
+        facecolors = self._buttons.get_facecolors()
+        # Only transparent black means unchecked. Let same_color handle
+        # other color formats and report invalid values changed in place.
+        if (type(facecolors) is np.ndarray and facecolors.dtype == float
+                and facecolors.ndim == 2 and facecolors.shape[1] == 4
+                and ((facecolors >= 0) & (facecolors <= 1)).all()):
+            return facecolors.any(axis=1).tolist()
         return [not colors.same_color(color, colors.to_rgba("none"))
-                for color in self._buttons.get_facecolors()]
+                for color in facecolors]
 
     def get_checked_labels(self):
         """Return a list of labels currently checked by user."""

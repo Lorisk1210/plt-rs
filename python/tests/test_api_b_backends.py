@@ -196,6 +196,26 @@ def test_pdf_file_reuses_font_names_by_path_and_subset():
         pdf.fontName(sans, [])
 
 
+@pytest.mark.parametrize("boolean", [bool, np.bool_])
+def test_pdf_file_reuses_subsets_named_by_the_renderer(boolean):
+    pltrs.rcParams["pdf.fonttype"] = 3
+    out, pdf = _document()
+    pdf.newPage(1, 1)
+    renderer = bp.RendererPdf(pdf, 72, 1, 1)
+    path = fm.findfont("DejaVu Sans")
+    renderer.draw_text(renderer.new_gc(), 2, 12, "Aπ", fm.FontProperties(fname=path), 0)
+    renderer.finalize()
+    names = pdf._fontNames
+    for subset in (0, 1):
+        name = pdf.fontName(path, boolean(subset))
+        assert name is names[path, subset]
+        assert pdf.fontName(path, subset) is name
+    pdf.finalize()
+    pdf.close()
+    for name in names.values():
+        assert name.pdfRepr() + b" " in out.getvalue()
+
+
 def test_pdf_file_keeps_font_name_when_file_changes(tmp_path):
     path = tmp_path / "DejaVuSans.ttf"
     shutil.copyfile(fm.findfont("DejaVu Sans"), path)

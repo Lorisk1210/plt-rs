@@ -763,6 +763,13 @@ class PdfFile:
             kept = self._embedded_fonts.get(key) or self._given.fonts.get(key)
             if kept is not None:
                 return kept
+            if isinstance(subset, (bool, np.bool_)) and os.path.isfile(path.path):
+                # The renderer may have named these subsets already.
+                # False shares a key with 0, and True shares a key with 1.
+                name = self._fontNames.get(key)
+                if name is not None:
+                    self._embedded_fonts[key] = name
+                    return name
             count = _pdf_kept.plain_subset(subset)
             if count is None or not os.path.isfile(path.path):
                 # matplotlib names any file and subset, and fails only

@@ -562,6 +562,7 @@ class PdfFile:
         self.infoDict = _create_pdf_info_dict('pdf', metadata or {})
         self._native = _backends.pdf_pages_new(_native_info_of(self.infoDict))
         self._dviFontInfo = {}   # maps pdf names to dvifonts
+        self._embedded_fonts = {}  # (FontPath, subset) to Name
         self._image_objects = {}  # images by id: (image, name)
         self._given = _pdf_kept.Given()
         # The names of the objects, for the error of an unwritten one.
@@ -680,6 +681,7 @@ class PdfFile:
 
     def close(self):
         """Flush all buffers and free all resources."""
+        self._embedded_fonts.clear()
         self._document_file.finish(_backends.pdf_file_close(self._native))
 
     def write(self, data):
@@ -753,24 +755,26 @@ class PdfFile:
     def _font_name(self, fname, subset):
         """The name of *subset* of the font file *fname*."""
         if str(fname).endswith('.afm'):
-            name = _backends.pdf_file_core_font_name(
-                self._native, os.path.basename(fname))
+            name = self._name_object(_backends.pdf_file_core_font_name(
+                self._native, os.path.basename(fname)))
         else:
             path = fname if isinstance(fname, FontPath) else FontPath(fname, 0)
-            count = _pdf_kept.plain_subset(subset)
-            kept = self._given.fonts.get((path, subset))
+            key = path, subset
+            kept = self._embedded_fonts.get(key) or self._given.fonts.get(key)
             if kept is not None:
                 return kept
+            count = _pdf_kept.plain_subset(subset)
             if count is None or not os.path.isfile(path.path):
                 # matplotlib names any file and subset, and fails only
                 # writing the fonts (`writeFonts`).
-                name = self._given.fonts[(path, subset)] = self._name_object(
+                name = self._given.fonts[key] = self._name_object(
                     _backends.pdf_file_reserve_font_name(self._native))
                 return name
-            name = _backends.pdf_file_font_name(
+            value = _backends.pdf_file_font_name(
                 self._native, path.path, path.face_index, count)
+            name = self._embedded_fonts[key] = self._name_object(value)
         _log.debug('Assigning font %s (subset %d) = %r', name, subset, fname)
-        return self._name_object(name)
+        return name
 
     def dviFontName(self, dvifont):
         """

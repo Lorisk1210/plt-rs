@@ -180,6 +180,38 @@ def test_pdf_file_fonts():
         assert pdf.type1Descriptors == {}
 
 
+def test_pdf_file_reuses_font_names_by_path_and_subset():
+    _, pdf = _document()
+    props = fm.FontProperties(family=["DejaVu Sans", "DejaVu Serif"])
+    sans = fm.findfont("DejaVu Sans")
+    first = pdf.fontName(props)
+    assert pdf.fontName(str(sans), 0.0) is first
+    assert pdf.fontName(sans, False) is first
+    props.set_family("DejaVu Serif")
+    assert pdf.fontName(props) == bp.Name("F2")
+    second = pdf.fontName(sans, 1)
+    assert second == bp.Name("F3")
+    assert pdf.fontName(sans, np.int64(1)) is second
+    with pytest.raises(TypeError):
+        pdf.fontName(sans, [])
+
+
+def test_pdf_file_keeps_font_name_when_file_changes(tmp_path):
+    path = tmp_path / "DejaVuSans.ttf"
+    shutil.copyfile(fm.findfont("DejaVu Sans"), path)
+    _, pdf = _document()
+    name = pdf.fontName(str(path))
+    shutil.copyfile(fm.findfont("DejaVu Serif"), path)
+    assert pdf.fontName(str(path)) is name
+    path.unlink()
+    assert pdf.fontName(fm.FontPath(str(path), 0)) is name
+    assert pdf.fontName(fm.FontPath(str(path), 1)) == bp.Name("F2")
+    with pytest.raises(KeyError):
+        pdf.writeFonts()
+    _, other = _document()
+    assert other.fontName(str(path)) is not name
+
+
 def test_pdf_file_embeds_only_truetype_fonts_drawn():
     _, pdf = _document()
     # As matplotlib's, which maps the codes back to the characters it drew

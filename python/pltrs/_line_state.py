@@ -50,7 +50,7 @@ def columns(line):
     """The x and the y numbers drawn, as the two views of the line's own
     array that matplotlib's ``_x`` and ``_y`` are: the same views while the
     array is the same."""
-    xy = hand_out(line, XY)
+    xy = line._drawn_state(XY)
     # The line holds the views weakly: while the program has one, it is
     # the same at every read, and it holds the array (which owns its
     # numbers, read from pltrs (Rust)); once the program has none, nothing

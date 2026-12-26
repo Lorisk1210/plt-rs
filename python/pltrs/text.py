@@ -303,7 +303,7 @@ class _TextFont(_mirrors.Mirroring):
 
     def push(self, fontproperties):
         text = self._text_ref()
-        if text is not None:
+        if text is not None and text.__dict__.get("_font_object") is fontproperties:
             _text.set_fontproperties(text._native, FontManager._props(fontproperties))
 
 
@@ -574,6 +574,7 @@ class Text(Artist):
         # docstring inherited
         check_copyable(other)
         self._took_from(other, _text.update_from(self._native, other._native))
+        self.__dict__.pop("_font_object", None)
         if "_picker" in other.__dict__:
             self._picker = other._picker
         self.stale = True

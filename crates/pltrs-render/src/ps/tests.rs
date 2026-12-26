@@ -132,6 +132,58 @@ fn text_embeds_type3_fonts() {
     ));
 }
 
+fn layout(text: &str, family: &str) -> TextRun {
+    TextEngine::global()
+        .layout_line(text, &FontRequest::new(FontQuery::families([family])), 72.0)
+        .expect("bundled font")
+}
+
+#[test]
+fn glyph_names_are_local_to_each_font() {
+    let sans = layout("Λ", "DejaVu Sans");
+    let serif = layout("θ", "DejaVu Serif");
+    assert_eq!(sans.glyphs[0].glyph, serif.glyphs[0].glyph);
+    let mut r = renderer(true);
+    for run in [&sans, &serif, &sans] {
+        r.draw_text(&GraphicsContext::default(), run, Point::new(0.0, 0.0), 0.0);
+    }
+    let ps = document(r).text;
+    assert_eq!(ps.matches("/Lambda glyphshow").count(), 2);
+    assert_eq!(ps.matches("/theta glyphshow").count(), 1);
+}
+
+#[test]
+fn one_glyph_can_belong_to_two_subsets() {
+    let mut r = renderer(true);
+    // Give each spelling of the fi ligature its own subset.
+    r.tracker = CharacterTracker::new(1);
+    for text in ["fi", "\u{fb01}", "fi"] {
+        let run = layout(text, "DejaVu Sans");
+        r.draw_text(&GraphicsContext::default(), &run, Point::new(0.0, 0.0), 0.0);
+    }
+    let ps = document(r).text;
+    assert_eq!(ps.matches("/Encoding [/fi] def").count(), 2);
+    assert_eq!(ps.matches("/DejaVuSans-1 10.000 selectfont").count(), 2);
+    assert_eq!(ps.matches("/DejaVuSans-2 10.000 selectfont").count(), 1);
+    assert_eq!(ps.matches("/fi glyphshow").count(), 3);
+}
+
+#[test]
+fn evicting_cached_names_keeps_subset_assignments() {
+    let mut r = renderer(true);
+    let first_subset: String = ('\u{100}'..='\u{1ff}').collect();
+    for text in [first_subset.as_str(), "★"].repeat(2) {
+        let run = layout(text, "DejaVu Sans");
+        r.draw_text(&GraphicsContext::default(), &run, Point::new(0.0, 0.0), 0.0);
+    }
+    assert_eq!(r.glyph_name_cache.len(), 256);
+    let ps = document(r).text;
+    assert_eq!(ps.matches("/DejaVuSans-1 10.000 selectfont").count(), 2);
+    assert_eq!(ps.matches("/DejaVuSans-2 10.000 selectfont").count(), 2);
+    assert_eq!(ps.matches("/Amacron glyphshow").count(), 2);
+    assert_eq!(ps.matches("/uni2605 glyphshow").count(), 2);
+}
+
 #[test]
 fn afm_text_is_placed_by_its_metrics_and_nothing_is_embedded() {
     let mut r = PsRenderer::new(

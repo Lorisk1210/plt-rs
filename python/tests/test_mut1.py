@@ -288,6 +288,46 @@ def test_barb_limits_use_the_paths_in_display_coordinates():
     assert box.get_points().tolist() == [[1, 2], [4.5, 9]]
 
 
+@pytest.mark.parametrize("callback", ["data", "shape"])
+def test_barb_limits_read_paths_before_the_transform_checks_its_branches(callback):
+    _, ax = small_axes()
+    barbs = ax.barbs([1.], [2.], [10], [0])
+    barbs.set_verts([[(0, 0), (1, 0), (0, 2)]])
+    barbs.set_offset_transform(transforms.IdentityTransform())
+
+    class ClearPaths(transforms.IdentityTransform):
+        @property
+        def depth(self):
+            barbs.set_verts([])
+            return super().depth
+
+    def clear_paths(other):
+        barbs.set_verts([])
+        return True, True
+
+    if callback == "data":
+        data = ClearPaths()
+    else:
+        barbs.get_transform().contains_branch_separately = clear_paths
+        data = transforms.CompositeGenericTransform(
+            transforms.IdentityTransform(), transforms.IdentityTransform())
+
+    assert barbs.get_datalim(data).get_points().tolist() == [[1, 2], [4.5, 9]]
+    assert np.isinf(barbs.get_datalim(transforms.IdentityTransform()).get_points()).all()
+
+
+def test_barb_limits_apply_a_non_affine_path_transform():
+    _, ax = small_axes()
+    barbs = ax.barbs([1.], [2.], [10], [0])
+    transform = transforms.IdentityTransform()
+    transform.is_affine = False
+    seen = []
+    transform.transform_path_non_affine = lambda path: seen.append(path) or path
+    barbs.set_transform(transform)
+    barbs.get_datalim(ax.transData)
+    assert seen == barbs.get_paths()
+
+
 def test_barb_limits_call_an_overridden_path_getter():
     from pltrs.quiver import Barbs
 
@@ -297,6 +337,27 @@ def test_barb_limits_call_an_overridden_path_getter():
 
     _, ax = small_axes()
     barbs = Empty(ax, [1.], [2.], [10], [0], transform=ax.transData)
+    assert np.isinf(barbs.get_datalim(ax.transData).get_points()).all()
+
+
+def test_barb_limits_use_the_getter_bound_to_the_instance():
+    from pltrs.quiver import Barbs
+
+    class Empty(Barbs):
+        def __getattribute__(self, name):
+            if name == "get_paths":
+                return lambda: []
+            return super().__getattribute__(name)
+
+    _, ax = small_axes()
+    barbs = Empty(ax, [1.], [2.], [10], [0], transform=ax.transData)
+    assert np.isinf(barbs.get_datalim(ax.transData).get_points()).all()
+
+
+def test_barb_limits_call_a_replacement_on_the_base_class(monkeypatch):
+    _, ax = small_axes()
+    barbs = ax.barbs([1.], [2.], [10], [0])
+    monkeypatch.setattr(collections.Collection, "get_paths", lambda self: [])
     assert np.isinf(barbs.get_datalim(ax.transData).get_points()).all()
 
 

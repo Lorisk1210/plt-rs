@@ -15,6 +15,7 @@ import functools
 import math
 from numbers import Real
 import operator
+import types as _types
 import warnings
 
 import numpy as np
@@ -601,11 +602,12 @@ class Collection(mcolorizer.ColorizingArtist):
         # sequence of the same paths while pltrs (Rust) draws them.
         return _own_state.hand_out(self, _state.PATHS)
 
-    def _can_defer_paths(self):
+    def _can_defer_paths(self, get_paths):
         """Whether only pltrs (Rust) holds the path list and the getters are unchanged."""
         cls = type(self)
         state = self.__dict__
-        return (cls.get_paths is Collection.get_paths and "get_paths" not in state
+        return (type(get_paths) is _types.MethodType and get_paths.__self__ is self
+                and get_paths.__func__ is _OWN_GET_PATHS
                 and cls._read_paths is Collection._read_paths and "_read_paths" not in state
                 and cls.get_offsets is Collection.get_offsets and "get_offsets" not in state
                 and "_paths_set" not in state and "_unit_paths" not in state
@@ -813,13 +815,19 @@ class Collection(mcolorizer.ColorizingArtist):
             # then don't use them for autoscaling.
             return mtransforms.Bbox.null()
 
-        # For shapes in display units, such as wind barbs, the offsets
-        # usually give the limits. Only copy paths if we need their vertices.
-        if type(transform) is mtransforms.IdentityTransform and self._can_defer_paths():
+        # For wind barbs in data coordinates the offsets give the limits.
+        # A custom transform can replace the paths during the branch check,
+        # so read them first in that case.
+        get_paths = self.get_paths
+        if (type(transform) is mtransforms.IdentityTransform and transform.is_affine is True
+                and type(transData) is mtransforms.CompositeGenericTransform
+                and vars(transform).keys().isdisjoint(
+                    ("contains_branch", "contains_branch_separately"))
+                and self._can_defer_paths(get_paths)):
             paths = None
             has_paths = _collections.has_paths(self._native)
         else:
-            paths = self.get_paths()
+            paths = get_paths()
             has_paths = len(paths)
         if not has_paths:
             # No paths to transform
@@ -840,7 +848,7 @@ class Collection(mcolorizer.ColorizingArtist):
             # offset.  LineCollections that have no offsets can
             # also use this algorithm (like streamplot).
             if paths is None:
-                paths = self.get_paths()
+                paths = get_paths()
             if isinstance(offsets, np.ma.MaskedArray):
                 offsets = offsets.filled(np.nan)
                 # get_path_collection_extents handles nan but not masked arrays
@@ -1543,6 +1551,10 @@ class Collection(mcolorizer.ColorizingArtist):
             self.cmap, self._mapped.dtype.kind in "iub")
         _collections.set_mapping(self._native, self.cmap, self._colorizer.norm,
                                  self._handing_norm())
+
+
+# A program can replace the getter on Collection itself.
+_OWN_GET_PATHS = Collection.get_paths
 
 
 class _CollectionWithSizes(Collection):

@@ -41,22 +41,40 @@ pub fn draw_image(
         alpha.clamp(0.0, 1.0)
     };
     let mut surface = Surface::new(target, clip.rect, clip.mask)?;
-    let width = image.width() as usize;
-    if width == 0 {
+    let Some(bounds) = surface.bounds else {
+        return Ok(());
+    };
+    let top = y.max(bounds.y0());
+    let first_row = top.abs_diff(y);
+    if first_row >= image.height() {
         return Ok(());
     }
+    // Every visible row has the same source columns.
+    let width = image.width() as usize;
+    let Some((start, end)) = surface.visible(top, x, width) else {
+        return Ok(());
+    };
     let (convert_alpha, cover) = if clip.mask.is_some() {
         (true, 255)
     } else {
         (false, (alpha * 255.0) as u8)
     };
-    let mut colors = Vec::with_capacity(width);
-    for (row_index, row) in image.data().chunks_exact(width * 4).enumerate() {
-        let Some(dy) = i32::try_from(row_index).ok().and_then(|r| y.checked_add(r)) else {
-            break;
-        };
+    let span = Span {
+        x: x + start as i32,
+        covers: Covers::Solid {
+            len: (end - start) as u32,
+            cover,
+        },
+    };
+    let mut colors = Vec::with_capacity(end - start);
+    let rows = image
+        .data()
+        .chunks_exact(width * 4)
+        .skip(first_row as usize);
+    for (dy, row) in (top..bounds.y1()).zip(rows) {
+        let pixels = &row.as_chunks::<4>().0[start..end];
         colors.clear();
-        colors.extend(row.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| {
+        colors.extend(pixels.iter().map(|&[r, g, b, a]| {
             let a = if convert_alpha {
                 (f64::from(a) * alpha) as u8
             } else {
@@ -64,13 +82,6 @@ pub fn draw_image(
             };
             Rgba8::new(r, g, b, a)
         }));
-        let span = Span {
-            x,
-            covers: Covers::Solid {
-                len: image.width(),
-                cover,
-            },
-        };
         surface.blend_colors(dy, span, &colors);
     }
     Ok(())
@@ -223,6 +234,35 @@ mod tests {
         draw_image(&mut target, &img, 0, 0, 0.5, &Clip::NONE.with_mask(&mask)).unwrap();
         assert_eq!(target.pixel(0, 0), Some(Rgba8::new(10, 20, 30, 100)));
         assert_eq!(target.pixel(1, 0), Some(Rgba8::default()));
+    }
+
+    #[test]
+    fn clipped_image_matches_the_visible_crop() {
+        let image = Pixmap::from_vec(6, 5, (0..120).collect()).unwrap();
+        let crop = image.copy_region(3, 2, 2, 2).unwrap();
+        let mask = Mask::from_vec(4, 4, (0..16).map(|i| i * 17).collect()).unwrap();
+        for clip in [Clip::NONE, Clip::NONE.with_mask(&mask)] {
+            let mut target = Pixmap::filled(4, 4, Rgba8::new(10, 20, 30, 175)).unwrap();
+            let mut expected = target.clone();
+            draw_image(&mut expected, &crop, 1, 1, 0.65, &clip).unwrap();
+            let clipped = Clip {
+                rect: Some(ClipBox::new(1, 1, 3, 3)),
+                ..clip
+            };
+            draw_image(&mut target, &image, -2, -1, 0.65, &clipped).unwrap();
+            assert_eq!(target, expected);
+        }
+    }
+
+    #[test]
+    fn images_outside_the_target_draw_nothing() {
+        let mut target = Pixmap::new(2, 2).unwrap();
+        let image = Pixmap::filled(2, 2, Rgba8::new(1, 2, 3, 255)).unwrap();
+        for offset in [i32::MIN, -2, 2, i32::MAX] {
+            draw_image(&mut target, &image, offset, 0, 1.0, &Clip::NONE).unwrap();
+            draw_image(&mut target, &image, 0, offset, 1.0, &Clip::NONE).unwrap();
+        }
+        assert_eq!(target, Pixmap::new(2, 2).unwrap());
     }
 
     #[test]

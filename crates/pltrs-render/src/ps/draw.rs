@@ -128,7 +128,14 @@ impl PsRenderer {
 
     /// `_draw_ps`: wraps the path commands `ps` with the properties of
     /// `gc`, then fills, hatches and strokes as requested.
-    fn draw_ps(&mut self, ps: &str, gc: &GraphicsContext, face: Option<Rgba>, paint: bool) {
+    fn draw_ps(
+        &mut self,
+        ps: &str,
+        gc: &GraphicsContext,
+        face: Option<Rgba>,
+        paint: bool,
+        clip: &mut Option<String>,
+    ) {
         let rgb = gc.stroke_color();
         let might_stroke = gc.linewidth > 0.0 && !self.transparent(Some(rgb));
         let stroke = paint && might_stroke;
@@ -142,8 +149,21 @@ impl PsRenderer {
             self.set_color([rgb.r, rgb.g, rgb.b], true);
         }
         self.body.push_str("gsave\n");
-        let clip = self.clip_cmd(gc);
-        self.body.push_str(&clip);
+        if let Some(cmd) = clip {
+            self.body.push_str(cmd);
+        } else {
+            let cmd = self.clip_cmd(gc);
+            self.body.push_str(&cmd);
+            // A NaN transform never matches a stored clip. Each item must
+            // define a new procedure in that case.
+            if gc
+                .clip_path
+                .as_ref()
+                .is_none_or(|c| c.transform.values().into_iter().all(f64::is_finite))
+            {
+                *clip = Some(cmd);
+            }
+        }
         self.body.push_str(ps.trim());
         self.body.push('\n');
         if let (true, Some(face)) = (fill, face) {
@@ -179,6 +199,7 @@ impl PsRenderer {
         path: &Path,
         transform: Affine2D,
         face: Option<Rgba>,
+        clip_cmd: &mut Option<String>,
     ) {
         let clip = face.is_none() && gc.hatch.is_none();
         let simplify = if clip {
@@ -187,7 +208,7 @@ impl PsRenderer {
             None
         };
         let ps = self.convert(path, transform, clip, simplify);
-        self.draw_ps(&ps, gc, face, true);
+        self.draw_ps(&ps, gc, face, true, clip_cmd);
     }
 
     /// `draw_markers`: a marker procedure `o` called at every vertex.
@@ -236,7 +257,7 @@ impl PsRenderer {
         for at in segment_ends(path, transform, Some(page)) {
             cmd.push(format!("{} {} o", general(at.x), general(at.y)));
         }
-        self.draw_ps(&cmd.join("\n"), gc, face, false);
+        self.draw_ps(&cmd.join("\n"), gc, face, false, &mut None);
     }
 
     /// `draw_path_collection`: one procedure per path when that is
@@ -246,11 +267,14 @@ impl PsRenderer {
         gc: &GraphicsContext,
         collection: &PathCollection<'_>,
     ) {
+        // All items use the same clip. Define it inside the first item's
+        // gsave and repeat the command inside each subsequent gsave.
+        let mut clip = None;
         let len_path = collection.paths.first().map_or(0, |p| p.vertices().len());
         let uses = collection.uses_per_path();
         if len_path + 3 * uses + 3 >= (len_path + 2) * uses {
             for item in collection.items(gc) {
-                self.ps_path(&item.gc, item.path, item.transform, item.fill);
+                self.ps_path(&item.gc, item.path, item.transform, item.fill, &mut clip);
             }
             return;
         }
@@ -271,7 +295,7 @@ impl PsRenderer {
                 general(item.offset.y),
                 names[item.path_index]
             );
-            self.draw_ps(&ps, &item.gc, item.fill, true);
+            self.draw_ps(&ps, &item.gc, item.fill, true, &mut clip);
         }
         self.path_collection_id += 1;
     }

@@ -84,6 +84,85 @@ fn paths_write_changed_properties_only() {
 }
 
 #[test]
+fn collections_apply_the_clip_inside_each_gsave() {
+    let mut r = renderer(true);
+    let mut gc = GraphicsContext {
+        clip_rect: Some(Bbox::from_bounds(1.0, 2.0, 3.0, 4.0)),
+        clip_path: Some(ClipPath::new(square(), Affine2D::IDENTITY)),
+        ..GraphicsContext::default()
+    };
+    let skipped = Point::new(f64::NAN, 0.0);
+    let mut collection = PathCollection {
+        paths: &[square()],
+        offsets: &[skipped; 3],
+        facecolors: &[Rgba::BLACK, Rgba::WHITE],
+        ..PathCollection::default()
+    };
+    r.draw_path_collection(&gc, &collection);
+    assert!(!r.take_body().contains("clip"));
+
+    let offsets = [skipped, Point::new(1.0, 2.0), Point::new(3.0, 4.0)];
+    collection.offsets = &offsets;
+    r.draw_path_collection(&gc, &collection);
+    let ps = r.take_body();
+    assert!(ps.contains("gsave\n/c0 {"));
+    assert!(ps.contains("} bind def\n1 2 3 4 rectclip\nc0\n1 2 p1_0\n"));
+    assert!(ps.contains("grestore\ngsave\n1 2 3 4 rectclip\nc0\n3 4 p1_0\n"));
+
+    gc.clip_rect = None;
+    gc.clip_path = Some(ClipPath::new(square(), Affine2D::translation(5.0, 6.0)));
+    collection.offsets = &offsets[1..];
+    r.draw_path_collection(&gc, &collection);
+    let inline = r.take_body();
+    assert!(inline.contains("gsave\n/c1 {\n5 6 m\n"));
+    assert_eq!(inline.matches("\nc1\n").count(), 2);
+    assert!(!inline.contains("rectclip"));
+
+    gc.clip_path = Some(ClipPath::new(Path::default(), Affine2D::IDENTITY));
+    r.draw_path_collection(&gc, &collection);
+    let empty = r.take_body();
+    assert!(empty.contains("/c2 {\n\nclip\nnewpath\n} bind def"));
+    assert_eq!(empty.matches("\nc2\n").count(), 2);
+}
+
+#[test]
+fn collections_keep_nonfinite_clip_rules() {
+    let mut r = renderer(true);
+    let collection = PathCollection {
+        paths: &[square()],
+        offsets: &[Point::ORIGIN; 3],
+        facecolors: &[Rgba::BLACK],
+        ..PathCollection::default()
+    };
+    let mut gc = GraphicsContext {
+        clip_rect: Some(Bbox::from_bounds(1.0, 2.0, 3.0, 4.0)),
+        clip_path: Some(ClipPath::new(
+            Path::polyline(vec![Point::new(f64::INFINITY, 0.0)]),
+            Affine2D::IDENTITY,
+        )),
+        ..GraphicsContext::default()
+    };
+    r.draw_path_collection(&gc, &collection);
+    assert_eq!(
+        r.take_body()
+            .matches("gsave\n1 2 3 4 rectclip\n0 0 p0_0")
+            .count(),
+        3
+    );
+
+    gc.clip_path = Some(ClipPath::new(
+        square(),
+        Affine2D::translation(f64::NAN, 0.0),
+    ));
+    r.draw_path_collection(&gc, &collection);
+    let ps = r.take_body();
+    for i in 0..3 {
+        assert!(ps.contains(&format!("gsave\n/c{i} {{")));
+        assert!(ps.contains(&format!("rectclip\nc{i}\n0 0 p1_0")));
+    }
+}
+
+#[test]
 fn markers_are_procedures() {
     let mut r = renderer(true);
     let positions = Path::polyline(vec![Point::new(1.5, 2.0), Point::new(3.0, 4.0)]);

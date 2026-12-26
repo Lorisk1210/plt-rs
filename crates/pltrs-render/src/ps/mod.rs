@@ -365,7 +365,7 @@ impl Renderer for PsRenderer {
         transform: &Affine2D,
         fill: Option<Rgba>,
     ) {
-        self.ps_path(gc, path, *transform, fill);
+        self.ps_path(gc, path, *transform, fill, &mut None);
     }
 
     fn draw_markers(

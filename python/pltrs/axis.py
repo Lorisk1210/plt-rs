@@ -1549,11 +1549,11 @@ class Axis(DrawnWith, Artist):
         Update ticks (position and labels) using the current data interval of
         the axes.  Return the list of ticks that will be drawn.
         """
+        from . import _tick_updates
         own = self.__dict__.get("_own_update")
         if own:
             # Called by the program's `_update_ticks` of the object, which
             # pltrs (Rust) ticks the axis through.
-            from . import _tick_updates
             return _tick_updates.own_update(self, *own)
         # Called by the program's `_update_ticks` itself: the axis is
         # ticked meanwhile as if it had none.
@@ -1565,18 +1565,22 @@ class Axis(DrawnWith, Artist):
         finally:
             if placing:
                 del self.__dict__["_own_update"]
-        self._moved_ticks()
+        # place_ticks already called the formatters for the visible levels.
         ticks = []
         for minor in (False, True):
-            locs = self.get_ticklocs(minor=minor)
-            if not len(locs):
+            params = self._minor_tick_kw if minor else self._major_tick_kw
+            if not _held_axis._tick_group_visible(params):
                 continue
-            ticker = self.minor if minor else self.major
-            ticker.formatter.format_ticks(locs)
+            locator = self.get_minor_locator() if minor else self.get_major_locator()
+            if isinstance(locator, NullLocator):
+                continue
+            locs = self.get_ticklocs(minor=minor)
             ticks += self._tick_objects(minor, len(locs))[:len(locs)]
-        view_low, view_high = sorted(self.get_view_interval())
-        return [tick for tick in ticks if view_low <= tick.get_loc() <= view_high
-                or np.isclose(tick.get_loc(), (view_low, view_high)).any()]
+        if not ticks:
+            return []
+        self._moved_ticks()
+        drawn = _tick_updates._drawn(self, [tick.get_loc() for tick in ticks])
+        return [tick for tick, visible in zip(ticks, drawn) if visible]
 
     def _moved_ticks(self):
         """matplotlib's `_update_ticks` moves each tick it places, which

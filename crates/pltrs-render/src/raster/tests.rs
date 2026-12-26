@@ -4,6 +4,7 @@
 use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 
 use super::*;
+use crate::collection::PathCollection;
 use crate::gc::GraphicsContext;
 use crate::quad_mesh::QuadMesh;
 use crate::renderer::Renderer;
@@ -38,7 +39,7 @@ fn hatch_tiles_follow_the_style_and_use_the_current_clip() {
     let path = square(0.0, 0.0, 48.0, 48.0);
     let ink = Rgba::BLACK.with_alpha(0.5);
     for dpi in [72.0, 100.75] {
-        let mut r = RasterRenderer::new(48.0, 48.0, dpi).unwrap();
+        let mut r = RasterRenderer::new(160.0, 160.0, dpi).unwrap();
         let base = hatched("//", ink, 1.0);
         for mut gc in [
             base.clone(),
@@ -50,13 +51,13 @@ fn hatch_tiles_follow_the_style_and_use_the_current_clip() {
             base,
         ] {
             r.clear();
-            r.draw_path(&gc, &path, &Affine2D::translation(100.0, 0.0), None);
+            r.draw_path(&gc, &path, &Affine2D::translation(200.0, 0.0), None);
             gc.clip_rect = Some(Bbox::from_extents(2.0, 2.0, 42.0, 42.0));
             gc.clip_path = Some(ClipPath::new(
                 square(0.0, 0.0, 24.0, 48.0),
                 Affine2D::identity(),
             ));
-            let mut fresh = RasterRenderer::new(48.0, 48.0, dpi).unwrap();
+            let mut fresh = RasterRenderer::new(160.0, 160.0, dpi).unwrap();
             for renderer in [&mut r, &mut fresh] {
                 renderer.draw_path(&gc, &path, &Affine2D::identity(), None);
                 assert_eq!(renderer.take_errors(), []);
@@ -69,7 +70,7 @@ fn hatch_tiles_follow_the_style_and_use_the_current_clip() {
 
 #[test]
 fn empty_and_invalid_hatches_do_not_reuse_a_previous_tile() {
-    let mut r = RasterRenderer::new(32.0, 32.0, 100.0).unwrap();
+    let mut r = RasterRenderer::new(160.0, 160.0, 100.0).unwrap();
     let path = square(0.0, 0.0, 32.0, 32.0);
     let draw = |r: &mut RasterRenderer, pattern| {
         r.draw_path(
@@ -88,15 +89,40 @@ fn empty_and_invalid_hatches_do_not_reuse_a_previous_tile() {
     assert_eq!(r.take_errors(), []);
     assert_eq!(
         r.pixmap(),
-        &Pixmap::filled(32, 32, Rgba8::TRANSPARENT_WHITE).unwrap()
+        &Pixmap::filled(160, 160, Rgba8::TRANSPARENT_WHITE).unwrap()
     );
+}
+
+#[test]
+fn small_canvases_release_large_tiles_after_a_path_or_collection() {
+    let mut r = RasterRenderer::new(128.0, 128.0, 600.0).unwrap();
+    let gc = hatched("//", Rgba::BLACK, 1.0);
+    let path = square(0.0, 0.0, 60.0, 60.0);
+    let offsets = [Point::ORIGIN, Point::new(64.0, 64.0)];
+    for p in offsets {
+        r.draw_path(&gc, &path, &Affine2D::translation(p.x, p.y), None);
+        assert_eq!(r.hatch_tiles, []);
+    }
+    let expected = r.pixmap().clone();
+    r.clear();
+    let collection = PathCollection {
+        paths: &[path],
+        offsets: &offsets,
+        hatchcolors: &[Rgba::BLACK],
+        ..PathCollection::default()
+    };
+    r.draw_path_collection(&gc, &collection);
+    assert_eq!(r.pixmap(), &expected);
+    assert_eq!(r.hatch_tiles, []);
+    assert_eq!(r.take_errors(), []);
 }
 
 #[test]
 fn large_hatch_tiles_draw_without_retention_and_failures_repeat() {
     let gc = hatched("/", Rgba::BLACK, 1.0);
-    let path = square(0.0, 0.0, 32.0, 32.0);
-    let mut r = RasterRenderer::new(32.0, 32.0, 1024.0).unwrap();
+    let path = square(0.0, 0.0, 256.0, 256.0);
+    // This tile fits in half the canvas buffer but exceeds the 2 MiB limit.
+    let mut r = RasterRenderer::new(1536.0, 1536.0, 1024.0).unwrap();
     r.draw_path(&gc, &path, &Affine2D::identity(), None);
     let (pixels, _) = r.pixmap().data().as_chunks::<4>();
     assert!(pixels.iter().any(|p| p[3] != 0));

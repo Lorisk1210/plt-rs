@@ -102,6 +102,14 @@ impl RasterRenderer {
         }
     }
 
+    // A tile covers one square inch and can exceed the canvas size.
+    // Between draws, limit each of the two entries to half the canvas buffer.
+    fn trim_hatch_tiles(&mut self) {
+        let limit = self.pixmap.data().len() / 2;
+        self.hatch_tiles
+            .retain(|(key, tile)| tile.data().len() + key.pattern.len() <= limit);
+    }
+
     /// The hatch tile of `spec`: matplotlib's hatch path (density 6) scaled
     /// to an `int(dpi)`-pixel tile, filled and stroked with square caps.
     fn hatch_tile(&mut self, spec: &Hatch) -> Option<Pixmap> {
@@ -282,6 +290,9 @@ impl Renderer for RasterRenderer {
             };
             let face = item.fill.map(|c| item.gc.fill_color(c));
             self.draw_conditioned(&item.gc, path, face, rect, masked);
+        }
+        if gc.hatch.is_some() {
+            self.trim_hatch_tiles();
         }
         self.conditioned = conditioned;
         self.flattened = flattened;
@@ -473,6 +484,9 @@ impl RasterRenderer {
             &mut conditioned,
         );
         self.draw_conditioned(gc, &conditioned, face, rect, masked);
+        if gc.hatch.is_some() {
+            self.trim_hatch_tiles();
+        }
         self.conditioned = conditioned;
     }
 }

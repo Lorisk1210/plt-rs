@@ -761,7 +761,12 @@ def test_a_setter_between_a_change_and_a_draw_leaves_the_change():
 
 @pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
 def test_setting_styles_of_a_scatter_whose_offsets_are_held_compares_nothing():
+    import gc
+
     from pltrs import _own_state
+
+    # Release figures with stale callbacks before counting native calls.
+    gc.collect()
 
     fig, ax = small_axes()
     points = ax.scatter(np.arange(50.0), np.arange(50.0))

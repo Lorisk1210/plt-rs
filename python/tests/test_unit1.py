@@ -9,6 +9,8 @@ matplotlib through the alias of ``python/tests/leaks/alias``.
 """
 
 import datetime
+import sys
+import types
 import uuid
 
 import numpy as np
@@ -266,6 +268,72 @@ def test_bar_of_masked_dates_fails_as_matplotlib():
                        r"1970-01-01T00:00:00\), but Matplotlib dates must be between "
                        r"year 0001 and 9999\.$"):
         fig.canvas.draw()
+
+
+def test_date_axis_uses_datetime64_without_an_object_array():
+    class Dates:
+        def to_numpy(self):
+            return np.array(["NaT", "1970-01-02T12:00"], dtype="datetime64[us]")
+
+        def __array__(self, dtype=None, copy=None):
+            raise AssertionError("Use the datetime64 array from to_numpy()")
+
+    _, ax = plt.subplots()
+    ax.xaxis.update_units([D0])
+    np.testing.assert_array_equal(ax.convert_xunits(Dates()), [np.nan, 1.5])
+
+
+def test_date_axis_converts_pandas_dates_and_keeps_numbers():
+    pd = pytest.importorskip("pandas")
+    _, ax = plt.subplots()
+    ax.xaxis.update_units([D0])
+    index = pd.DatetimeIndex([pd.NaT, "1970-01-02 12:00"])
+    for values in (index, pd.Series(index)):
+        np.testing.assert_array_equal(ax.convert_xunits(values), [np.nan, 1.5])
+        assert ax.convert_xunits(values[:0]).shape == (0,)
+    numbers = pd.Series([0., 1.5])
+    assert ax.convert_xunits(numbers) is numbers
+
+
+def test_numeric_units_leave_lazy_pandas_unloaded(monkeypatch):
+    class LazyPandas(types.ModuleType):
+        def __getattribute__(self, name):
+            raise AssertionError(f"Unexpected access to pandas.{name}")
+
+    _, ax = plt.subplots()
+    monkeypatch.setitem(sys.modules, "pandas", LazyPandas("pandas"))
+    numbers = range(2)
+    assert ax.convert_xunits(numbers) is numbers
+
+
+@pytest.mark.parametrize("setup", ["update_units", "convert_units"])
+def test_date_axis_keeps_its_converter_when_the_registry_changes(setup):
+    class Hours(mdates.DateConverter):
+        @staticmethod
+        def convert(value, unit, axis):
+            return 24 * mdates.date2num(value)
+
+    _, ax = plt.subplots()
+    values = np.array(["1970-01-02T12:00"], dtype="datetime64[us]")
+    getattr(ax.xaxis, setup)(values)
+    munits.registry[np.datetime64] = Hours()
+    ax.yaxis.update_units(values)
+    np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
+    np.testing.assert_array_equal(ax.convert_yunits(values), [36])
+
+
+def test_cleared_date_axis_waits_for_a_new_converter():
+    _, ax = plt.subplots()
+    values = np.array(["1970-01-02T12:00"], dtype="datetime64[us]")
+    ax.xaxis.update_units(values)
+    with pytest.warns(pltrs.MatplotlibDeprecationWarning):
+        ax.xaxis.converter = None
+    converter = munits.registry.pop(np.datetime64)
+    assert ax.convert_xunits(values) is values
+    assert ax.xaxis.get_converter() is None
+    munits.registry[np.datetime64] = converter
+    np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
+    assert ax.xaxis.get_converter() is converter
 
 
 def test_stairs_take_masked_data():

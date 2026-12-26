@@ -618,7 +618,7 @@ class _ScalarMappable(_ColorizerInterface):
         """
         self._mapped = None
         self._colorizer = colorizer
-        self._handed_norm = colorizer.norm  # see _norm_replaced
+        self._note_handed(colorizer.norm)
 
         self.colorbar = None
         self._id_colorizer = self._colorizer.callbacks.connect('changed', self.changed)
@@ -721,9 +721,17 @@ class _ScalarMappable(_ColorizerInterface):
         matplotlib's ``Colorbar.update_normal`` does for a new norm (pltrs:
         the norm's parameters reach pltrs (Rust) as copies); remembers it.
         """
-        replaced = self.norm is not self.__dict__.get("_handed_norm")
-        self._handed_norm = self.norm
+        norm = self.norm
+        replaced = norm is not self.__dict__.get("_handed_norm")
+        self._note_handed(norm)
         return replaced
+
+    def _note_handed(self, norm):
+        """Remember *norm* as the one handed to pltrs (Rust), and which of
+        its limits a draw is to scale (`ColorizingArtist._scale_as_drawn`):
+        those it has none of now."""
+        self._handed_norm = norm
+        self._limits_to_scale = (norm.vmin is None, norm.vmax is None)
 
     @staticmethod
     def _check_exclusionary_keywords(colorizer, **kwargs):
@@ -880,13 +888,11 @@ class ColorizingArtist(_ScalarMappable, artist.Artist):
     def _handing_norm(self):
         """
         Whether the norm about to be handed to pltrs (Rust) replaces the one
-        handed last (`_norm_replaced`); the same norm first takes the limits a
-        draw scaled it to, which stay with it. The draws counted from then on
-        are those that scale the norm handed.
+        handed last (`_norm_replaced`, whose read of the norm first gives the
+        same norm the limits a draw scaled it to, which stay with it). The
+        draws counted from then on are those that scale the norm handed.
         """
         replaced = self._norm_replaced()
-        if not replaced:
-            self._scale_as_drawn()
         self._handed_draws = self._mapping_draws()
         return replaced
 
@@ -900,7 +906,10 @@ class ColorizingArtist(_ScalarMappable, artist.Artist):
         Give the norm the limits it has none of that pltrs (Rust)'s draws
         scaled it to, as matplotlib's draw autoscales the norm object itself
         (from the data it maps) when nothing scaled it before (the norm
-        pltrs (Rust) was last handed, drawn since it was handed).
+        pltrs (Rust) was last handed, drawn since it was handed). A limit
+        that it had then, or got from a draw, and has no more is one that
+        the program just unset (``norm.vmin = None``): it stays unset until
+        the next draw.
         """
         norm = self._colorizer.norm
         if (norm.scaled() or self.__dict__.get("_figure") is None
@@ -908,11 +917,14 @@ class ColorizingArtist(_ScalarMappable, artist.Artist):
                 or self._mapping_draws() <= self.__dict__.get("_handed_draws", 0)):
             return
         vmin, vmax = self._drawn_clim()
+        scale_vmin, scale_vmax = self._limits_to_scale
         with norm.callbacks.blocked():
-            if norm.vmin is None and vmin is not None:
+            if scale_vmin and norm.vmin is None and vmin is not None:
                 norm.vmin = vmin
-            if norm.vmax is None and vmax is not None:
+            if scale_vmax and norm.vmax is None and vmax is not None:
                 norm.vmax = vmax
+        self._limits_to_scale = (norm.vmin is None and scale_vmin,
+                                 norm.vmax is None and scale_vmax)
 
 
 def _auto_norm_from_scale(scale_cls):

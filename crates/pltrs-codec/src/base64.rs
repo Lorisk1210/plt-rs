@@ -63,6 +63,37 @@ impl std::fmt::Display for Base64Error {
 
 impl std::error::Error for Base64Error {}
 
+// Alphabet values fit in six bits. All other entries set a higher bit.
+const PAD: u8 = 64;
+const LINE_BREAK: u8 = 65;
+const INVALID: u8 = 255;
+
+const VALUES: [u8; 256] = {
+    let mut table = [INVALID; 256];
+    let mut i = 0;
+    while i < ALPHABET.len() {
+        table[ALPHABET[i] as usize] = i as u8;
+        i += 1;
+    }
+    table[b'=' as usize] = PAD;
+    table[b'\r' as usize] = LINE_BREAK;
+    table[b'\n' as usize] = LINE_BREAK;
+    table
+};
+
+fn unpack(a: u8, b: u8, c: u8, d: u8) -> [u8; 3] {
+    [a << 2 | b >> 4, b << 4 | c >> 2, c << 6 | d]
+}
+
+fn check_characters(input: &[u8], offset: usize) -> Result<(), Base64Error> {
+    for (i, &byte) in input.iter().enumerate() {
+        if VALUES[usize::from(byte)] == INVALID {
+            return Err(Base64Error::InvalidCharacter(offset + i));
+        }
+    }
+    Ok(())
+}
+
 /// The bytes of base64 `text` (standard alphabet, with padding). Line
 /// breaks (`\n`, `\r`) are skipped, as in [`encode_lines`]'s output.
 ///
@@ -77,35 +108,45 @@ impl std::error::Error for Base64Error {}
 /// When `text` holds other characters, or is not made of whole groups of
 /// four characters with padding only at the end.
 pub fn decode(text: &str) -> Result<Vec<u8>, Base64Error> {
-    let mut symbols = Vec::with_capacity(text.len());
-    for (at, byte) in text.bytes().enumerate() {
-        match byte {
-            b'\n' | b'\r' => {}
-            b'=' => symbols.push(None),
-            _ => {
-                let value = (0_u32..)
-                    .zip(ALPHABET)
-                    .find_map(|(value, &c)| (c == byte).then_some(value))
-                    .ok_or(Base64Error::InvalidCharacter(at))?;
-                symbols.push(Some(value));
+    let mut input = text.as_bytes();
+    // Check the first four bytes before we allocate the output.
+    check_characters(&input[..input.len().min(4)], 0)?;
+    let mut out = Vec::with_capacity(input.len() / 4 * 3);
+    while !input.is_empty() {
+        if let Some((group, rest)) = input.split_first_chunk::<4>() {
+            let [a, b, c, d] = group.map(|byte| VALUES[usize::from(byte)]);
+            if a | b | c | d < PAD {
+                out.extend_from_slice(&unpack(a, b, c, d));
+                input = rest;
+                continue;
             }
         }
+
+        // Line breaks can split a group anywhere, even between padding characters.
+        let mut bytes = input.iter();
+        let mut symbols = bytes
+            .by_ref()
+            .map(|&b| VALUES[usize::from(b)])
+            .filter(|&v| v != LINE_BREAK);
+        let Some(a) = symbols.next() else { break };
+        let [b, c, d] = std::array::from_fn(|_| symbols.next().unwrap_or(INVALID));
+        let len = match [a, b, c, d] {
+            [0..PAD, 0..PAD, 0..PAD, 0..PAD] => 3,
+            [0..PAD, 0..PAD, 0..PAD, PAD] if symbols.next().is_none() => 2,
+            [0..PAD, 0..PAD, PAD, PAD] if symbols.next().is_none() => 1,
+            _ => {
+                // An invalid character takes precedence even if it follows bad padding.
+                check_characters(input, text.len() - input.len())?;
+                return Err(Base64Error::InvalidLength);
+            }
+        };
+        out.extend_from_slice(&unpack(a, b, c, d)[..len]);
+        input = bytes.as_slice();
     }
-    if symbols.len() % 4 != 0 {
-        return Err(Base64Error::InvalidLength);
-    }
-    let groups = symbols.len() / 4;
-    let mut out = Vec::with_capacity(groups * 3);
-    for (index, group) in symbols.as_chunks::<4>().0.iter().enumerate() {
-        let kept = group.iter().take_while(|s| s.is_some()).count();
-        let padded_properly = group[kept..].iter().all(Option::is_none);
-        if kept < 2 || !padded_properly || (kept < 4 && index + 1 != groups) {
-            return Err(Base64Error::InvalidLength);
-        }
-        let n = group
-            .iter()
-            .fold(0, |n, symbol| n << 6 | symbol.unwrap_or(0));
-        out.extend_from_slice(&n.to_be_bytes()[1..kept]);
+    // Padding leaves at most two spare bytes. Release the space that
+    // line breaks took in the input, which can be most of the text.
+    if out.capacity() - out.len() > 2 {
+        out.shrink_to_fit();
     }
     Ok(out)
 }
@@ -147,11 +188,56 @@ mod tests {
     }
 
     #[test]
+    fn line_breaks_can_split_any_group() {
+        assert_eq!(decode("\r\n\n\r"), Ok(vec![]));
+        for (text, plain) in [("Zm9vYg==", "foob"), ("Zm9vYmE=", "fooba")] {
+            for at in 0..=text.len() {
+                for separator in ["\r", "\n", "\r\n"] {
+                    let mut wrapped = text.to_owned();
+                    wrapped.insert_str(at, separator);
+                    assert_eq!(decode(&wrapped).as_deref(), Ok(plain.as_bytes()));
+                }
+            }
+        }
+        assert_eq!(decode("\r/\nA\r=\n=\r"), Ok(vec![0xfc]));
+    }
+
+    #[test]
+    fn padding_discards_unused_bits() {
+        assert_eq!(decode("Z/=="), Ok(b"g".to_vec()));
+        assert_eq!(decode("Zm/="), Ok(b"fo".to_vec()));
+    }
+
+    #[test]
+    fn invalid_characters_take_precedence_over_length_and_padding() {
+        for (text, at) in [
+            ("é", 0),
+            ("\r\nA\t", 3),
+            ("Zm9v\n=abc\r\né!", 11),
+            ("Zg==\r\nAA !", 8),
+            ("Zm9vYg=\n=𝛼", 9),
+        ] {
+            assert_eq!(decode(text), Err(Base64Error::InvalidCharacter(at)));
+        }
+    }
+
+    #[test]
     fn bad_text_is_rejected() {
         assert_eq!(decode("ab$d"), Err(Base64Error::InvalidCharacter(2)));
-        assert_eq!(decode("abc"), Err(Base64Error::InvalidLength));
-        assert_eq!(decode("a==="), Err(Base64Error::InvalidLength));
-        assert_eq!(decode("ab=c"), Err(Base64Error::InvalidLength));
-        assert_eq!(decode("ab==cdef"), Err(Base64Error::InvalidLength));
+        for text in [
+            "a",
+            "ab",
+            "abc",
+            "====",
+            "a===",
+            "=abc",
+            "a=bc",
+            "ab=c",
+            "ab==cdef",
+            "abc=\r\nZg==",
+            "Zm9vYg=\n",
+        ] {
+            assert_eq!(decode(text), Err(Base64Error::InvalidLength), "{text:?}");
+        }
     }
 }

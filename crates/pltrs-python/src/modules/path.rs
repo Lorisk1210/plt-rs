@@ -9,7 +9,9 @@
 use pltrs_core::hatch::pattern_path;
 use pltrs_core::path::convert::{CleanupOptions, SimplifySettings, SketchParams, SnapMode};
 use pltrs_core::path::convert::{StringCodes, StringOptions};
-use pltrs_core::path::{CollectionError, CollectionGeometry, PolygonOptions};
+use pltrs_core::path::{
+    CollectionError, CollectionGeometry, MAX_INTERPOLATED_VERTICES, PolygonOptions,
+};
 use pltrs_core::{Affine2D, Bbox, Path, PathCode, PathError, Point};
 
 use super::transforms::{affine, bbox_array, points, points_array};
@@ -457,6 +459,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("unit_shape", unit_shape)?;
     module.add("circle", circle)?;
     module.add("hatch", hatch)?;
+    module.add_object("MAX_INTERPOLATED_VERTICES", MAX_INTERPOLATED_VERTICES)?;
     module.add("interpolated", interpolated)?;
     module.add("get_extents", get_extents)
 }

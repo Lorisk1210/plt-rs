@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pltrs._native import path as _native_path
 from pltrs.path import Path
 
 
@@ -18,14 +19,14 @@ def test_close_returns_to_each_subpath_start():
 
 
 def test_interpolation_limit_applies_to_each_subpath():
-    # The product of 257 vertices and 16384 steps exceeds the native limit.
-    # Only the last subpath has a segment to interpolate.
+    # One call would cap the step count. Only the last subpath has a line.
+    steps = _native_path.MAX_INTERPOLATED_VERTICES // 256
     codes = np.full(257, Path.MOVETO)
     codes[-1] = Path.LINETO
     path = Path(np.zeros((len(codes), 2)), codes)
     path.vertices[-1] = (1, 2)
-    result = path.interpolated(16384)
-    assert len(result) == 256 + 16384
+    result = path.interpolated(steps)
+    assert len(result) == 256 + steps
     np.testing.assert_array_equal(result.vertices[-1], [1, 2])
 
 
@@ -48,3 +49,29 @@ def test_interpolation_reads_replaced_vertices_by_subpath():
     path.vertices = np.zeros((3, 2))
     with pytest.raises(ValueError, match=r"vertices have shape \(1, 2\)"):
         path.interpolated(2)
+
+
+@pytest.mark.parametrize("setting", ["should_simplify", "simplify_threshold"])
+def test_setting_can_change_the_next_subpath(setting):
+    path = Path([(0, 0), (2, 0), (4, 0), (6, 0)], [1, 2, 1, 2])
+
+    class Setting:
+        def __float__(self):
+            path.vertices[-1] = (8, 0)
+            return 0.5
+
+        def __bool__(self):
+            return bool(float(self))
+
+    setattr(path, setting, Setting())
+    result = path.interpolated(2)
+    np.testing.assert_array_equal(result.vertices[-2:], [(6, 0), (8, 0)])
+
+
+@pytest.mark.parametrize("on_class", [False, True])
+def test_interpolation_calls_a_replaced_make_compound_path(monkeypatch, on_class):
+    path = Path([(0, 0), (2, 0), (4, 0), (6, 0)], [1, 2, 1, 2])
+    monkeypatch.setattr(Path if on_class else path, "make_compound_path",
+                        lambda *parts: parts[-1])
+    result = path.interpolated(2)
+    np.testing.assert_array_equal(result.vertices, [(4, 0), (5, 0), (6, 0)])

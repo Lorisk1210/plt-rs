@@ -33,9 +33,6 @@ _own_state = _lazy_imports.module(globals(), "._own_state")
 #: (`._own_state.PATH_OWNERS`).
 _OWNERS = "_owned_by"
 
-# Match pltrs_core::path::MAX_INTERPOLATED_VERTICES.
-_MAX_INTERPOLATED_VERTICES = 1 << 22
-
 
 @cache
 def _rcParams():
@@ -54,6 +51,13 @@ def _can_interpolate_together(path, steps):
     """Whether Rust can interpolate all components in one call."""
     if type(path) is not Path or type(steps) is not int:
         return False
+    # A getter, a conversion or an override can change the next component.
+    if (path._steps_of is not None
+            or type(path.should_simplify) not in (bool, np.bool_)
+            or type(path.simplify_threshold) is not float
+            or any(name in path.__dict__ or Path.__dict__.get(name) is not method
+                   for name, method in _COMPONENT_METHODS.items())):
+        return False
     vertices, codes = path.vertices, path.codes
     # Keep the conversions of each slice for nonstandard arrays. Rust
     # applies STOP and the vertex limit to the whole path in one call.
@@ -61,7 +65,7 @@ def _can_interpolate_together(path, steps):
             and type(codes) is np.ndarray and codes.dtype == Path.code_type
             and codes.ndim == 1 and vertices.shape == (len(codes), 2)
             and codes[0] == Path.MOVETO and Path.STOP not in codes
-            and 1 < steps <= _MAX_INTERPOLATED_VERTICES // len(vertices))
+            and 1 < steps <= _native_path.MAX_INTERPOLATED_VERTICES // len(vertices))
 
 
 class Path:
@@ -1072,6 +1076,11 @@ class Path:
         verts = _path.clip_path_to_rect(self, bbox, inside)
         paths = [Path(poly) for poly in verts]
         return self.make_compound_path(*paths)
+
+
+# Methods that a single native interpolation call skips.
+_COMPONENT_METHODS = {name: Path.__dict__[name] for name in (
+    "_iter_connected_components", "_fast_from_codes_and_verts", "make_compound_path")}
 
 
 def get_path_collection_extents(

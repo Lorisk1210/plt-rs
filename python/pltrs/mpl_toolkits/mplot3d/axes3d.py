@@ -34,7 +34,6 @@ from pltrs._artist_kwargs import keep_python_kwargs
 from pltrs._preprocess import _preprocess_data
 from pltrs._program_classes import takes_from_program
 from pltrs.axes._plotting._helpers import wrap
-from pltrs.axes._plotting.lines import _plot_datasets
 from pltrs.axes._plotting.scatter import _mapping
 from pltrs.markers import MarkerStyle
 from pltrs._text_methods import _init_added
@@ -1403,7 +1402,6 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
             If ``True``, apply the settings to all Axes with shared views.
         """
         _api.check_in_list(self._axis_names, vertical_axis=vertical_axis)
-        self.__dict__['_vertical_axis_name'] = vertical_axis
         view = (self.initial_elev if elev is None else elev,
                 self.initial_azim if azim is None else azim,
                 self.initial_roll if roll is None else roll)
@@ -1423,6 +1421,7 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         keep = _values.remember if problem is None else _values.keep
         for axes in (self._shared_axes["view"].get_siblings(self) if share
                      else [self]):
+            axes._vertical_axis_name = vertical_axis
             for name, value in zip(_VIEW_ANGLES, view):
                 keep(axes, name, value)
             axes._view_problem = problem
@@ -2331,54 +2330,38 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
                 raise TypeError("plot() for multiple values for argument 'zs'")
         else:
             zs = kwargs.pop('zs', 0)
-        # 2D plot's autoscaling flags (pyplot's `plot` passes them), which
-        # matplotlib's 3D autoscaling of every axis after it overrides.
+        xs, ys, zs = cbook._broadcast_with_masks(xs, ys, zs)
+        if len(args) > 1 or args and not isinstance(args[0], str):
+            # All lines share zs. Only the first dataset sets the 3-D limits.
+            had_data = self.has_data()
+            with self._units_of_native_axes():
+                lines = Axes.plot(self, xs, ys, *args, **kwargs)
+            for line in lines:
+                art3d.line_2d_to_3d(line, zs, zdir, axlim_clip)
+            self.auto_scale_xyz(*art3d.juggle_axes(xs, ys, zs, zdir), had_data)
+            return lines
+
+        # The native plot scales all three axes.
         kwargs.pop('scalex', None)
         kwargs.pop('scaley', None)
         kwargs = cbook.normalize_kwargs(kwargs, mlines.Line2D)
-        xs, ys, zs = cbook._broadcast_with_masks(xs, ys, zs)
-        # matplotlib's 2-D `plot` takes the units of the data first.
         self.xaxis.update_units(xs)
         self.yaxis.update_units(ys)
-        if len(args) > 1 or args and not isinstance(args[0], str):
-            # Several datasets, as 2D `plot` splits them, each at *zs*
-            # (matplotlib's `line_2d_to_3d` of every line).
-            zs = np.ma.filled(np.ma.asarray(zs, dtype=float), np.nan).ravel()
-            datasets = [
-                (x, y, np.broadcast_to(zs, len(x)), fmt, label)
-                for x, y, fmt, label in _plot_datasets([xs, ys, *args], None,
-                                                       kwargs)]
-        else:
-            datasets = [(xs, ys, zs, args[0] if args else None,
-                         kwargs.get("label"))]
-        # matplotlib places the lines along *zdir* (``juggle_axes``), which
-        # fails on a direction of no string.
         art3d.juggle_axes(xs, ys, zs, zdir)
-        lines = []
-        for x, y, z, fmt, label in datasets:
-            props = {k: v for k, v in kwargs.items() if v is not None}
-            if label is not None:
-                props["label"] = label
-            native = _mplot3d.plot(self._native, _floats(x, y, z), zdir, fmt,
-                                   mlines._native_kwargs(props, _live_transforms.root_figure(self)
-                                                         if "transform" in props else None),
-                                   bool(axlim_clip))
-            line = mlines._set_after(keep_python_kwargs(wrap(self, native, art3d.Line3D), props),
-                                     props)
-            # The 2-D data as matplotlib's `plot` gives them to the line,
-            # until a draw projects it.
-            # (Copies, as `Line2D.set_data` keeps: what the program does to
-            # its own arrays afterwards is not the line's.)
-            line._xorig, line._yorig = (mlines._copied(np.atleast_1d(x)),
-                                        mlines._copied(np.atleast_1d(y)))
-            # The 3-D data as matplotlib's `set_3d_properties` keeps them:
-            # the 2-D data the line keeps, and the z values as floats.
-            z = np.broadcast_to(cbook._to_unmasked_float_array(z).ravel(), len(x))
-            verts = art3d.juggle_axes(line._xorig, line._yorig, z, zdir)
-            _values.remember(line, "data_3d", verts)
-            _draw_problems.record(line, _draw_problems.line_problem(line, verts))
-            lines.append(line)
-        return lines
+        props = {k: v for k, v in kwargs.items() if v is not None}
+        figure = _live_transforms.root_figure(self) if "transform" in props else None
+        native = _mplot3d.plot(self._native, _floats(xs, ys, zs), zdir,
+                               args[0] if args else None,
+                               mlines._native_kwargs(props, figure), bool(axlim_clip))
+        line = wrap(self, native, art3d.Line3D)
+        mlines._set_after(keep_python_kwargs(line, props), props)
+        # Keep the 2-D data until the first draw projects the line.
+        line._xorig, line._yorig = mlines._copied(xs), mlines._copied(ys)
+        zs = np.broadcast_to(cbook._to_unmasked_float_array(zs).ravel(), len(xs))
+        verts = art3d.juggle_axes(line._xorig, line._yorig, zs, zdir)
+        _values.remember(line, "data_3d", verts)
+        _draw_problems.record(line, _draw_problems.line_problem(line, verts))
+        return [line]
 
     plot3D = plot
 

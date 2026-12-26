@@ -2277,6 +2277,9 @@ class Axis(DrawnWith, Artist):
         # The ticks position of an x- or y-axis ("top", "bottom", "left",
         # "right", "default" or "unknown"); matplotlib's base Axis has no
         # get_ticks_position of its own.
+        if self._ticks[False] or self._ticks[True]:
+            # Individual ticks can override the visibility of marks and labels.
+            return _held_axis.function(self, "get_ticks_position")(self)
         return _axis.get_ticks_position(*self._args())
 
     def _set_ticks_position(self, position):

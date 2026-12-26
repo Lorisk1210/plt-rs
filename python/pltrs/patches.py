@@ -49,6 +49,17 @@ def _rcParams():
     return rcParams
 
 
+def _cycle_color(color):
+    """Keep a cycle entry of 'none' distinct from a transparent RGBA color."""
+    pair = isinstance(color, tuple) and len(color) == 2
+    key = color[0] if pair else color
+    if not mcolors._is_nth_color(key):
+        return color
+    colors = _rcParams()['axes.prop_cycle'].by_key().get('color', ['k'])
+    entry = colors[int(key[1:]) % len(colors)]
+    return (entry, color[1]) if pair else entry
+
+
 def _number_text(value):
     """
     *value* as matplotlib's ``%s`` shows the number a patch was made with:
@@ -113,6 +124,24 @@ class Patch(Artist):
     def set_alpha(self, alpha):
         # docstring inherited: matplotlib's override has none.
         super().set_alpha(alpha)
+        self._refresh_cycle_colors()
+
+    def _refresh_cycle_colors(self):
+        """A change of alpha or fill resolves the original cycle references again."""
+        given = self.__dict__.get("_given_values", {})
+        for name in ("facecolor", "edgecolor", "hatchcolor"):
+            if name not in given:
+                continue
+            color = given[name]
+            if color is None and name == "edgecolor":
+                self._set_native(edgecolor=self._edge_drawn(None))
+                continue
+            if color is None and name == "facecolor":
+                color = self._given_color(name)
+            resolved = _cycle_color(color)
+            if resolved is not color:
+                self._set_native(**{name: resolved})
+
     zorder = 1
 
     # Whether to draw an edge by default.  Set on a
@@ -481,10 +510,17 @@ class Patch(Artist):
         directly: ``_edgeless``), is given no edge for None while it is
         filled, as matplotlib's ``_set_edgecolor`` decides.
         """
-        if (color is None and self.__dict__.get("_edgeless") and self.get_fill()
+        if color is not None:
+            return _cycle_color(color)
+        default = _rcParams()['patch.edgecolor']
+        if mcolors._is_nth_color(default):
+            if self._edge_default or not self.get_fill() or _rcParams()['patch.force_edgecolor']:
+                return _cycle_color(default)
+            return "none"
+        if (self.__dict__.get("_edgeless") and self.get_fill()
                 and not _rcParams()['patch.force_edgecolor']):
             return "none"
-        return color
+        return None
 
     def get_facecolor(self):
         """Return the face color."""
@@ -506,7 +542,8 @@ class Patch(Artist):
         """
         if color is not None:
             mcolors.to_rgba(color)
-        self._set_native(facecolor=color)
+        self._set_native(facecolor=_cycle_color(
+            _rcParams()['patch.facecolor'] if color is None else color))
         _values.remember(self, "facecolor", color)
 
     #: The colours the class gives its patches when none is given
@@ -601,7 +638,7 @@ class Patch(Artist):
     def _hatch_color(self, color):
         # Assigned as matplotlib's field is ('edge' or an RGBA colour),
         # without `set_hatchcolor`'s alpha.
-        self._set_native(hatchcolor=color)
+        self._set_native(hatchcolor=_cycle_color(color))
         _values.remember(self, "hatchcolor", color)
 
     def set_hatchcolor(self, color):
@@ -616,7 +653,7 @@ class Patch(Artist):
             color = _rcParams()['hatch.color']
         if not (isinstance(color, str) and color == 'edge'):
             mcolors.to_rgba(color)
-        self._set_native(hatchcolor=color)
+        self._set_native(hatchcolor=_cycle_color(color))
         _values.remember(self, "hatchcolor", color)
 
     def set_color(self, c):
@@ -733,11 +770,7 @@ class Patch(Artist):
         b : bool
         """
         self._set_native(fill=bool(b))
-        if self.__dict__.get("_edgeless") and self.__dict__.get(
-                "_given_values", {}).get("edgecolor") is None:
-            # matplotlib sets the edge colour given (none) again: an
-            # unfilled patch has the default edge.
-            self._set_native(edgecolor=self._edge_drawn(None))
+        self._refresh_cycle_colors()
 
     fill = property(get_fill, set_fill)
 

@@ -2587,6 +2587,14 @@ None}, default: None
         from . import _pickling
         state["_program_hooks"] = _pickling.program_hooks(self)
 
+        # A pickle can hold a second reference to an image's extent list.
+        # The program can edit that list before it calls get_extent().
+        if _own_state.OWNERS in self.__dict__:
+            for image in self._artists.values():
+                if (isinstance(image, mimage.AxesImage)
+                        and _own_state.kept(image, "extent") is not None):
+                    state.setdefault("_shared_image_extents", []).append(image)
+
         # add version information to the state
         from . import __version__
         state['__mpl_version__'] = __version__
@@ -2647,6 +2655,8 @@ None}, default: None
         if '_original_dpi' in self.__dict__:
             self.dpi = self._original_dpi
         _pickling.restore_program_hooks(self, program_hooks)
+        for image in self.__dict__.pop("_shared_image_extents", ()):
+            image._own_extent()
         if self.get_layout_engine() is not None:
             self.get_layout_engine()._attach(self)
 

@@ -191,13 +191,6 @@ def _array_size(array):
     return array.size
 
 
-@_program_classes.class_cache
-def _answers_extent_itself(cls):
-    """Whether the image class *cls* answers ``get_extent`` by a method of
-    the program's."""
-    return takes_from_program(cls, "get_extent")
-
-
 #: The extent of an image as the list matplotlib keeps (``_extent``), which
 #: the image keeps as its own once it is handed out (`._own_state`).
 _EXTENT = _own_state.State(
@@ -884,6 +877,9 @@ class AxesImage(_ImageBase):
                                measured=False)
             else:
                 _values.remember(self, "extent", extent)
+                if type(extent) is list and not isinstance(self, NonUniformImage):
+                    # The caller can edit this list before the first get_extent().
+                    _own_state.keep(self, _EXTENT, extent)
 
     def _new_native(self, colorizer, spec):
         extent = self._extent_given
@@ -910,12 +906,12 @@ class AxesImage(_ImageBase):
     def _extent(self, extent):
         # Assigned as matplotlib's field is (mpl-scatter-density): drawn
         # from the next draw, the data limits left as they are.
+        _native_image.assign_extent(
+            self._native, None if extent is None else tuple(map(float, extent)))
         if extent is None:
             self.__dict__.get("_given_values", {}).pop("extent", None)
         else:
             _values.remember(self, "extent", extent)
-        _native_image.assign_extent(
-            self._native, None if extent is None else tuple(map(float, extent)))
         _own_state.drop(self, "extent")
         if isinstance(extent, list):
             # The program's own list, as matplotlib keeps what it is assigned.
@@ -934,15 +930,20 @@ class AxesImage(_ImageBase):
         """The extent as `get_extent` of this class answers it (a class of
         the program's may answer with ``_extent``, which reads this)."""
         extent = self._read_extent()
-        if type(extent) is not list:
+        # Grid images draw their cells at the grid coordinates. Only a
+        # regular AxesImage uses the list to place its pixels in Rust.
+        if type(extent) is not list or isinstance(self, (NonUniformImage, PcolorImage)):
             return extent
-        return _own_state.hand_out(self, _EXTENT)
+        return _own_state.hand_out_kept(self, _EXTENT, extent)
 
     def _read_extent(self):
-        """The extent as given, while pltrs (Rust) holds it, else as pltrs
-        (Rust) holds it."""
-        if ("_mapped" in self.__dict__ and self._mapped is None
-                and "extent" not in self.__dict__.get("_given_values", {})):
+        """Return the fixed extent or ask pltrs (Rust) for the current pixel bounds."""
+        extent = self.__dict__.get("_given_values", {}).get("extent")
+        if type(extent) in (list, tuple):
+            # Only Python changes a fixed extent. A native read would also
+            # compare every pixel and mask entry after get_array().
+            return extent
+        if extent is None and "_mapped" in self.__dict__ and self._mapped is None:
             # matplotlib sizes an extent it was not given from the data.
             self.get_size()
         return _values.given(self, "extent", _native_image.get_extent(self._native))
@@ -952,7 +953,7 @@ class AxesImage(_ImageBase):
         ``get_extent()``: not handed out (what `get_extent` hands a program
         is the image's own from then on, `._own_state`), or what the method
         of a class of the program's answers."""
-        if _answers_extent_itself(type(self)):
+        if type(self).get_extent is not AxesImage.get_extent:
             return self.get_extent()
         return self._read_extent()
 
@@ -1051,10 +1052,12 @@ class AxesImage(_ImageBase):
             raise _api.kwarg_error("set_extent", kwargs)
         extent = tuple(map(float, values))
         _warn_identical_limits(self.axes, extent)
-        _native_image.set_extent(self._native, extent)
+        # Limit callbacks run inside set_extent. They can read, edit or
+        # replace the new list before the native call returns.
         _values.remember(self, "extent", values)
         if "_own_state" in self.__dict__:
             _own_state.drop(self, "extent")
+        _native_image.set_extent(self._native, extent)
 
     def make_image(self, renderer, magnification=1.0, unsampled=False):
         x1, x2, y1, y2 = self._extent_now()

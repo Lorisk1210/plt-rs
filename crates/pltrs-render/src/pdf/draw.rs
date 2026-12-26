@@ -176,6 +176,7 @@ impl PdfRenderer {
         self.output(&push);
         let canvas = self.canvas();
         let (mut last_x, mut last_y) = (0.0, 0.0);
+        let mut clip_set = false;
         for item in collection.items(gc) {
             let bbox = boxes[item.path_index];
             let Point { x, y } = item.offset;
@@ -186,7 +187,24 @@ impl PdfRenderer {
             {
                 continue;
             }
-            self.check_gc(&item.gc, item.fill);
+            if clip_set {
+                let target = PdfState::paint(&item.gc, item.fill);
+                let cmds = self
+                    .states
+                    .paint_delta(&target, &mut self.resources, Vec::new());
+                if !cmds.is_empty() {
+                    self.output(&cmds);
+                }
+            } else {
+                self.check_gc(&item.gc, item.fill);
+                // All items share the clip. Keep the usual comparisons for
+                // non-finite values because NaN differs even from itself.
+                clip_set = gc.clip_rect.is_none_or(|rect| rect.is_finite())
+                    && gc
+                        .clip_path
+                        .as_ref()
+                        .is_none_or(|clip| clip.transform.values().into_iter().all(f64::is_finite));
+            }
             self.output(&place(&names[item.path_index], x - last_x, y - last_y));
             (last_x, last_y) = (x, y);
         }

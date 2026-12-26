@@ -27,6 +27,7 @@ from ._native import artist as _artist, patches as _patches
 from ._patch_styles import (  # noqa: F401  (matplotlib.patches exports them)
     ArrowStyle, BoxStyle, ConnectionStyle, _native_spec, _Style, calls_program)
 
+_pickling = _lazy_imports.module(globals(), "._pickling")
 _own_state = _lazy_imports.module(globals(), "._own_state")
 # The state patches keep as an object of their own (`._own_state`).
 _state = _lazy_imports.module(globals(), "._patch_state", "_state")
@@ -47,6 +48,17 @@ def _rcParams():
     """The global rcParams (imported when first needed)."""
     from . import rcParams
     return rcParams
+
+
+def _cycle_color(color):
+    """Keep a cycle entry of 'none' distinct from a transparent RGBA color."""
+    pair = isinstance(color, tuple) and len(color) == 2
+    key = color[0] if pair else color
+    if not mcolors._is_nth_color(key):
+        return color
+    colors = _rcParams()['axes.prop_cycle'].by_key().get('color', ['k'])
+    entry = colors[int(key[1:]) % len(colors)]
+    return (entry, color[1]) if pair else entry
 
 
 def _number_text(value):
@@ -113,6 +125,24 @@ class Patch(Artist):
     def set_alpha(self, alpha):
         # docstring inherited: matplotlib's override has none.
         super().set_alpha(alpha)
+        self._refresh_cycle_colors()
+
+    def _refresh_cycle_colors(self):
+        """A change of alpha or fill resolves the original cycle references again."""
+        given = self.__dict__.get("_given_values", {})
+        for name in ("facecolor", "edgecolor", "hatchcolor"):
+            if name not in given:
+                continue
+            color = given[name]
+            if color is None and name == "edgecolor":
+                self._set_native(edgecolor=self._edge_drawn(None))
+                continue
+            if color is None and name == "facecolor":
+                color = self._given_color(name)
+            resolved = _cycle_color(color)
+            if resolved is not color:
+                self._set_native(**{name: resolved})
+
     zorder = 1
 
     # Whether to draw an edge by default.  Set on a
@@ -409,12 +439,16 @@ class Patch(Artist):
         # matplotlib copies the dash pattern *other* draws but not its
         # ``_linestyle``: the linestyle reads back as the patch's own.
         linestyle = self.get_linestyle()
+        # The native style includes stroke settings that update_from leaves alone.
+        keep = {key: self._get(key) for key in
+                ("antialiased", "capstyle", "joinstyle", "hatch_linewidth")}
         super().update_from(other)
         _patches.update_style_from(self._native, other._native)
+        self._set_native(**keep)
         self._linestyle = linestyle
         # matplotlib copies the colours as *other* keeps them (as given).
         given_color = getattr(other, "_given_color", None)
-        for name in ("facecolor", "edgecolor") if given_color is not None else ():
+        for name in ("facecolor", "edgecolor", "hatchcolor") if given_color is not None else ():
             color = given_color(name)
             if color is not _values.NONE_GIVEN:
                 _values.remember(self, name, color)
@@ -481,10 +515,17 @@ class Patch(Artist):
         directly: ``_edgeless``), is given no edge for None while it is
         filled, as matplotlib's ``_set_edgecolor`` decides.
         """
-        if (color is None and self.__dict__.get("_edgeless") and self.get_fill()
+        if color is not None:
+            return _cycle_color(color)
+        default = _rcParams()['patch.edgecolor']
+        if mcolors._is_nth_color(default):
+            if self._edge_default or not self.get_fill() or _rcParams()['patch.force_edgecolor']:
+                return _cycle_color(default)
+            return "none"
+        if (self.__dict__.get("_edgeless") and self.get_fill()
                 and not _rcParams()['patch.force_edgecolor']):
             return "none"
-        return color
+        return None
 
     def get_facecolor(self):
         """Return the face color."""
@@ -506,7 +547,8 @@ class Patch(Artist):
         """
         if color is not None:
             mcolors.to_rgba(color)
-        self._set_native(facecolor=color)
+        self._set_native(facecolor=_cycle_color(
+            _rcParams()['patch.facecolor'] if color is None else color))
         _values.remember(self, "facecolor", color)
 
     #: The colours the class gives its patches when none is given
@@ -601,7 +643,7 @@ class Patch(Artist):
     def _hatch_color(self, color):
         # Assigned as matplotlib's field is ('edge' or an RGBA colour),
         # without `set_hatchcolor`'s alpha.
-        self._set_native(hatchcolor=color)
+        self._set_native(hatchcolor=_cycle_color(color))
         _values.remember(self, "hatchcolor", color)
 
     def set_hatchcolor(self, color):
@@ -616,7 +658,7 @@ class Patch(Artist):
             color = _rcParams()['hatch.color']
         if not (isinstance(color, str) and color == 'edge'):
             mcolors.to_rgba(color)
-        self._set_native(hatchcolor=color)
+        self._set_native(hatchcolor=_cycle_color(color))
         _values.remember(self, "hatchcolor", color)
 
     def set_color(self, c):
@@ -733,11 +775,7 @@ class Patch(Artist):
         b : bool
         """
         self._set_native(fill=bool(b))
-        if self.__dict__.get("_edgeless") and self.__dict__.get(
-                "_given_values", {}).get("edgecolor") is None:
-            # matplotlib sets the edge colour given (none) again: an
-            # unfilled patch has the default edge.
-            self._set_native(edgecolor=self._edge_drawn(None))
+        self._refresh_cycle_colors()
 
     fill = property(get_fill, set_fill)
 
@@ -957,6 +995,17 @@ class _AspectRatioCorrection:
             _patches.set_aspect_ratio_correction(patch._native, float(value))
 
 
+def _rectangle_field(rectangle, index):
+    native = _patches.rectangle(rectangle._native)
+    return _values.given(rectangle, rectangle._FIELDS[index], native[index])
+
+
+def _rectangle_fields(rectangle, count):
+    """Return the first *count* fields of the rectangle as given."""
+    native = _patches.rectangle(rectangle._native)
+    return _values.given_fields(rectangle, rectangle._FIELDS[:count], native)
+
+
 class Rectangle(Patch):
     """
     A rectangle defined via an anchor point *xy* and its *width* and *height*.
@@ -1060,7 +1109,7 @@ class Rectangle(Patch):
         self._watch_geometry()
         _unit_values.follow(self, axes)
 
-    #: The names of `_fields`.
+    #: The field names in the order of `_patches.rectangle`.
     _FIELDS = ("x", "y", "width", "height", "angle", "rotation_point")
 
     def _typed_sticky_edges(self, index, edges):
@@ -1093,12 +1142,6 @@ class Rectangle(Patch):
         return _drawn_path_of(self, vertices, codes, (
             steps, _patches.set_shared_rectangle_steps))
 
-    def _fields(self):
-        """``(x, y, width, height, angle, rotation_point)``, as given
-        (matplotlib keeps them as given)."""
-        return _values.given_fields(self, self._FIELDS,
-                                    _patches.rectangle(self._native))
-
     def _set_fields(self, x=_values.NONE_GIVEN, y=_values.NONE_GIVEN,
                     width=_values.NONE_GIVEN, height=_values.NONE_GIVEN,
                     angle=_values.NONE_GIVEN, rotation_point=_values.NONE_GIVEN):
@@ -1121,7 +1164,7 @@ class Rectangle(Patch):
         pltrs (Rust) converted, where the rectangle has an Axes."""
         return _unit_values.kept_in_units(
             self, {name: given[name] for name in self._UNIT_FIELDS if name in given},
-            lambda: dict(zip(self._UNIT_FIELDS, self._fields())))
+            lambda: dict(zip(self._UNIT_FIELDS, _rectangle_fields(self, 4))))
 
     def _hold_fields(self, **given):
         """Hand pltrs (Rust) the fields *given* it can hold (see
@@ -1148,7 +1191,7 @@ class Rectangle(Patch):
     @property
     def rotation_point(self):
         """The rotation point of the patch."""
-        return self._fields()[5]
+        return _rectangle_field(self, 5)
 
     @rotation_point.setter
     def rotation_point(self, value):
@@ -1157,7 +1200,7 @@ class Rectangle(Patch):
     @property
     def angle(self):
         """Rotation angle in degrees (anti-clockwise)."""
-        return self._fields()[4]
+        return _rectangle_field(self, 4)
 
     @angle.setter
     def angle(self, value):
@@ -1165,15 +1208,15 @@ class Rectangle(Patch):
 
     def get_x(self):
         """Return the left coordinate of the rectangle."""
-        return self._fields()[0]
+        return _rectangle_field(self, 0)
 
     def get_y(self):
         """Return the bottom coordinate of the rectangle."""
-        return self._fields()[1]
+        return _rectangle_field(self, 1)
 
     def get_xy(self):
         """Return the left and bottom coords of the rectangle as a tuple."""
-        return self._fields()[:2]
+        return _rectangle_fields(self, 2)
 
     def get_corners(self):
         """
@@ -1189,11 +1232,11 @@ class Rectangle(Patch):
 
     def get_width(self):
         """Return the width of the rectangle."""
-        return self._fields()[2]
+        return _rectangle_field(self, 2)
 
     def get_height(self):
         """Return the height of the rectangle."""
-        return self._fields()[3]
+        return _rectangle_field(self, 3)
 
     def get_angle(self):
         """Get the rotation angle in degrees."""
@@ -1259,7 +1302,7 @@ class Rectangle(Patch):
     def _converted_bounds(self):
         """Convert bounds of the rectangle (matplotlib's
         ``Rectangle._convert_units``)."""
-        x, y, width, height = self._fields()[:4]
+        x, y, width, height = _rectangle_fields(self, 4)
         x0 = self.convert_xunits(x)
         y0 = self.convert_yunits(y)
         x1 = self.convert_xunits(x + width)
@@ -1345,36 +1388,40 @@ class RegularPolygon(Patch):
 
             %(Patch:kwdoc)s
         """
-        self._make_polygon(
-            xy, numVertices, radius, orientation,
-            lambda center, sides, radius, orientation: _patches.new_regular_polygon(
-                center, sides, radius, orientation))
-        super().__init__(**kwargs)
-        self._watch_geometry()
-
-    #: How pltrs (Rust) holds each field of the polygon's geometry (see
-    #: `._kept_geometry`).
-    _FIELDS = {"xy": _kept_geometry.floated_point, "radius": _kept_geometry.real,
-               "orientation": _kept_geometry.real}
-
-    def _make_polygon(self, xy, num_vertices, radius, orientation, new):
-        """Make the native polygon (*new(center, sides, radius,
-        orientation)*) of the geometry given, kept as given (see
-        `._kept_geometry`), its path made as matplotlib makes it."""
-        sides, path = _patch_arguments.regular_polygon(num_vertices)
+        sides, path = _patch_arguments.regular_polygon(numVertices)
         given = {"xy": xy, "radius": radius, "orientation": orientation}
         held = {name: _kept_geometry.hold(self, name, value, self._FIELDS[name], default)
                 for (name, value), default in zip(given.items(), ((0., 0.), 1., 0.))}
-        self._native = new(held["xy"], sides, held["radius"], held["orientation"])
-        self._num_vertices = num_vertices
+        self._native = _patches.new_regular_polygon(
+            held["xy"], sides, held["radius"], held["orientation"])
+        self._num_vertices = numVertices
         if path is not None:
             # No whole number of vertices: pltrs (Rust) holds a polygon of
             # as many vertices as matplotlib's path.
             self._given_path = path
+        super().__init__(**kwargs)
+        self._watch_geometry()
+
+    _FIELDS = {"xy": _kept_geometry.floated_point, "radius": _kept_geometry.real,
+               "orientation": _kept_geometry.real}
+
+    def _watch_xy(self):
+        """Track edits to the center while the polygon keeps the same point."""
+        xy = self.__dict__.get("_given_values", {}).get("xy")
+        if isinstance(xy, (list, np.ndarray)):
+            if _own_state.kept(self, "xy") is not xy:
+                _own_state.keep(self, _state.POLYGON_CENTER, xy)
+        elif "_own_state" in self.__dict__:
+            _own_state.drop(self, "xy")
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        _pickling.when_readable(self, self._watch_xy)
 
     def _watch_geometry(self):
         """Have the polygon recompute its transform where matplotlib's does
         while its geometry is one it fails or warns on."""
+        self._watch_xy()
         x, y, _, radius, orientation = self._fields()
         _kept_geometry.watch(self, self._FIELDS, (x, y, radius, orientation),
                              self._patch_transform_as_given)
@@ -1605,8 +1652,10 @@ class StepPatch(PathPatch):
         """Get `.StepPatch` values, edges and baseline as namedtuple."""
         from collections import namedtuple
         StairData = namedtuple('StairData', 'values edges baseline')
-        return StairData(*self.__dict__.get("_given_data",
-                                            _patches.step_patch(self._native)))
+        data = self.__dict__.get("_given_data")
+        if data is None:
+            data = _patches.step_patch(self._native)
+        return StairData(*data)
 
     def _keep_data(self, values, edges, baseline):
         """Keep the *values*, *edges* and *baseline* as matplotlib's patch
@@ -1640,11 +1689,13 @@ class StepPatch(PathPatch):
         # their shape.
         _patches.set_step_patch(
             self._native,
-            None if values is None else np.ravel(np.asarray(values, dtype=float)),
-            None if edges is None else np.ravel(np.asarray(edges, dtype=float)),
-            (baseline is None,
-             None if baseline is None else np.asarray(baseline, dtype=float)),
+            np.ravel(np.asarray(values, dtype=float)),
+            np.ravel(np.asarray(edges, dtype=float)),
+            None if baseline is None else np.asarray(baseline, dtype=float),
             self.orientation != 'vertical')
+        self.__dict__.pop("_given_path", None)
+        _unusable.drop(self, "path")
+        _own_state.drop(self, "path")
 
     def set_path(self, path):
         """Set the path of the patch, drawn until the data are set again."""
@@ -1653,10 +1704,9 @@ class StepPatch(PathPatch):
             self.__dict__["_given_path"] = path
             _unusable.keep(self, "path", path, _path_vertices, measured=False)
             return
-        self.__dict__.pop("_given_path", None)
-        _unusable.drop(self, "path")
         _patches.set_step_path(self._native, path)
-        _own_state.drop(self, "path")
+        _unusable.drop(self, "path")
+        self._keep_path(path)
 
     def _take_path(self, path):
         # docstring inherited
@@ -1704,14 +1754,16 @@ class Polygon(Patch):
         """Get the `.Path` of the polygon."""
         return self._native_path()
 
-    def _outline(self):
-        """The vertices and the closedness of the polygon."""
-        return _patches.polygon(self._native)
-
     def _set_outline(self, xy, closed):
         self._take_outline(xy, closed)
         if "_own_state" in self.__dict__:
             # A new path, as matplotlib's ``set_xy`` makes.
+            path = _own_state.kept(self, "path")
+            if path is not None and path._steps_of is not None:
+                path._steps = path._interpolation_steps
+                path._steps_of = None
+                if path._steps != 1:
+                    _patches.set_interpolation_steps(self._native, 1)
             self._forget_path()
 
     def _take_outline(self, xy, closed):
@@ -1722,7 +1774,10 @@ class Polygon(Patch):
     def _take_path(self, path):
         # docstring inherited: the vertices are the polygon's, and codes
         # that are no longer its own make the path an outline of its own.
-        self._take_outline(np.array(path.vertices, dtype=float), self.get_closed())
+        # A subclass may report closure from the edited codes. Keep the
+        # stored flag, as matplotlib does with its _closed field.
+        closed = _patches.get_closed(self._native)
+        self._take_outline(np.array(path.vertices, dtype=float), closed)
         if np.array_equal(path.codes, _patches.get_path(self._native)[1]):
             _patches.set_program_path(self._native, None)
         else:
@@ -1737,11 +1792,12 @@ class Polygon(Patch):
             return
         ends_meet = len(xy) > 1 and not (xy[0] != xy[-1]).any()
         if (closed and ends_meet) or (not closed and not (len(xy) > 2 and ends_meet)):
-            _own_state.keep(self, _state.PATH, Path(xy, closed=closed))
+            path = _state.with_steps(self, Path(xy, closed=closed))
+            _own_state.keep(self, _state.PATH, path)
 
     def get_closed(self):
         """Return whether the polygon is closed."""
-        return self._outline()[1]
+        return _patches.get_closed(self._native)
 
     def set_closed(self, closed):
         """
@@ -1752,7 +1808,7 @@ class Polygon(Patch):
         closed : bool
             True if the polygon is closed
         """
-        if self.get_closed() == bool(closed):
+        if _patches.get_closed(self._native) == bool(closed):
             return
         self._set_outline(self.get_xy(), bool(closed))
         self._outline_set()
@@ -1788,7 +1844,7 @@ class Polygon(Patch):
         """
         xy = np.asarray(xy)
         _, _ = xy.shape  # (N, 2): matplotlib unpacks it, failing otherwise.
-        closed = self.get_closed()
+        closed = _patches.get_closed(self._native)
         self._set_outline(xy.astype(float), closed)
         self._keep_given_xy(xy, closed)
         self._outline_set()
@@ -1865,18 +1921,14 @@ class Wedge(Patch):
 
     @property
     def _path(self):
-        # matplotlib's field, which its `_recompute_path` makes (a class of
-        # the program's recomputing it assigns its own: dna_features_viewer's
-        # ``ArrowWedge``) and `get_path` returns.
+        # A subclass may inspect the cached path inside _recompute_path.
+        if self._makes_own_path:
+            return self.__dict__.get("_assigned_path")
         return self.get_path()
 
     @_path.setter
     def _path(self, path):
         self.__dict__["_assigned_path"] = path
-
-    def _recompute_path(self):
-        """Make the path anew from the wedge's fields (matplotlib's)."""
-        self.__dict__.pop("_assigned_path", None)
 
     def _fields(self):
         """``(x, y, r, theta1, theta2, width)``."""
@@ -1942,7 +1994,7 @@ class Wedge(Patch):
             v = np.concatenate([arc.vertices, [(0, 0), (0, 0)]])
             c = [*arc.codes, connector, Path.CLOSEPOLY]
         # Shift and scale the wedge to the final location.
-        return Path(v * self.r + self.center, c)
+        self._path = Path(v * self.r + self.center, c)
 
     def _given(self, name, index):
         """Field *name* (at *index* of `_fields`) as assigned or given."""
@@ -2116,8 +2168,12 @@ class Arrow(Patch):
             _patch_arguments.arrow_transform(self)
         _patches.set_arrow(self._native, (float(self._x), float(self._y)),
                            (float(self._dx), float(self._dy)), float(self._width))
+        # set_data replaces the transform and keeps the same unit path.
+        self.__dict__.pop("_patch_transform", None)
         if "_own_state" in self.__dict__:
-            self._forget_path()
+            path = _own_state.kept(self, "path")
+            if path is not None and _patches.get_program_path(self._native) is not None:
+                self._take_path(path)
         self.stale = True
 
 
@@ -2198,7 +2254,8 @@ class FancyArrow(Polygon):
         of finite numbers, matplotlib's ``_make_verts`` of anything else,
         failing and warning as it does, which pltrs (Rust) then holds."""
         _values.take(self, "verts")
-        if "_native" not in self.__dict__ or self.get_closed():
+        closed = "_native" not in self.__dict__ or _patches.get_closed(self._native)
+        if closed:
             self.__dict__.pop("_xy_set", None)
         given = (self._x, self._y, self._dx, self._dy, self._width,
                  self._head_width, self._head_length, self._shape, self._overhang)
@@ -2219,7 +2276,10 @@ class FancyArrow(Polygon):
         self._given_verts = verts
         if verts is not None:
             verts = np.asarray(verts, dtype=float).reshape((-1, 2))
-            self._set_outline(np.concatenate([verts, verts[:1]]), True)
+            self._set_outline(verts, closed)
+        elif "_own_state" in self.__dict__:
+            # set_data replaces the path, including any edits to the old one.
+            self._forget_path()
 
     @property
     def verts(self):
@@ -2247,9 +2307,6 @@ class FancyArrow(Polygon):
         # Read back, and made anew by `set_data`, as matplotlib's
         # ``_make_verts``; its polygon is the one set then.
         _values.assign(self, "verts", verts)
-
-    def _outline(self):
-        return _patches.fancy_arrow_outline(self._native)
 
     def _take_outline(self, xy, closed):
         _patches.set_fancy_arrow_outline(self._native, xy, closed)
@@ -2325,15 +2382,7 @@ class CirclePolygon(RegularPolygon):
 
         %(Patch:kwdoc)s
         """
-        self._make_polygon(
-            xy, resolution, radius, 0,
-            lambda center, sides, radius, _: _patches.new_circle_polygon(
-                center, radius, sides))
-        Patch.__init__(self, **kwargs)
-        self._watch_geometry()
-
-    def _fields(self):
-        return _patches.circle_polygon(self._native)
+        super().__init__(xy, resolution, radius=radius, orientation=0, **kwargs)
 
 
 #: How pltrs (Rust) holds each field of an ellipse's geometry (see
@@ -2503,7 +2552,21 @@ class Ellipse(Patch):
     def _watch_geometry(self):
         """Have the ellipse recompute its transform where matplotlib's
         does while its geometry is one it fails or warns on."""
+        self._watch_center()
         _kept_geometry.watch(self, self._GIVEN, self._fields(), self._recompute_transform)
+
+    def _watch_center(self):
+        """Track edits to the list or array the ellipse keeps as its center."""
+        center = self.__dict__.get("_given_values", {}).get("center")
+        if isinstance(center, (list, np.ndarray)):
+            if _own_state.kept(self, "center") is not center:
+                _own_state.keep(self, _state.ELLIPSE_CENTER, center)
+        elif "_own_state" in self.__dict__:
+            _own_state.drop(self, "center")
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        _pickling.when_readable(self, self._watch_center)
 
     def _recompute_transform(self):
         """The patch transform matplotlib's draws and measures compute
@@ -3679,14 +3742,37 @@ default: 'arc3'
         super().__init__(**kwargs)
         if path is not given_path:
             _unusable.keep(self, "path", given_path, self._map_path)
+        elif path is not None:
+            self._watch_route(path)
         if ends is not None and "_unit_positions" not in self.__dict__:
             self._keep_cast((posA, posB))
+            self._given_positions = [posA, posB]
+            self._watch_route(self._given_positions)
         self.patchA = patchA
         self.patchB = patchB
         self._link_patches()
         self._keep_styles(connectionstyle, arrowstyle)
         self._keep_sizes(shrinkA, shrinkB, mutation_scale)
         self._keep_mutation(mutation_scale, mutation_aspect)
+
+    def _watch_route(self, route):
+        """Track edits to a supplied path or mutable endpoints."""
+        if isinstance(route, Path) or any(isinstance(p, (list, np.ndarray)) for p in route):
+            self._mutable_route = route
+            _own_state.keep(self, _state.ARROW_ROUTE, route)
+        elif self.__dict__.pop("_mutable_route", None) is not None:
+            _own_state.drop(self, "arrow_route")
+
+    def _take_route(self, route):
+        if isinstance(route, Path):
+            _patches.set_arrow_path(self._native, route)
+        else:
+            _patches.set_arrow_positions(self._native, *_float_ends(route))
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        if "_mutable_route" in self.__dict__:
+            _pickling.when_readable(self, lambda: self._watch_route(self._mutable_route))
 
     def _keep_styles(self, connectionstyle, arrowstyle):
         """Give the arrow the styles it is made with, as matplotlib's
@@ -3939,6 +4025,7 @@ default: 'arc3'
         for index, pos in enumerate((posA, posB)):
             if pos is not None:
                 positions[index] = pos
+        self._watch_route(())
         if _ends_in_units(positions):
             # Kept as given, converted with the units of the arrow's Axes
             # (see `._unit_values`).
@@ -3967,6 +4054,7 @@ default: 'arc3'
         _patches.set_arrow_positions(self._native, *ends)
         # Read back as given, as matplotlib keeps them.
         self._given_positions = positions
+        self._watch_route(positions)
 
     def _kept_order(self):
         """The order matplotlib's ``_get_path_in_displaycoord`` computes with
@@ -4055,12 +4143,16 @@ default: 'arc3'
     def _path_original(self):
         """The path the arrow runs along (None for an arrow between two
         points), which matplotlib's subclasses set where they draw."""
+        route = self.__dict__.get("_mutable_route")
+        if isinstance(route, Path):
+            return route
         _, path = _patches.arrow_route(self._native)
         return None if path is None else Path(*path)
 
     @_path_original.setter
     def _path_original(self, path):
         _patches.set_arrow_path(self._native, path)
+        self._watch_route(path)
         self.stale = True
 
     @property
@@ -4195,6 +4287,7 @@ def _connection_end_property(index, part, doc):
                                     _held_connection_end(*ends[index]))
         self._given_points = [end[0] for end in ends]
         self._given_ends[index] = ends[index][1:]
+        self._watch_route(self._given_points)
         self._keep_unusable_ends()
         self.stale = True
 
@@ -4325,6 +4418,13 @@ class ConnectionPatch(FancyArrowPatch):
         self.patchA = patchA
         self.patchB = patchB
         self._link_patches()
+        self._keep_unusable_ends()
+        self._watch_route(self._given_points)
+
+    def _take_route(self, points):
+        for index, (xy, end) in enumerate(zip(points, self._given_ends)):
+            _patches.set_connection_end(self._native, bool(index),
+                                        _held_connection_end(xy, *end))
         self._keep_unusable_ends()
 
     def _place_ends(self):

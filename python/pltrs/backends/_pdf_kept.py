@@ -107,11 +107,13 @@ def plain_alphas(alpha):
 
 
 def plain_subset(subset):
-    """The subset *subset* as pltrs (Rust) holds it (a count; a whole
-    number stands for the same count, as matplotlib's dictionary of names
-    finds it), else None."""
-    if isinstance(subset, bool) or not isinstance(subset, Real):
+    """The subset *subset* as pltrs (Rust) holds it (a count; a number or
+    a bool that equals it stands for the same count, as matplotlib's
+    dictionary of names finds it), else None."""
+    if not isinstance(subset, (Real, np.bool_)):
         return None
+    if isinstance(subset, np.bool_):
+        return int(subset)
     if isinstance(subset, Integral):
         return int(subset) if subset >= 0 else None
     return int(subset) if np.isfinite(subset) and subset == int(subset) >= 0 else None

@@ -401,8 +401,7 @@ class Path:
         """
         if not args:
             return Path(np.empty([0, 2], dtype=np.float32))
-        parts = [path.vertices for path in args]
-        vertices = np.concatenate(parts)
+        vertices = np.concatenate([path.vertices for path in args])
         codes = np.empty(len(vertices), dtype=cls.code_type)
         i = 0
         for path in args:
@@ -415,11 +414,9 @@ class Path:
                 codes[i:i+size] = path.codes
             i += size
         not_stop_mask = codes != cls.STOP  # Remove STOPs, as internal STOPs are a bug.
-        # Boolean indexing makes a C-order copy even when it keeps every row.
-        if (cls is Path and not_stop_mask.all()
-                and all(type(part) is np.ndarray for part in parts)):
-            return cls(np.ascontiguousarray(vertices), codes)
-        return cls(vertices[not_stop_mask], codes[not_stop_mask])
+        if not not_stop_mask.all():
+            vertices, codes = vertices[not_stop_mask], codes[not_stop_mask]
+        return cls(np.asanyarray(vertices, order="C"), codes)
 
     def __repr__(self):
         return f"Path({self.vertices!r}, {self.codes!r})"
@@ -718,12 +715,21 @@ class Path:
             if len(xys):
                 return Bbox([xys.min(axis=0), xys.max(axis=0)])
             return Bbox.null()
-        if kwargs:
-            # matplotlib iterates the curves with them (`iter_segments`
-            # refuses those it does not take).
-            next(self.iter_bezier(**kwargs), None)
+        cls = type(self)
+        if (kwargs or self.should_simplify
+                or cls.iter_segments is not Path.iter_segments
+                or cls.iter_bezier is not Path.iter_bezier):
+            # The native bounds use the original curves. Measure the segments
+            # that the cleanup options, the simplification or a program's
+            # iteration give instead.
+            points = []
+            for curve, _ in self.iter_bezier(**kwargs):
+                _, roots = curve.axis_aligned_extrema()
+                points.append(curve([0, *roots, 1]))
+            xys = np.concatenate(points)
+            return Bbox([xys.min(axis=0), xys.max(axis=0)])
         extents = Bbox(_native_path.get_extents(self, None))
-        if extents.x0 == np.inf and next(self.iter_bezier(**kwargs), None) is None:
+        if extents.x0 == np.inf and next(self.iter_bezier(), None) is None:
             # matplotlib concatenates the extents of the path's curves, of
             # which there are none (every vertex NaN): it fails.
             np.concatenate([])

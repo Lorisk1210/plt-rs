@@ -107,6 +107,33 @@ class _ColorMapping(dict):
         for key, value in changes.items():
             _name_natively(key, value)
 
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def setdefault(self, key, default=None, /):
+        if key not in self:
+            super().__setitem__(key, default)
+            _name_natively(key, default)
+        return self[key]
+
+    def pop(self, key, /, *args):
+        present = key in self
+        value = super().pop(key, *args)
+        if present:
+            _colors.set_color_name(key, None)
+        return value
+
+    def popitem(self):
+        key, value = super().popitem()
+        _colors.set_color_name(key, None)
+        return key, value
+
+    def clear(self):
+        for key in self:
+            _colors.set_color_name(key, None)
+        super().clear()
+
 
 def _name_natively(name, value):
     """Have pltrs (Rust) resolve the colour *name* to *value* (a name that
@@ -414,10 +441,11 @@ def to_rgba(c, alpha=None):
             c, alpha = c
         else:
             c = c[0]
-    # Special-case nth color syntax because it should not be cached: pltrs (Rust)
-    # resolves it with the current property cycle.
+    # Resolve the current cycle before caching the color or applying alpha.
     if _is_nth_color(c):
-        return _to_rgba_no_colorcycle(c, alpha)
+        from . import rcParams
+        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
+        c = colors[int(c[1:]) % len(colors)]
     try:
         rgba = _colors_full_map.cache[c, alpha]
     except (KeyError, TypeError):  # Not in cache, or unhashable.
@@ -446,9 +474,9 @@ def _to_rgba_no_colorcycle(c, alpha=None):
         raise ValueError("'alpha' must be between 0 and 1, inclusive")
     if c is np.ma.masked:
         return (0., 0., 0., 0.)
-    if isinstance(c, np.ndarray):
+    if not isinstance(c, str):
         orig_c = c
-        if c.ndim == 2 and c.shape[0] == 1:
+        if isinstance(c, np.ndarray) and c.ndim == 2 and c.shape[0] == 1:
             c = c.reshape(-1)
         # matplotlib's checks, in its order, before it converts any
         # component (a masked one would warn): numbers alone, no numpy
@@ -489,22 +517,11 @@ def _rgba_error(c):
                 return (f"Invalid string grayscale value {c!r}. "
                         f"Value must be within 0-1 range")
         return f"Invalid RGBA argument: {c!r}"
-    if not np.iterable(c):
-        return f"Invalid RGBA argument: {c!r}"
-    if len(c) not in [3, 4]:
-        return "RGBA sequence should have length 3 or 4"
-    if not all(isinstance(x, Real) for x in c):
-        return f"Invalid RGBA argument: {c!r}"
     return "RGBA values should be within 0-1 range"
 
 
 def _is_rgb_triple(c):
-    """Whether *c* is, or names, a colour of three components (one of
-    `BASE_COLORS`, or a property cycle colour that is a triple)."""
-    if isinstance(c, str) and _is_nth_color(c):
-        from . import rcParams
-        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
-        c = colors[int(c[1:]) % len(colors)]
+    """Whether *c* is, or names, a color of three components."""
     if isinstance(c, str):
         named = _colors_full_map.get(c)
         if named is None and len(c) != 1:
@@ -626,14 +643,18 @@ def to_rgba_array(c, alpha=None):
 def _to_rgba_rows(c):
     """The RGBA rows of the colours of *c* (the colour cycle resolved), by
     pltrs (Rust)."""
+    if any(_is_nth_color(cc) for cc in c):
+        # One look at the cycle for all entries.
+        from . import rcParams
+        colors = rcParams['axes.prop_cycle'].by_key().get('color', ['k'])
+        c = [colors[int(cc[1:]) % len(colors)] if _is_nth_color(cc) else cc
+             for cc in c]
     if any(isinstance(cc, tuple) and len(cc) == 2 or cc is np.ma.masked
            for cc in c):
-        # (color, alpha) pairs and masked entries, which to_rgba resolves
-        # one at a time.
+        # Resolve pairs and masked entries individually.
         return np.array([to_rgba(cc) for cc in c], float)
-    # A one-row 2D array stands for its row, as to_rgba takes it.
-    colors = [tuple(cc.reshape(-1) if cc.ndim == 2 and len(cc) == 1 else cc)
-              if isinstance(cc, np.ndarray) else cc for cc in c]
+    # Validate channels before native conversion can coerce them to floats.
+    colors = [cc if isinstance(cc, str) else to_rgba(cc) for cc in c]
     try:
         return _colors.to_rgba_array(colors, None)
     except (ValueError, TypeError) as err:
@@ -771,14 +792,11 @@ def _create_lookup_table(N, data, gamma=1.0):
     except Exception as err:
         raise TypeError("data must be convertible to an array") from err
     _api.check_shape((None, 3), data=adata)
-    if N == 1:
-        # convention: use the y = f(x=1) value for a 1-element lookup table
-        return np.clip(np.array(adata[-1, 1], dtype=float), 0.0, 1.0)
-    if isinstance(gamma, Real) and gamma >= 0:
+    if N != 1 and isinstance(gamma, Real) and gamma >= 0:
         return _colors.lookup_table(int(N), [tuple(map(float, row)) for row in adata],
                                     float(gamma))
-    # matplotlib's sampling with another gamma (negative, NaN, no number),
-    # which pltrs (Rust) refuses: as numpy computes and fails with it.
+    # A single sample is a scalar. Other gamma values (negative, NaN or
+    # nonnumeric) need NumPy's sampling behavior.
     x = adata[:, 0]
     y0 = adata[:, 1]
     y1 = adata[:, 2]
@@ -787,6 +805,8 @@ def _create_lookup_table(N, data, gamma=1.0):
             "data mapping points must start with x=0 and end with x=1")
     if (np.diff(x) < 0).any():
         raise ValueError("data mapping points must have x in increasing order")
+    if N == 1:
+        return np.clip(np.array(y0[-1]), 0.0, 1.0)
     x = x * (N - 1)
     xind = (N - 1) * np.linspace(0, 1, N) ** gamma
     ind = np.searchsorted(x, xind)[1:-1]
@@ -816,9 +836,30 @@ def _track_colorizer(cmap, colorizer):
 
 
 def _changed_in_place(cmap):
-    """Have the colorizers drawing with *cmap* give its copy again."""
-    for colorizer in list(_colorizers_of.get(id(cmap), ())):
-        colorizer.changed()
+    """Update native copies of *cmap* without firing change callbacks."""
+    users = _colorizers_of.get(id(cmap))
+    if not users:
+        return
+    from ._native import artist as _artist, colorbar as _colorbar
+    # The colorbar's mesh shares the colormap. Leave its ticks and limits alone.
+    told = _colorbar.leave_untold(True)
+    try:
+        for colorizer in list(users):
+            if colorizer.cmap is cmap:
+                for artist in _mapped_artists(colorizer):
+                    _artist.unseen(artist._mapping_changed)
+    finally:
+        _colorbar.leave_untold(told)
+
+
+def _mapped_artists(colorizer):
+    """The artists that use *colorizer*, including copies without callbacks."""
+    from .colorizer import ColorizingArtist
+    artists = _listeners(colorizer.callbacks)
+    artists.extend(_unheard.get(id(colorizer), ()))
+    for artist in artists:
+        if isinstance(artist, ColorizingArtist) and artist.colorizer is colorizer:
+            yield artist
 
 
 #: Where the package's modules are.
@@ -1397,6 +1438,7 @@ class LinearSegmentedColormap(Colormap):
         """Set a new gamma value and regenerate colormap."""
         self._gamma = gamma
         self._init()
+        _changed_in_place(self)
 
     @staticmethod
     def from_list(name, colors, N=256, gamma=1.0, *, bad=None, under=None, over=None):
@@ -2918,6 +2960,18 @@ class Normalize(Norm):
         if clip is None:
             clip = self.clip
 
+        # A float64 scalar with float limits needs no mask or dtype promotion.
+        # Use the array ufuncs so NumPy reports the same arithmetic errors.
+        if (type(self) is Normalize
+                and (type(value) is float or type(value) is np.float64)
+                and type(self.vmin) is float and type(self.vmax) is float
+                and self.process_value is _normalize_process_value):
+            vmin, vmax = np.float64(self.vmin), np.float64(self.vmax)
+            if vmin < vmax:
+                if clip:
+                    value = np.asarray(value).clip(vmin, vmax)
+                return np.divide(np.subtract(value, vmin), vmax - vmin)
+
         result, is_scalar = self.process_value(value)
 
         if self.vmin is None or self.vmax is None:
@@ -3003,6 +3057,9 @@ class Normalize(Norm):
         which supports multiple components.
         """
         return 1
+
+
+_normalize_process_value = Normalize.process_value
 
 
 class TwoSlopeNorm(Normalize):

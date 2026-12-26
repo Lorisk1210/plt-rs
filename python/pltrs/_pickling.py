@@ -79,6 +79,19 @@ def state_of(native):
     return state
 
 
+def when_readable(artist, callback):
+    """Call *callback* once pltrs (Rust) can read *artist*, read back from a
+    pickle: at once, or once the native state of its root figure is read
+    back (a figure reached from inside an artist's state is read later)."""
+    figure = artist.__dict__.get("_figure")
+    figure = getattr(figure, "__dict__", {}).get("_figure", figure)
+    state = None if figure is None else vars(figure).get("_unpickling_state")
+    if state is None:
+        callback()
+    else:
+        state.when_restored(callback)
+
+
 def _handle(state, artist_id):
     """The handle of artist *artist_id* in the figure of *state*."""
     return _archive.handle(state._native, artist_id)

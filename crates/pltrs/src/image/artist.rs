@@ -677,8 +677,8 @@ impl AxesImage {
         self.read(|image| image.core.data.clone())
     }
 
-    /// Replaces the image array, keeping the extent; unset limits of the
-    /// norm come from new scalar data (matplotlib's `set_data`).
+    /// Replaces the image array, keeping the extent; the next draw scales
+    /// a norm without limits to it (matplotlib's `set_data`).
     ///
     /// ```
     /// use pltrs::axes::ImshowOptions;

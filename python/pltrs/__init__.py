@@ -590,7 +590,8 @@ class RcParams(MutableMapping, dict):
         yield from keys
 
     def __len__(self):
-        return sum(1 for _ in self)
+        keys = _NATIVE_KEYS if self._keys is None else self._keys
+        return len(keys) + len(self._python.keys() - keys)
 
     def __repr__(self):
         class_name = self.__class__.__name__

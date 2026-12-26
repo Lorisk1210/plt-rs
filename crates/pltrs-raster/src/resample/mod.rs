@@ -42,6 +42,7 @@ mod numeric;
 mod params;
 mod pixel;
 mod span;
+mod translate;
 
 pub use error::ResampleError;
 pub use grid::{Grid, GridRef, Source};
@@ -81,7 +82,13 @@ pub fn resample<'a, P: Pixel>(
     dst: &mut Grid<P>,
     params: &ResampleParams,
 ) -> Result<(), ResampleError> {
-    resample_from(&src.into(), dst, params)
+    let src = src.into();
+    if let Some((dx, dy)) = translate::offset(dst, params) {
+        validate(&src, dst, params)?;
+        translate::apply(src, dst, dx, dy, params.alpha);
+        return Ok(());
+    }
+    resample_from(&src, dst, params)
 }
 
 /// [`resample`] from any [`Source`] of pixels.

@@ -364,7 +364,7 @@ pub(crate) fn to_polygons(args: Args<'_>) -> Outcome {
         width: args.f64("width")?,
         height: args.f64("height")?,
         closed_only: args.bool("closed_only")?,
-        simplify: simplify_settings(args),
+        simplify: simplify_settings(args).for_path(&path),
     };
     let polygons = path.to_polygons(&options);
     Ok(Json::Array(

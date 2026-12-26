@@ -2918,6 +2918,18 @@ class Normalize(Norm):
         if clip is None:
             clip = self.clip
 
+        # A float64 scalar with float limits needs no mask or dtype promotion.
+        # Use the array ufuncs so NumPy reports the same arithmetic errors.
+        if (type(self) is Normalize
+                and (type(value) is float or type(value) is np.float64)
+                and type(self.vmin) is float and type(self.vmax) is float
+                and self.process_value is _normalize_process_value):
+            vmin, vmax = np.float64(self.vmin), np.float64(self.vmax)
+            if vmin < vmax:
+                if clip:
+                    value = np.asarray(value).clip(vmin, vmax)
+                return np.divide(np.subtract(value, vmin), vmax - vmin)
+
         result, is_scalar = self.process_value(value)
 
         if self.vmin is None or self.vmax is None:
@@ -3003,6 +3015,9 @@ class Normalize(Norm):
         which supports multiple components.
         """
         return 1
+
+
+_normalize_process_value = Normalize.process_value
 
 
 class TwoSlopeNorm(Normalize):

@@ -2544,7 +2544,21 @@ class Ellipse(Patch):
     def _watch_geometry(self):
         """Have the ellipse recompute its transform where matplotlib's
         does while its geometry is one it fails or warns on."""
+        self._watch_center()
         _kept_geometry.watch(self, self._GIVEN, self._fields(), self._recompute_transform)
+
+    def _watch_center(self):
+        """Track edits to the list or array the ellipse keeps as its center."""
+        center = self.__dict__.get("_given_values", {}).get("center")
+        if isinstance(center, (list, np.ndarray)):
+            if _own_state.kept(self, "center") is not center:
+                _own_state.keep(self, _state.ELLIPSE_CENTER, center)
+        elif "_own_state" in self.__dict__:
+            _own_state.drop(self, "center")
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        self._watch_center()
 
     def _recompute_transform(self):
         """The patch transform matplotlib's draws and measures compute

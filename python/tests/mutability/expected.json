@@ -248,15 +248,6 @@
   "relim",
   "value"
  ],
- "given_circle_center_list": [
-  "draw",
-  "first_draw",
-  "first_value",
-  "measure",
-  "relim",
-  "reread",
-  "value"
- ],
  "given_clip_patch_radius": [
   "draw",
   "first_draw"

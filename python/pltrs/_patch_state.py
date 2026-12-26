@@ -50,6 +50,11 @@ def _path_key(path):
 PATH = State("path", _read_path, lambda patch, path: patch._take_path(path), _path_key)
 
 
+# Ellipses read their center each time they build the patch transform.
+ELLIPSE_CENTER = State("center", lambda patch: patch.get_center(),
+                       lambda patch, xy: patch._set_fields(center=xy))
+
+
 def _shadowed_outline(patch):
     """The outline *patch* draws, placed by its patch transform, as bytes:
     what its shadow shows. What the program changed in place of the patch

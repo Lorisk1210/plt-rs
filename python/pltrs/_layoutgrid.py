@@ -286,7 +286,9 @@ def execute(fig, spec):
     the grids it solved, as `LayoutGrid` objects (see `_from_native`), or
     None without grids.
     """
+    from . import _layout_checks
     from ._native import figure as _figure
+    _layout_checks.sync_grid_ratios(fig)
     solved = _figure.execute_layout(fig._native, spec)
     if solved is not None:
         return _from_native(fig, solved)

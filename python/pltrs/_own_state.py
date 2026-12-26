@@ -67,7 +67,7 @@ from .path import Path
 RECORDS = "_own_state"
 
 #: The attribute of a root figure holding its artists with records,
-#: weakly.
+#: weakly, by id: two artists of the program's can compare equal.
 OWNERS = "_own_state_artists"
 #: The attribute of a root figure holding what it asks besides (`follow`).
 FOLLOWED = "_own_state_followed"
@@ -314,10 +314,10 @@ def tell(artist):
     if figure is not None:
         owners = figure.__dict__.get(OWNERS)
         if owners is None:
-            owners = figure.__dict__[OWNERS] = weakref.WeakSet()
+            owners = figure.__dict__[OWNERS] = weakref.WeakValueDictionary()
             from .axes import _program_locators
             _program_locators.follow_own_state(figure)
-        owners.add(artist)
+        owners[id(artist)] = artist
 
 
 #: Where the package's modules are, and those of them that only wrap
@@ -455,10 +455,10 @@ def follow(obj, figure):
     """
     followed = figure.__dict__.get(FOLLOWED)
     if followed is None:
-        followed = figure.__dict__[FOLLOWED] = weakref.WeakSet()
+        followed = figure.__dict__[FOLLOWED] = weakref.WeakValueDictionary()
         from .axes import _program_locators
         _program_locators.follow_own_state(figure)
-    followed.add(obj)
+    followed[id(obj)] = obj
 
 
 def take_leaves(artist):
@@ -518,13 +518,20 @@ def sync(artist):
         _mirrors.push(artist._mirror, artist)
 
 
+def _listed(figure, name):
+    """The live objects the root *figure* lists as *name* (`OWNERS`,
+    `FOLLOWED`), copied: telling one can add others."""
+    objects = figure.__dict__.get(name)
+    return list(objects.values()) if objects else ()
+
+
 def sync_figure(figure):
     """`sync` every artist with records of the root *figure* that is in
     it, while pltrs (Rust) lays the figure out to draw it."""
-    for artist in list(figure.__dict__.get(OWNERS, ())):
+    for artist in _listed(figure, OWNERS):
         if artist._figure is figure and not artist.__dict__.get("_decoupled"):
             sync(artist)
-    for followed in list(figure.__dict__.get(FOLLOWED, ())):
+    for followed in _listed(figure, FOLLOWED):
         followed._take_changed_in_place()
 
 
@@ -534,11 +541,9 @@ def tell_figure(figure):
     figure's artists (to measure them, to recompute data limits, to
     pickle them)."""
     figure = getattr(figure, "_figure", figure)
-    owners = figure.__dict__.get(OWNERS)
-    if owners:
-        for artist in list(owners):
-            _artist.touch(artist._native)
-    for followed in list(figure.__dict__.get(FOLLOWED, ())):
+    for artist in _listed(figure, OWNERS):
+        _artist.touch(artist._native)
+    for followed in _listed(figure, FOLLOWED):
         followed._take_changed_in_place()
 
 
@@ -665,7 +670,7 @@ def _digest(vertices, codes):
 
 
 #: The attribute of a path holding the artists that keep it as their own,
-#: weakly; copies and pickles of the path, paths of their own, leave it
+#: weakly, by id; copies and pickles of the path, paths of their own, leave it
 #: out (`.Path.__getstate__`).
 PATH_OWNERS = "_owned_by"
 
@@ -682,8 +687,8 @@ def note_paths(artist, paths):
         _paths_by_content[_digest(path.vertices, path.codes)] = path
         owners = path.__dict__.get(PATH_OWNERS)
         if owners is None:
-            owners = path.__dict__[PATH_OWNERS] = weakref.WeakSet()
-        owners.add(artist)
+            owners = path.__dict__[PATH_OWNERS] = weakref.WeakValueDictionary()
+        owners[id(artist)] = artist
 
 
 def path_assigned(path):
@@ -696,7 +701,7 @@ def path_assigned(path):
     move the outline their Axes clips to as they are drawn), where no
     artist is told.
     """
-    for artist in list(path.__dict__[PATH_OWNERS]):
+    for artist in list(path.__dict__[PATH_OWNERS].values()):
         if "_native" in artist.__dict__:
             sync(artist)
 

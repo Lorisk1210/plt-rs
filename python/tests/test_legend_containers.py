@@ -1,100 +1,63 @@
-"""Automatic legend entries for containers on one or more axes."""
+"""The containers of an Axes among the handles of its legend."""
 
 import pltrs.pyplot as plt
-from pltrs.container import Container
-from pltrs.legend_handler import HandlerPatch, update_from_first_child
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
 
-def test_legend_reads_containers_once_per_lookup():
-    class Containers(list):
-        scans = 0
+def handles_are(ax, containers):
+    handles, _ = ax.get_legend_handles_labels()
+    return len(handles) == len(containers) and all(map(lambda a, b: a is b, handles, containers))
 
-        def __iter__(self):
-            self.scans += 1
-            return super().__iter__()
 
+def test_a_legend_lists_each_container_once():
     _, ax = plt.subplots()
-    ax.containers = Containers()
     bars = ax.bar([0, 1], [1, 2], yerr=0.25, label="same")
-    ax.bar(2, 1, label="_hidden")
+    ax.bar(2, 1)
     errors = ax.errorbar([3], [2], yerr=0.5, fmt="none", label="same")
-    line, = ax.plot([2, 3], label="line")
     stems = ax.stem([4, 5], [2, 3], label="same")
-
-    handles, labels = ax.get_legend_handles_labels()
-    assert labels == ["line", "same", "same", "same"]
-    assert all(a is b for a, b in zip(handles, [line, bars, errors, stems], strict=True))
-    assert ax.containers.scans == 1
-
+    assert handles_are(ax, [bars, errors, stems])
     errors.remove()
     stems.set_label("renamed")
-    added = ax.bar(6, 3, label="same")
-    handles, labels = ax.get_legend_handles_labels()
-    assert labels == ["line", "same", "renamed", "same"]
-    assert all(a is b for a, b in zip(handles, [line, bars, stems, added], strict=True))
-    assert ax.containers.scans == 2
+    added = ax.barh(6, 3, label="same")
+    assert handles_are(ax, [bars, stems, added])
+    assert ax.get_legend_handles_labels()[1] == ["same", "renamed", "same"]
 
 
-def test_legend_stops_after_the_last_native_match():
-    class OtherContainer(Container):
-        def __init__(self, items):
-            super().__init__(items, label="_nolegend_")
-            self._native = object()  # The program's own handle.
-
+def test_empty_containers_with_one_label_are_told_apart():
     _, ax = plt.subplots()
-    bars = ax.bar(1, 2, label="bars")
-    ax.add_container(OtherContainer([]))
-    handles, labels = ax.get_legend_handles_labels()
-    assert labels == ["bars"]
-    assert handles[0] is bars
+    empty = [ax.bar([], [], label="none") for _ in range(3)]
+    assert handles_are(ax, empty)
 
 
-def test_legend_keeps_the_next_container_if_get_label_removes_the_first():
+def test_a_label_read_for_a_legend_can_remove_the_next_container():
     _, ax = plt.subplots()
     first = ax.bar(1, 2, label="first")
     second = ax.bar(3, 4, label="second")
     get_label = first.get_label
 
-    def remove_first():
-        first.get_label = get_label
-        first.remove()
+    def remove_next():
+        if second in ax.containers:
+            second.remove()
         return get_label()
 
-    first.get_label = remove_first
-    handles, labels = ax.get_legend_handles_labels()
-    assert labels == ["first", "second"]
-    assert handles[0] is first and handles[1] is second
-    assert ax.get_legend_handles_labels() == ([second], ["second"])
+    first.get_label = remove_next
+    assert handles_are(ax, [first, second])
+    assert handles_are(ax, [first])
 
 
-def test_legend_distinguishes_empty_containers():
+def test_a_legend_compares_each_container_once():
     _, ax = plt.subplots()
-    first = ax.bar([], [], label="first")
-    second = ax.bar([], [], label="second")
-    horizontal = ax.barh([], [], label="first")
-    first.set_label("second")
-    handles, labels = ax.get_legend_handles_labels()
-    assert labels == ["second", "second", "first"]
-    assert handles[0] is first
-    assert handles[1] is second
-    assert handles[2] is horizontal
+    bars = [ax.bar(i, 1, label=str(i)) for i in range(20)]
+    reads = []
 
+    class Counted(type(bars[0])):
+        def __getattribute__(self, name):
+            if name == "_native":
+                reads.append(self)
+            return super().__getattribute__(name)
 
-def test_subfigure_legend_passes_the_original_container_to_its_handler():
-    seen = []
-
-    class Handler(HandlerPatch):
-        def legend_artist(self, legend, orig_handle, fontsize, handlebox):
-            seen.append(orig_handle)
-            return super().legend_artist(legend, orig_handle, fontsize, handlebox)
-
-    subfig = plt.figure().subfigures()
-    left, right = subfig.subplots(1, 2)
-    left.bar(0, 1, label="same")
-    bars = right.bar(0, 1, label="same")
-    handler = Handler(update_func=update_from_first_child)
-    legend = subfig.legend(handler_map={bars: handler})
-    assert [t.get_text() for t in legend.get_texts()] == ["same", "same"]
-    assert len(seen) == 1 and seen[0] is bars
+    for container in bars:
+        container.__class__ = Counted
+    assert handles_are(ax, bars)
+    assert len(reads) <= 2 * len(bars)

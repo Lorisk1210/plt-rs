@@ -40,6 +40,11 @@ fn is_datetime_string(text: String) -> PyResult<bool> {
     Ok(Datetime64::parse(&text).is_ok())
 }
 
+/// The date number of one UTC instant, split as in [`instants_to_num`].
+fn instant_to_num(seconds: i64, nanos: u32) -> PyResult<f64> {
+    Ok(datetime64_to_num(Some(Datetime64::new(seconds, nanos))))
+}
+
 /// The date numbers of instants given as whole seconds since 1970 and
 /// nanoseconds beyond them (NaN where `nat` is set), as numpy splits a
 /// `datetime64` array for matplotlib's `_dt64_to_ordinalf`.
@@ -152,6 +157,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     pltrs::dates::set_zone_finder(zones::GettzFinder);
     locators::register(module)?;
     module.add("is_datetime_string", is_datetime_string)?;
+    module.add("instant_to_num", instant_to_num)?;
     module.add("instants_to_num", instants_to_num)?;
     module.add("num_to_utc", num_to_utc)?;
     module.add("num_to_timedelta", num_to_timedelta)?;
@@ -174,6 +180,7 @@ mod tests {
         let days = instants_to_num(seconds, nanos, nat).unwrap().data;
         assert_eq!(days[0], 0.5);
         assert_eq!(days[1], (-86_401.0 + 0.999_999_999) / 86_400.0);
+        assert_eq!(instant_to_num(-86_401, 999_999_999).unwrap(), days[1]);
         assert!(days[2].is_nan());
         let parts = num_to_utc(NdArray::from_vec(vec![0.5]), false).unwrap();
         assert_eq!(parts, [((1970, 1, 1), (12, 0, 0, 0))]);

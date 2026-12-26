@@ -329,7 +329,7 @@ impl HostAxes {
         twin: bool,
     ) -> ParasiteAxes {
         let figure = self.axes.raw().figure_state();
-        let current = figure.borrow().current_axes;
+        let current = figure.borrow().current_axes.clone();
         // matplotlib's parasite is made at its host's `_position`.
         let position = self
             .axes

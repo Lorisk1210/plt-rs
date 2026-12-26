@@ -45,24 +45,27 @@ _PILLOW_FORMATS = frozenset({"gif", "avif"})
 
 
 def _check_pil_arguments(fmt, metadata, pil_kwargs):
-    """Compute with *metadata* and *pil_kwargs* as matplotlib's
-    `.image.imsave` does before Pillow writes the format *fmt*, for its
-    errors: the keywords copied, the text chunks of a PNG added (Pillow's
-    ``PngInfo.add_text`` encodes each key and value), metadata refused
-    for the other formats, the format and resolution given as keywords."""
+    """Check the arguments as `.image.imsave` does and return whether
+    Pillow must write the PNG text chunks."""
     pil_kwargs = {} if pil_kwargs is None else pil_kwargs.copy()
+    pillow_text = False
     if fmt == "png":
         if "pnginfo" not in pil_kwargs:
             metadata = {"Software": "", **(metadata if metadata is not None else {})}
             pil_kwargs["pnginfo"] = None
             for key, value in metadata.items():
-                if value is not None:
-                    for text in (value, key):
-                        if not isinstance(text, bytes):
-                            text.encode
+                # The native metadata reader treats bytes and these dates
+                # as PDF entries. PNG stores them as text.
+                if (isinstance(key, bytes) or isinstance(value, bytes)
+                        or key in ("CreationDate", "ModDate")):
+                    pillow_text = True
+                elif value is not None:
+                    value.encode  # noqa: B018
+                    key.encode("latin-1")
     elif metadata is not None:
         raise ValueError(f"metadata not supported for format {fmt!r}")
     pil_kwargs.setdefault("format", fmt)
+    return pillow_text
 
 
 def get_hinting_flag():
@@ -414,21 +417,22 @@ class FigureCanvasAgg(FigureCanvasBase):
 
     def draw(self):
         # docstring inherited
-        self.renderer = self.get_renderer()
-        self.renderer.clear()
-        with self._wait_cursor():
-            with self.renderer._drawing():
-                # Through the figure's class' own draw, if it has one, and
-                # the renderer's drawing methods the program replaced.
-                from .. import _figure_draws
-                replaced = self.renderer._replaced_drawing()
+        from .. import _figure_draws
+        renderer = self.renderer = self.get_renderer()
+        renderer.clear()
+
+        def draw_figure():
+            with renderer._drawing():
+                replaced = renderer._replaced_drawing()
                 native = self.figure._native
-                _figure_draws.draw(
-                    self.figure,
-                    (lambda: _backends.draw_replacing(native, self.renderer, replaced))
-                    if replaced else (lambda: _backends.draw(native, self._is_saving)),
-                    lambda: self.renderer)
-            DrawEvent("draw_event", self, self.renderer)._process()
+                if replaced:
+                    _backends.draw_replacing(native, renderer, replaced)
+                else:
+                    _backends.draw(native, self._is_saving)
+            DrawEvent("draw_event", self, renderer)._process()
+
+        with self._wait_cursor():
+            _figure_draws.draw(self.figure, draw_figure, lambda: renderer)
             # A GUI class may be need to update a window using this draw, so
             # don't forget to call the superclass.
             super().draw()
@@ -491,12 +495,14 @@ class FigureCanvasAgg(FigureCanvasBase):
         than a JPEG quality as a number (Pillow's presets, and its errors
         for any other value, are Pillow's).
         """
-        _check_pil_arguments(fmt, metadata, pil_kwargs)
+        pillow_text = _check_pil_arguments(fmt, metadata, pil_kwargs)
+        if pillow_text:
+            metadata = {"Software": _backends.default_creator(), **metadata}
         settings = {"metadata": metadata}
         if (fmt == "jpeg" and pil_kwargs is not None and set(pil_kwargs) == {"quality"}
                 and isinstance(pil_kwargs["quality"], int)):
             settings["jpeg_quality"] = pil_kwargs["quality"]
-        elif fmt in _PILLOW_FORMATS or pil_kwargs:
+        elif fmt in _PILLOW_FORMATS or pil_kwargs or pillow_text:
             self._print_pil(filename_or_obj, fmt, pil_kwargs, metadata)
             return
         with self._printing(self._print_area(None)):
@@ -508,10 +514,17 @@ class FigureCanvasAgg(FigureCanvasBase):
         pixels using `.image.imsave` (to which *pil_kwargs* and *metadata*
         are forwarded), as matplotlib's ``_print_pil`` does.
         """
+        from .. import _figure_draws
         with self._printing(self._print_area(None)):
-            rgba = _backends.print_rgba(self.figure._native,
-                                        self._print_settings(),
-                                        self._draw_event_sender())
+            self._predraw_for_print(self.get_renderer)
+            printed = []
+            _figure_draws.draw(
+                self.figure,
+                lambda: printed.append(_backends.print_rgba(
+                    self.figure._native, self._print_settings(),
+                    self._draw_event_sender())),
+                self.get_renderer)
+            rgba, = printed
         # savefig() has already applied savefig.facecolor; imsave() blends
         # semi-transparent JPEG figures against an assumed white background.
         with (rc_context({"savefig.facecolor": "white"}) if fmt == "jpeg"

@@ -11,7 +11,6 @@ matplotlib 3.11.2 resolves them (under the Matplotlib License), and the
 legend receives its entries and keyword arguments explicitly.
 """
 
-import itertools
 import numbers
 import time
 
@@ -530,6 +529,10 @@ class Legend(Artist):
             # not for :rc:`legend.shadow`.
             framealpha = rcParams["legend.framealpha"]
         shadow = _val_or_rc(shadow, 'legend.shadow')
+        # Handlers and the native legend must use the same entry order.
+        if reverse:
+            labels = list(reversed(labels))
+            handles = reversed(handles)
         handles = list(handles)
         if len(handles) < 2:
             ncols = 1
@@ -611,7 +614,7 @@ class Legend(Artist):
             # Entries of fewer than two points show one marker.
             loc=loc, numpoints=max(1, int(self.numpoints)),
             markerscale=self.markerscale,
-            markerfirst=markerfirst, reverse=reverse,
+            markerfirst=markerfirst,
             scatterpoints=self.scatterpoints, scatteryoffsets=scatteryoffsets,
             prop=None if prop is None else FontManager._props(self.prop),
             fontsize=fontsize, labelcolor=labelcolor, borderpad=borderpad,
@@ -1367,13 +1370,12 @@ def _get_legend_handles(axs, legend_handler_map=None):
                    **(legend_handler_map or {})}
     for ax in axs:
         listed = set()
-        remaining = None
+        # pltrs (Rust) lists the containers in this order: the next one is
+        # the first that is left.
+        containers = list(ax.containers)
         for native, artist, label in _legend.candidates(ax._native):
             if artist is None:
-                if remaining is None:
-                    indexed = {}
-                    remaining = _index_containers(ax, indexed)
-                yield _container(indexed, remaining, native, label)
+                yield _take_container(containers, native, label)
                 continue
             raw, kind = artist
             listed.add(_artist.id(raw))
@@ -1392,37 +1394,14 @@ def _get_legend_handles(axs, legend_handler_map=None):
                 yield from _handled(collection, collection.get_label(), handler_map)
 
 
-def _index_containers(ax, indexed):
-    """Index containers as the legend needs them, in axes order."""
-    # A get_label callback can remove a container between yields.
-    for container in tuple(ax.containers):
-        if (native := getattr(container, "_native", None)) is not None:
-            entry = _legend.container_entry(native)
-            key = _legend.container_key(entry)
-            if key is None:
-                # Empty containers have no artist id. Their Python labels
-                # can change after the axes records the native labels.
-                key = _legend.container_label(native)
-                # Only the first of several equal entries can match.
-                if key in indexed and any(
-                        _legend.same_entry(entry, seen) for seen, _ in indexed[key]):
-                    continue
-            pair = entry, container
-            indexed.setdefault(key, []).append(pair)
-            yield pair
-
-
-def _container(indexed, remaining, native, label):
-    """Return the first matching container, or a proxy for the native entry."""
-    key = _legend.container_key(native)
-    if key is None:
-        key = label
-    # Check earlier containers first, then advance only as far as the match.
-    if earlier := indexed.get(key):
-        remaining = itertools.chain(earlier, remaining)
-    for entry, container in remaining:
-        if _legend.same_entry(native, entry):
-            return container
+def _take_container(containers, native, label):
+    """Take the container the legend handle *native* shows out of
+    *containers*, those of an Axes that are left (one standing for it,
+    labelled *label*, when the Axes has no such container object)."""
+    for index, container in enumerate(containers):
+        if (getattr(container, "_native", None) is not None
+                and _legend.shows_container(native, container._native)):
+            return containers.pop(index)
     container = Container([], label=label)
     container._legend_entry = native
     return container
@@ -1538,6 +1517,7 @@ def _parse_legend_args(axs, *args, handles=None, labels=None, **kwargs):
 
 # What matplotlib's module also has from its imports, which programs
 # import from it.
+import itertools  # noqa: E402, F401
 import logging  # noqa: E402, F401
 from . import _python_drawing, cbook, legend_handler, offsetbox  # noqa: E402, F401
 from .artist import allow_rasterization  # noqa: E402, F401

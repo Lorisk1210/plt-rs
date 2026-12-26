@@ -44,7 +44,9 @@ def write(data, target, fmt=None):
     """Write the file *data*, of the format *fmt* (bytes written as they
     are where None), to *target* (checked by `check`)."""
     if isinstance(target, (str, bytes, os.PathLike)):
-        with open(target, "wb") as file:
+        # Only cbook handles the .gz and .bz2 suffixes.
+        opener = open if fmt is None or fmt in _PILLOW else cbook.open_file_cm
+        with opener(target, "wb") as file:
             file.write(data)
     elif fmt in _TEXT_ENCODINGS and cbook.file_requires_unicode(target):
         target.write(data.decode(_TEXT_ENCODINGS[fmt]))

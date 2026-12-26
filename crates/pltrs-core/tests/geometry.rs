@@ -148,7 +148,7 @@ fn clipping_and_polygons_match_matplotlib() {
             width: case.field("width").f64(),
             height: case.field("height").f64(),
             closed_only: case.field("closed_only").bool(),
-            simplify,
+            simplify: simplify.for_path(&shape),
         };
         let polygons = shape.to_polygons(&options);
         let expected = polygons_json(case.field("polygons"));

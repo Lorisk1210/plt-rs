@@ -16,7 +16,7 @@ use super::protocol::Interface;
 use super::protocol::core::{self, FORMAT_ARGB8888, FORMAT_XRGB8888};
 use super::sys;
 use crate::error::Error;
-use crate::frame::{Frame, OwnedFrame};
+use crate::frame::{Frame, OwnedFrame, rgba_len};
 use crate::geometry::{PhysicalRect, PhysicalSize};
 
 /// Bytes per pixel of both formats.
@@ -47,10 +47,9 @@ impl PixelFormat {
 /// The bytes of a `size` image of 32-bit pixels, if they fit the
 /// protocol's 32-bit sizes.
 fn byte_len(size: PhysicalSize) -> Result<usize, Error> {
-    let len = u64::from(size.width) * u64::from(size.height) * BYTES_PER_PIXEL as u64;
-    i32::try_from(len)
+    rgba_len(size)
         .ok()
-        .and_then(|len| usize::try_from(len).ok())
+        .filter(|&len| i32::try_from(len).is_ok())
         .ok_or(Error::InvalidArgument("window too large for shared memory"))
 }
 
@@ -97,7 +96,7 @@ impl Pixels {
             return Ok(());
         }
         let len = byte_len(size)?;
-        let mut data: Vec<u8> = self.background().into_iter().cycle().take(len).collect();
+        let mut data = vec![self.background(); len / BYTES_PER_PIXEL].into_flattened();
         let keep = PhysicalRect::from_size(self.size).clip_to(size);
         let row_len = keep.width as usize * BYTES_PER_PIXEL;
         for y in 0..keep.height as usize {
@@ -380,6 +379,9 @@ mod tests {
         assert!(!clear.zeroed);
         assert_eq!(&clear.data[..4], [30, 20, 10, 128], "alpha kept");
         assert_eq!(&clear.data[8..12], [0; 4], "transparent background");
+        clear.resize(PhysicalSize::new(1, 3)).unwrap();
+        assert_eq!(clear.data, [30, 20, 10, 128, 30, 20, 10, 128, 0, 0, 0, 0]);
+        assert!(!clear.zeroed);
     }
 
     #[test]
@@ -400,6 +402,13 @@ mod tests {
         assert_eq!(byte_len(PhysicalSize::new(2, 3)), Ok(24));
         assert!(byte_len(PhysicalSize::new(40_000, 40_000)).is_err());
         assert!(Pixels::new(PhysicalSize::new(u32::MAX, 2), PixelFormat::Opaque).is_err());
+        let mut pixels = Pixels::new(PhysicalSize::new(1, 1), PixelFormat::Opaque).unwrap();
+        let original = pixels.clone();
+        assert_eq!(
+            pixels.resize(PhysicalSize::new(1 << 31, 1 << 31)),
+            Err(Error::InvalidArgument("window too large for shared memory"))
+        );
+        assert_eq!(pixels, original);
     }
 
     #[test]

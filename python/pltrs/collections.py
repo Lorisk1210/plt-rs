@@ -733,8 +733,18 @@ class Collection(mcolorizer.ColorizingArtist):
 
     def get_offsets(self):
         """Return the offsets for the collection."""
+        record = self.__dict__.get(_OWN, {}).get("offsets")
+        natively = record is not None and record.seen is _own_state.NATIVELY
+        if natively and type(self) is PathCollection:
+            # Only the offset setters replace this array. Both drop the
+            # record. Compare edits when native code next reads the points.
+            return record.obj
         if not self._has_offsets():
             return np.zeros((1, 2))
+        if natively and hasattr(self, "do_3d_projection"):
+            # Conversion to 3-D changed the class. Track edits against the
+            # array's contents, since each projection replaces the native offsets.
+            _own_state.keep(self, _state.OFFSETS, record.obj)
         pickled = self.__dict__.pop(_PICKLED_OFFSETS, None)
         if pickled is not None:
             self._keep_given_offsets(pickled)

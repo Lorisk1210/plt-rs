@@ -696,6 +696,28 @@ def test_a_setter_between_a_change_and_a_draw_leaves_the_change():
 
 
 @pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
+@pytest.mark.parametrize("masked", [True, False])
+def test_repeated_scatter_offset_reads_need_no_native_call(masked):
+    _, ax = small_axes()
+    points = ax.scatter([0, 1, 2], [0, 1, 2])
+    if not masked:
+        points.set_offsets(np.arange(12.0).reshape(3, 4)[:, ::2])
+    offsets = points.get_offsets()
+    assert np.ma.isMaskedArray(offsets) == masked
+    points.set_offset_transform(None)
+    assert points.get_offsets() is offsets
+    points.set_offset_transform(ax.transData)
+
+    def move():
+        points.get_offsets()[0] = (-1, 3)
+        assert points.get_offsets() is offsets
+
+    assert native_calls(move) == []
+    ax.relim()
+    assert ax.dataLim.x0 == -1
+
+
+@pytest.mark.skipif(ON_MATPLOTLIB, reason="what pltrs' mechanism costs")
 def test_setting_styles_of_a_scatter_whose_offsets_are_held_compares_nothing():
     from pltrs import _own_state
 
@@ -953,6 +975,25 @@ def test_3d_polygons_patches_and_texts_keep_the_fields_of_their_geometry():
     label._dir_vec = np.array([0, 1, 0])
     assert (pixels(fig) != lifted).any()
     assert circle._segment3d is outline and label._dir_vec.tolist() == [0, 1, 0]
+
+
+def test_a_projection_replaces_offsets_read_before_conversion_to_3d():
+    from pltrs.mpl_toolkits.mplot3d import art3d, proj3d
+
+    fig, ax = axes3d()
+    points = collections.PathCollection([Path.unit_circle()], offsets=[[0, 1], [2, 3]],
+                                        offset_transform=ax.transData)
+    offsets = points.get_offsets()
+    offsets[0, 0] = 0.5
+    art3d.patch_collection_2d_to_3d(points, zs=[1, 2])
+    ax.add_collection(points)
+    threed.frame(ax)
+    for angle in (-60, 20):
+        ax.view_init(azim=angle)
+        fig.canvas.draw()
+        x, y, _ = proj3d.proj_transform([0.5, 2], [1, 3], [1, 2], ax.M)
+        assert points.get_offsets() is not offsets
+        np.testing.assert_allclose(points.get_offsets(), np.column_stack((x, y)))
 
 
 def test_a_scatter_reads_back_what_its_projection_left():

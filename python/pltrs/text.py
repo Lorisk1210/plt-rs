@@ -371,14 +371,25 @@ class Text(Artist):
     def set_clip_box(self, clipbox):
         # docstring inherited: matplotlib's override has none.
         super().set_clip_box(clipbox)
+        self._update_clip_properties()
 
     def set_clip_path(self, path, transform=None):
         # docstring inherited: matplotlib's override has none.
         super().set_clip_path(path, transform)
+        self._update_clip_properties()
 
     def set_clip_on(self, b):
         # docstring inherited: matplotlib's override has none.
         super().set_clip_on(b)
+        self._update_clip_properties()
+
+    def _update_clip_properties(self):
+        patch = self.__dict__.get("_bbox_mirror")
+        if patch is not None:
+            with _mirrors.detached(patch):
+                patch.set_clip_box(self.get_clip_box())
+                patch.set_clip_path(self.get_clip_path())
+                patch.set_clip_on(self.get_clip_on())
 
     zorder = 3
     _charsize_cache = dict()

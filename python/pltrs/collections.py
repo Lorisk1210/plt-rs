@@ -2031,7 +2031,7 @@ class FillBetweenPolyCollection(PolyCollection):
     def _checked_data(cls, t_dir, t, f1, f2, where):
         """
         The curves along *t_dir* as float arrays broadcast together (masked
-        points as NaN, which are not filled) and *where* as a list of flags,
+        points are not filled) and *where* as a list of flags,
         checked as matplotlib's ``_validate_shapes`` and ``_get_data_mask``
         do.
         """
@@ -2046,6 +2046,10 @@ class FillBetweenPolyCollection(PolyCollection):
         # matplotlib's mask of the points masked in any curve, which fails
         # for curves that do not broadcast together.
         masked = functools.reduce(np.logical_or, map(np.ma.getmaskarray, [t, f1, f2]))
+        # Infinite coordinates break the fill but still set the direction
+        # of an interpolated crossing at the edge of the gap.
+        if np.ma.is_masked(t):
+            t = np.where(np.isinf(t.data), t.data, t.filled(np.nan))
         curves = np.broadcast_arrays(*(np.atleast_1d(np.ma.filled(v, np.nan))
                                        for v in (t, f1, f2)))
         if where is None:

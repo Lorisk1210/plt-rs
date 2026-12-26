@@ -234,18 +234,28 @@ def test_an_image_releases_its_old_array_when_the_data_changes():
 
     fig, ax = small_axes()
     image = ax.imshow(np.arange(9.0).reshape(3, 3), interpolation="nearest")
-    old = weakref.ref(image.get_array())
+    fig.canvas.draw()
+    center = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 1)))
+    seen = []
+
+    def released(ref):
+        seen.append(("released", image.stale, image.get_cursor_data(center)))
+
+    old = weakref.ref(image.get_array(), released)
+    image.stale_callback = lambda artist, value: seen.append(("stale", value))
     with pytest.raises(TypeError, match="Invalid shape"):
         image.set_data(np.zeros((3, 3, 2)))
     assert old() is image.get_array()
 
-    frame = np.ma.array(np.arange(18.0).reshape(3, 6))[:, ::-2]
+    frame = np.ma.array(np.arange(30.0).reshape(5, 6))[:, ::-2]
     frame[0, 0] = np.ma.masked
     frame[0, 1] = np.nan
     frame[0, 2] = np.inf
     image.set_data(frame)
     gc.collect()
     assert old() is None
+    # The center moved from row 1 to row 2 before the image went stale.
+    assert seen == [("released", False, 15), ("stale", True)]
     before = pixels(fig)
     event = MouseEvent("motion_notify_event", fig.canvas, *ax.transData.transform((1, 0)))
     assert image.get_cursor_data(event) is np.ma.masked

@@ -422,8 +422,14 @@ class _ImageBase(mcolorizer.ColorizingArtist):
         """
         if isinstance(A, PIL.Image.Image):
             A = pil_to_array(A)  # Needed e.g. to apply png palette.
-        self._keep_data(self._normalize_image_array(A))
+        A = self._normalize_image_array(A)
+        # A weakref callback on the old array can read a pixel. Keep the
+        # array alive until the native image also has the new shape.
+        previous = _own_state.kept(self, "array")
+        self._keep_data(A)
         _native_image.set_data(self._native, _native_data(self._mapped))
+        del previous
+        self.stale = True
 
     def _array_set(self):
         # docstring inherited: the data handed out (`get_array`) that the

@@ -729,7 +729,7 @@ def test_an_artist_that_hands_nothing_out_pays_nothing():
     # Handing one array out makes one record, which the figure tells.
     points.get_offsets()
     assert list(points.__dict__[_own_state.RECORDS]) == ["offsets"]
-    assert list(fig.__dict__[_own_state.OWNERS]) == [points]
+    assert list(fig.__dict__[_own_state.OWNERS].values()) == [points]
     # A pickle leaves the records out, and holds what the program changed.
     points.get_offsets()[0] = (5, 5)
     read_back = pickle.loads(pickle.dumps(points))

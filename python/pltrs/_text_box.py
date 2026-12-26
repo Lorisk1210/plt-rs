@@ -76,11 +76,14 @@ def mirror(text):
     if patch is None:
         patch = text._bbox_mirror = _mirrors.attach(
             FancyBboxPatch._from_native(native, None), _TextBox(text))
+        text._update_clip_properties()
         style = text.__dict__.get("_bbox_style")
         if style is not None:  # A style of the program's, kept as given.
             patch._bbox_transmuter = (
                 style, _patches.get_boxstyle(patch._native))
     else:
+        # A fresh native patch has the default clipping flag.
+        _artist.set_clip_on(native, bool(patch.get_clip_on()))
         patch._native = native
         if patch._mirror.frame is not None:
             patch._mirror.move_to_frame(patch)

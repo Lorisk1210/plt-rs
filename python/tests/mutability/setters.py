@@ -34,6 +34,15 @@ def _on(subjects, **calls):
     return [(subject, name, call) for name, call in calls.items() for subject in subjects]
 
 
+def _read_line_styles(line):
+    line.get_color()
+    line.get_linewidth()
+    line.get_linestyle()
+    line.is_dashed()
+    line.get_marker()
+    line.get_markersize()
+
+
 #: For each native function passed by (``module.name``), calls of the
 #: public API that reach it and make no native call that is not passed
 #: by: the subject, the name of the call in the rows' names, and the call
@@ -88,6 +97,8 @@ CALLS = {
     "collections.set_offsets": _on(
         ("scatter", "scatter_plain"),
         set_offsets=lambda artist: artist.set_offsets([[0.5, 0.5], [2.5, 3.0]])),
+    "lines.get": _on(("line",), get_styles=_read_line_styles),
+    "lines.is_dashed": _on(("line",), get_styles=_read_line_styles),
     "lines.get_drawstyle": _on(
         ("line", "step_line"),
         set_drawstyle=lambda artist: artist.set_drawstyle("steps-mid")),

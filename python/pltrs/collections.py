@@ -2516,9 +2516,9 @@ class EventCollection(LineCollection):
         Switch the orientation of the event line, either from vertical to
         horizontal or vice versus.
         """
-        # matplotlib flips each segment, failing on one of no two vertices
-        # (a position of NaN).
-        for segment in self.get_segments():
+        # matplotlib flips each segment, failing on one of no vertices (a
+        # position of NaN).
+        for segment in self._segments_to_check(1):
             np.fliplr(segment)
         _collections.set_event_orientation(
             self._native, 'vertical' if self.is_horizontal() else 'horizontal')
@@ -2538,12 +2538,26 @@ class EventCollection(LineCollection):
         if is_horizontal != self.is_horizontal():
             self.switch_orientation()
 
+    def _segments_to_check(self, points):
+        """
+        The segments that stand for all of them in a change of the first
+        *points* vertices of every segment: matplotlib's change raises the
+        same on these, which pltrs (Rust) finds. A class of the program's
+        may compute its segments.
+        """
+        if any(takes_from_program(type(self), name)
+               for name in ("get_segments", "get_paths")):
+            return self.get_segments()
+        return [np.asarray([vertex for vertex, _ in
+                            Path(*line).iter_segments(simplify=False)])
+                for line in _collections.event_lines_to_check(self._native, points)]
+
     def _place_lines(self, lineoffset, linelength):
         """Compute the ends of the event lines at *lineoffset* and of
         *linelength*, as matplotlib does on each segment: failing as it does
         on what is no number, or a segment of no two vertices."""
         pos = 1 if self.is_horizontal() else 0
-        for segment in self.get_segments():
+        for segment in self._segments_to_check(2):
             segment[0, pos] = lineoffset + linelength / 2.
             segment[1, pos] = lineoffset - linelength / 2.
 

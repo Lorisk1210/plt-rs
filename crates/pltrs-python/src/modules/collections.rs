@@ -626,6 +626,17 @@ fn set_event_lines(
     Ok(())
 }
 
+/// The lines that stand for every event line in a change of its first
+/// `points` points, as `(vertices, codes)` pairs (see
+/// [`EventCollection::lines_to_check`]).
+fn event_lines_to_check(events: EventCollection, points: usize) -> PyResult<Vec<PathArrays>> {
+    events
+        .lines_to_check(points)
+        .iter()
+        .map(|line| path_arrays(line, false))
+        .collect()
+}
+
 /// The full widths, the full heights and the angles (degrees) of the
 /// ellipses of an ellipse collection (matplotlib's `get_widths`,
 /// `get_heights` and `get_angles`).
@@ -715,6 +726,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_event_orientation", set_event_orientation)?;
     module.add("event_lines", event_lines)?;
     module.add("set_event_lines", set_event_lines)?;
+    module.add("event_lines_to_check", event_lines_to_check)?;
     copy::register(module)?;
     held::register(module)?;
     mapped::register(module)?;

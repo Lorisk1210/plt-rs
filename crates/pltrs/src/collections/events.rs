@@ -4,7 +4,8 @@
 
 use std::ops::Deref;
 
-use pltrs_core::{Path, Point, Rgba};
+use pltrs_core::path::convert::CleanupOptions;
+use pltrs_core::{Path, Point, Rgba, Segment};
 
 use super::{Collection, CollectionArtist, CollectionColorError};
 use crate::artist::{ArtistHandle, RawHandle, TypedHandle};
@@ -90,6 +91,25 @@ fn transposed(path: &Path) -> Path {
             .map(|p| Point::new(p.y, p.x))
             .collect(),
     )
+}
+
+/// How many vertices the segment matplotlib's `get_segments` gives of
+/// `path` has: the finite ones, or `None` with a curve, whose vertices make
+/// no array of points.
+fn segment_len(path: &Path) -> Option<usize> {
+    let options = CleanupOptions {
+        remove_nans: true,
+        curves: true,
+        ..CleanupOptions::default()
+    };
+    let mut count = 0;
+    for segment in path.iter_segments(&options) {
+        if matches!(segment, Segment::QuadTo(..) | Segment::CubicTo(..)) {
+            return None;
+        }
+        count += 1;
+    }
+    Some(count)
 }
 
 /// A handle to an event collection: what
@@ -247,6 +267,24 @@ impl EventCollection {
         })
     }
 
+    /// The lines that stand for all of them in a change of the first
+    /// `points` points of every line, which fails on these as on them all:
+    /// the first line, the first with a curve and the first with fewer
+    /// points.
+    pub fn lines_to_check(&self, points: usize) -> Vec<Path> {
+        self.read(|_, paths| {
+            let curved = paths.iter().find(|path| segment_len(path).is_none());
+            let short = paths
+                .iter()
+                .find(|path| segment_len(path).is_some_and(|len| len < points));
+            [paths.first(), curved, short]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect()
+        })
+    }
+
     /// The colour of the first line (matplotlib's `get_color`), `None`
     /// when the lines have no colour.
     ///
@@ -260,6 +298,8 @@ impl EventCollection {
 
 #[cfg(test)]
 mod tests {
+    use pltrs_core::PathCode;
+
     use super::*;
     use crate::collections::{CollectionProps, CollectionSpec};
     use crate::figure::Figure;
@@ -330,6 +370,36 @@ mod tests {
             events.paths()[2].vertices(),
             [Point::new(2.0, 2.5), Point::new(2.0, -12.5)]
         );
+    }
+
+    #[test]
+    fn the_lines_to_check_are_the_first_and_those_that_fail() {
+        let line = |points: [(f64, f64); 2]| {
+            Path::polyline(points.map(|(x, y)| Point::new(x, y)).to_vec())
+        };
+        let whole = line([(0.0, 1.25), (0.0, 0.75)]);
+        let short = line([(1.0, f64::INFINITY), (1.0, 0.0)]);
+        let empty = line([(f64::INFINITY, 1.0); 2]);
+        let curve = Path::new(
+            vec![Point::ORIGIN; 3],
+            vec![PathCode::MoveTo, PathCode::Curve3, PathCode::Curve3],
+        )
+        .expect("a curve");
+        let events = fibonacci();
+        assert_eq!(events.lines_to_check(2), vec![whole.clone()]);
+        events.set_paths(vec![
+            whole.clone(),
+            short.clone(),
+            empty.clone(),
+            curve.clone(),
+        ]);
+        assert_eq!(
+            events.lines_to_check(2),
+            [whole.clone(), curve.clone(), short]
+        );
+        assert_eq!(events.lines_to_check(1), [whole, curve, empty]);
+        events.set_positions(&[]);
+        assert_eq!(events.lines_to_check(2), []);
     }
 
     #[test]

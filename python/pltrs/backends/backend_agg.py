@@ -45,24 +45,27 @@ _PILLOW_FORMATS = frozenset({"gif", "avif"})
 
 
 def _check_pil_arguments(fmt, metadata, pil_kwargs):
-    """Compute with *metadata* and *pil_kwargs* as matplotlib's
-    `.image.imsave` does before Pillow writes the format *fmt*, for its
-    errors: the keywords copied, the text chunks of a PNG added (Pillow's
-    ``PngInfo.add_text`` encodes each key and value), metadata refused
-    for the other formats, the format and resolution given as keywords."""
+    """Check the arguments as `.image.imsave` does and return whether
+    Pillow must write the PNG text chunks."""
     pil_kwargs = {} if pil_kwargs is None else pil_kwargs.copy()
+    pillow_text = False
     if fmt == "png":
         if "pnginfo" not in pil_kwargs:
             metadata = {"Software": "", **(metadata if metadata is not None else {})}
             pil_kwargs["pnginfo"] = None
             for key, value in metadata.items():
-                if value is not None:
-                    for text in (value, key):
-                        if not isinstance(text, bytes):
-                            text.encode
+                # The native metadata reader treats bytes and these dates
+                # as PDF entries. PNG stores them as text.
+                if (isinstance(key, bytes) or isinstance(value, bytes)
+                        or key in ("CreationDate", "ModDate")):
+                    pillow_text = True
+                elif value is not None:
+                    value.encode  # noqa: B018
+                    key.encode("latin-1")
     elif metadata is not None:
         raise ValueError(f"metadata not supported for format {fmt!r}")
     pil_kwargs.setdefault("format", fmt)
+    return pillow_text
 
 
 def get_hinting_flag():
@@ -492,12 +495,14 @@ class FigureCanvasAgg(FigureCanvasBase):
         than a JPEG quality as a number (Pillow's presets, and its errors
         for any other value, are Pillow's).
         """
-        _check_pil_arguments(fmt, metadata, pil_kwargs)
+        pillow_text = _check_pil_arguments(fmt, metadata, pil_kwargs)
+        if pillow_text:
+            metadata = {"Software": _backends.default_creator(), **metadata}
         settings = {"metadata": metadata}
         if (fmt == "jpeg" and pil_kwargs is not None and set(pil_kwargs) == {"quality"}
                 and isinstance(pil_kwargs["quality"], int)):
             settings["jpeg_quality"] = pil_kwargs["quality"]
-        elif fmt in _PILLOW_FORMATS or pil_kwargs:
+        elif fmt in _PILLOW_FORMATS or pil_kwargs or pillow_text:
             self._print_pil(filename_or_obj, fmt, pil_kwargs, metadata)
             return
         with self._printing(self._print_area(None)):

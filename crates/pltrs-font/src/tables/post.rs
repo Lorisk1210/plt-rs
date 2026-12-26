@@ -129,14 +129,22 @@ impl PostTable<'_> {
         let position = match self.names {
             Names::Standard => MAC_GLYPH_NAMES.iter().position(|&n| n == name),
             Names::Indexed { indices, strings } => {
-                let custom: Vec<&str> = pascal_strings(strings).collect();
+                // Visit glyphs in order so the first duplicate wins. Decode only
+                // the names we reach. A later glyph can reuse an earlier index.
+                let mut custom = pascal_strings(strings).fuse();
+                let mut matches = Vec::new();
                 indices.iter().position(|index| {
                     let index = usize::from(index);
-                    let found = match index.checked_sub(MAC_GLYPH_NAMES.len()) {
-                        None => MAC_GLYPH_NAMES.get(index).copied(),
-                        Some(custom_index) => custom.get(custom_index).copied(),
+                    let Some(i) = index.checked_sub(MAC_GLYPH_NAMES.len()) else {
+                        return MAC_GLYPH_NAMES[index] == name;
                     };
-                    found == Some(name)
+                    while matches.len() <= i {
+                        let Some(entry) = custom.next() else {
+                            return false;
+                        };
+                        matches.push(entry == name);
+                    }
+                    matches[i]
                 })
             }
             Names::Offsets(offsets) => (0..offsets.len()).find(|&i| {
@@ -218,5 +226,33 @@ mod tests {
         let post = PostTable::parse(&data).unwrap();
         assert_eq!(post.glyph_name(GlyphId(1)), Some("one"));
         assert_eq!(post.glyph_name(GlyphId(2)), None);
+        assert_eq!(post.glyph_by_name("two"), None);
+        assert_eq!(post.glyph_by_name("A"), Some(GlyphId(3)));
+    }
+
+    #[test]
+    fn format2_uses_the_first_glyph_with_a_name() {
+        let mut data = header(0x0002_0000);
+        for value in [6u16, 260, 259, 258, 259, 36, 261] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data.extend_from_slice(b"\x03one\x01A\x03two\x03one");
+        let post = PostTable::parse(&data).unwrap();
+        assert_eq!(post.glyph_by_name("two"), Some(GlyphId(0)));
+        assert_eq!(post.glyph_by_name("A"), Some(GlyphId(1)));
+        assert_eq!(post.glyph_by_name("one"), Some(GlyphId(2)));
+    }
+
+    #[test]
+    fn format2_invalid_utf8_ends_only_the_custom_names() {
+        let mut data = header(0x0002_0000);
+        for value in [4u16, u16::MAX, 259, 258, 36] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data.extend_from_slice(b"\x03one\x01\xff\x03two");
+        let post = PostTable::parse(&data).unwrap();
+        assert_eq!(post.glyph_by_name("two"), None);
+        assert_eq!(post.glyph_by_name("one"), Some(GlyphId(2)));
+        assert_eq!(post.glyph_by_name("A"), Some(GlyphId(3)));
     }
 }

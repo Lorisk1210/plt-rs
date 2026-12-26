@@ -91,6 +91,10 @@ def _native_rows(axes, positions, orientation, lineoffsets, linelengths, linewid
     # Each row makes an `EventCollection`, which takes 1D positions.
     if any(np.ndim(position) != 1 for position in positions):
         raise ValueError('positions must be one-dimensional')
+    # matplotlib draws the events under a mask too, after the others, but
+    # leaves them out of the limits.
+    if any(np.ma.is_masked(position) for position in positions):
+        raise ValueError('masked positions')
     positions = [floats(position) for position in positions]
     colors = cbook._local_over_kwdict(colors, kwargs, 'color')
     linewidths = cbook._local_over_kwdict(linewidths, kwargs, 'linewidth')

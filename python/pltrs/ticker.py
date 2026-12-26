@@ -2049,17 +2049,18 @@ class FixedLocator(_NativeLocator):
         # Rust reads the buffer in bulk. The axis also keeps this copy to
         # compare with later specs, so equality must give a single bool.
         locs = self._locs
-        values = _array("d")
         if (type(locs) is np.ndarray and locs.ndim == 1
                 and locs.dtype.kind in "biuf" and locs.itemsize <= 8):
             if locs.dtype != float or not locs.flags.c_contiguous:
                 # float() accepts signaling NaNs without a warning.
                 with np.errstate(invalid="ignore"):
                     locs = np.ascontiguousarray(locs, float)
+            values = _array("d")
             values.frombytes(locs.view("B"))
         else:
-            for value in locs:
-                values.append(float(value))
+            # A list preserves the identity of a Python NaN. Otherwise
+            # the axis sees a change and calls __float__ again on each draw.
+            values = [float(v) for v in locs]
         return {"kind": "fixed", "locs": values, "nbins": self.nbins}
 
     def set_params(self, nbins=None):

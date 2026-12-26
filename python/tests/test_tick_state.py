@@ -58,6 +58,27 @@ def test_fixed_locator_skips_a_subset_with_nan_unless_it_is_first():
     np.testing.assert_array_equal(locator(), [np.nan, 7., 8.])
 
 
+def test_fixed_locator_does_not_reinstall_an_unchanged_object_array():
+    class Position:
+        calls = 0
+        value = 0.25
+
+        def __float__(self):
+            self.calls += 1
+            return self.value
+
+    position = Position()
+    locs = np.array([position, float("nan"), 0.75, 0.1], dtype=object)
+    fig, ax = plt.subplots()
+    ax.xaxis.set_major_locator(ticker.FixedLocator(locs, nbins=2))
+    position.calls = 0
+    fig.canvas.draw()
+    assert position.calls == 1
+    position.value = 0.5
+    fig.canvas.draw()
+    np.testing.assert_array_equal(ax.get_xticks(), [0.5, 0.75])
+
+
 def _million():
     """An axes whose x ticks need an offset and y ticks an order of
     magnitude, with their formatters taken before it is drawn."""

@@ -28,8 +28,8 @@ use pltrs::ticker::{
     SymmetricalLogLocator, TickContext, TickSpace, TickerError, TickerSettings,
 };
 
-use crate::binding::dict_value;
 use crate::binding::prelude::*;
+use crate::binding::{FloatArray, dict_value};
 
 impl From<TickerError> for PyErr {
     /// matplotlib's `ValueError` for invalid parameters and data,
@@ -129,7 +129,7 @@ pub(super) fn locator(spec: &Bound<'_>) -> PyResult<Box<dyn Locator>> {
                 .with_offset(dict_value(spec, "offset")?),
         ),
         "fixed" => {
-            let locs: NdArray = dict_value(spec, "locs")?;
+            let FloatArray(locs) = dict_value(spec, "locs")?;
             let locator = FixedLocator::new(locs.into_vec()?);
             let nbins: Option<usize> = dict_value(spec, "nbins")?;
             Box::new(match nbins {

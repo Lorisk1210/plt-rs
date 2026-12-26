@@ -4,7 +4,6 @@
 use pltrs_core::{Affine2D, Bbox, Path, Point, Rgba};
 
 use super::*;
-use crate::collection::PathCollection;
 use crate::gc::GraphicsContext;
 use crate::quad_mesh::QuadMesh;
 use crate::renderer::Renderer;
@@ -95,6 +94,8 @@ fn empty_and_invalid_hatches_do_not_reuse_a_previous_tile() {
 
 #[test]
 fn small_canvases_release_large_tiles_after_a_path_or_collection() {
+    use crate::collection::PathCollection;
+
     let mut r = RasterRenderer::new(128.0, 128.0, 600.0).unwrap();
     let gc = hatched("//", Rgba::BLACK, 1.0);
     let path = square(0.0, 0.0, 60.0, 60.0);

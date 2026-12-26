@@ -22,6 +22,16 @@ def _rcParams():
     return rcParams
 
 
+def _ravel(values):
+    # np.ma.ravel checks each list or tuple item for a mask. Only skip
+    # those checks for built-in types. A subclass can supply a mask.
+    if ((type(values) is list or type(values) is tuple)
+            and all(kind is float or kind is int or kind is bool
+                    for kind in map(type, values))):
+        values = np.asarray(values)
+    return np.ma.ravel(values)
+
+
 def _mapping(cmap, norm, vmin, vmax, colorizer=None, variates=False):
     """
     The colour mapping of a plotting method: ``(colorizer, native)``, the
@@ -367,14 +377,14 @@ class ScatterMixin:
         edgecolors = kwargs.pop('edgecolor', None)
         offset_transform = kwargs.pop('transform', None)
         x, y = self._process_unit_info([("x", x), ("y", y)], kwargs)
-        x = np.ma.ravel(cbook._unpack_to_numpy(x))
-        y = np.ma.ravel(cbook._unpack_to_numpy(y))
+        x = _ravel(cbook._unpack_to_numpy(x))
+        y = _ravel(cbook._unpack_to_numpy(y))
         if x.size != y.size:
             raise ValueError("x and y must be the same size")
         if s is None:
             s = (20 if _rcParams()['_internal.classic_mode'] else
                  _rcParams()['lines.markersize'] ** 2.0)
-        s = np.ma.ravel(s)
+        s = _ravel(s)
         if not (np.issubdtype(s.dtype, np.floating)
                 or np.issubdtype(s.dtype, np.integer)):
             raise ValueError(f"s must be float, but has type {s.dtype}")

@@ -2886,15 +2886,13 @@ class Axis(DrawnWith, Artist):
     def convert_units(self, x):
         if munits._is_natively_supported(x):
             return x
-        if self.__dict__.get("_converter_cleared"):
-            # matplotlib's axis without a converter looks one up first.
+        if self.__dict__.get("_converter_cleared") or (
+                self._converter_is_explicit and self._given_converter is None):
+            # A cleared axis needs a new converter before it can convert x.
+            # An explicit None rejects a replacement.
             self._set_converter(munits.registry.get_converter(x))
-        if self._converter_is_explicit and self._given_converter is None:
-            # Explicitly none: matplotlib's axis looks one up, which the
-            # explicit setting refuses (and with none found, it converts
-            # nothing).
-            self._set_converter(munits.registry.get_converter(x))
-            return x
+            if self._given_converter is None:
+                return x
         from . import category
         converter = self._given_converter
         kind = None if converter is not None else _axis.converter_kind(*self._args())

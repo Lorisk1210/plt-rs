@@ -9,6 +9,8 @@ matplotlib through the alias of ``python/tests/leaks/alias``.
 """
 
 import datetime
+import sys
+import types
 import uuid
 
 import numpy as np
@@ -217,6 +219,17 @@ def test_date_axis_converts_pandas_dates_and_keeps_numbers():
     assert ax.convert_xunits(numbers) is numbers
 
 
+def test_numeric_units_leave_lazy_pandas_unloaded(monkeypatch):
+    class LazyPandas(types.ModuleType):
+        def __getattribute__(self, name):
+            raise AssertionError(f"Unexpected access to pandas.{name}")
+
+    _, ax = plt.subplots()
+    monkeypatch.setitem(sys.modules, "pandas", LazyPandas("pandas"))
+    numbers = range(2)
+    assert ax.convert_xunits(numbers) is numbers
+
+
 @pytest.mark.parametrize("setup", ["update_units", "convert_units"])
 def test_date_axis_keeps_its_converter_when_the_registry_changes(setup):
     class Hours(mdates.DateConverter):
@@ -231,6 +244,20 @@ def test_date_axis_keeps_its_converter_when_the_registry_changes(setup):
     ax.yaxis.update_units(values)
     np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
     np.testing.assert_array_equal(ax.convert_yunits(values), [36])
+
+
+def test_cleared_date_axis_waits_for_a_new_converter():
+    _, ax = plt.subplots()
+    values = np.array(["1970-01-02T12:00"], dtype="datetime64[us]")
+    ax.xaxis.update_units(values)
+    with pytest.warns(pltrs.MatplotlibDeprecationWarning):
+        ax.xaxis.converter = None
+    converter = munits.registry.pop(np.datetime64)
+    assert ax.convert_xunits(values) is values
+    assert ax.xaxis.get_converter() is None
+    munits.registry[np.datetime64] = converter
+    np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
+    assert ax.xaxis.get_converter() is converter
 
 
 def test_stairs_take_masked_data():

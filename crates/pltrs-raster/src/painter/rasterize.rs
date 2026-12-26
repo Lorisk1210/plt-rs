@@ -10,6 +10,7 @@ use crate::error::RasterError;
 use crate::geometry::feed_path;
 use crate::mask::Mask;
 use crate::pixmap::Pixmap;
+use crate::raster::Covers;
 use crate::render::marker::MarkerStamp;
 use crate::style::{Antialias, FillRule, LineCap, StrokeStyle};
 
@@ -109,14 +110,21 @@ impl Painter {
                 return;
             };
             for span in sl.spans() {
-                for i in 0..span.len() {
-                    let x = span.x + i as i32;
-                    if x >= bounds.x0() && x < bounds.x1() {
-                        row[x as usize] = if aa == Antialias::Off {
-                            255
-                        } else {
-                            span.cover_at(i)
-                        };
+                let left = span.x.max(bounds.x0());
+                let right = (span.x + span.len() as i32).min(bounds.x1());
+                if left >= right {
+                    continue;
+                }
+                let dst = &mut row[left as usize..right as usize];
+                let start = (left - span.x) as usize;
+                match (dst, aa, span.covers) {
+                    // Glyph edges often need only one byte. Skip the library call.
+                    ([pixel], Antialias::Off, _) => *pixel = 255,
+                    ([pixel], Antialias::On, _) => *pixel = span.cover_at(start),
+                    (dst, Antialias::Off, _) => dst.fill(255),
+                    (dst, Antialias::On, Covers::Solid { cover, .. }) => dst.fill(cover),
+                    (dst, Antialias::On, Covers::Varying(covers)) => {
+                        dst.copy_from_slice(&covers[start..start + dst.len()]);
                     }
                 }
             }

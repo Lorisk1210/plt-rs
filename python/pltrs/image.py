@@ -1203,6 +1203,10 @@ def imsave(fname, arr, vmin=None, vmax=None, cmap=None, format=None,
         if pil_kwargs is not None:
             raise ValueError(
                 f"Cannot use 'pil_kwargs' when saving to {format}")
+        # Figure.figimage uses the first two dimensions to size the figure.
+        if arr.ndim < 2:
+            raise IndexError("tuple index out of range")
+        arr = _ImageBase._normalize_image_array(arr)
     # Don't bother creating an image; this avoids rounding errors on the
     # size when dividing and then multiplying by dpi.
     origin = _val_or_rc(origin, "image.origin")

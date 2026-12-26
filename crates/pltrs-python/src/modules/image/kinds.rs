@@ -242,14 +242,14 @@ fn set_mapping(
 }
 
 /// The limits of the image's norm in pltrs (Rust), which its draws scale
-/// when they were unset; `(None, None)` for the kinds of images whose
-/// norm the Python side keeps scaled.
+/// when they were unset.
 fn mapped_clim(image: MappedImage) -> PyResult<(Option<f64>, Option<f64>)> {
     Ok(match image {
         MappedImage::Array(ArrayImage::Axes(image)) => image.clim(),
         MappedImage::Array(ArrayImage::Figure(image)) => image.clim(),
         MappedImage::Array(ArrayImage::Bbox(image)) => image.clim(),
-        _ => (None, None),
+        MappedImage::Grid(GridImage::NonUniform(image)) => image.clim(),
+        MappedImage::Grid(GridImage::Pcolor(image)) => image.clim(),
     })
 }
 

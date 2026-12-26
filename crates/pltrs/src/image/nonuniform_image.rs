@@ -467,6 +467,14 @@ impl NonUniformImage {
         self
     }
 
+    /// The data values mapped to the ends of the colormap: unset until
+    /// given or until the image is first drawn, which scales the norm to
+    /// the data.
+    pub fn clim(&self) -> (Option<f64>, Option<f64>) {
+        self.raw
+            .with::<NonUniformImageArtist, _>(|image| image.mappable.borrow().clim())
+    }
+
     /// How pixels between the centres are coloured.
     pub fn interpolation(&self) -> NonUniformInterpolation {
         self.raw.with::<NonUniformImageArtist, _>(|image| {

@@ -394,6 +394,14 @@ impl PcolorImage {
         self
     }
 
+    /// The data values mapped to the ends of the colormap: unset until
+    /// given or until the image is first drawn, which scales the norm to
+    /// the data.
+    pub fn clim(&self) -> (Option<f64>, Option<f64>) {
+        self.raw
+            .with::<PcolorImageArtist, _>(|image| image.mappable.borrow().clim())
+    }
+
     /// The increasing cell edges `(x, y)`.
     pub fn edges(&self) -> (Vec<f64>, Vec<f64>) {
         self.raw

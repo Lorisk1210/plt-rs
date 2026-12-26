@@ -970,13 +970,13 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
     def subplotpars(self):
         """The `.SubplotParams` of the figure."""
         self._subplotpars = _figure_subplotpars(
-            self._native, self.__dict__.get("_subplotpars"))
+            self, self.__dict__.get("_subplotpars"))
         return self._subplotpars
 
     @subplotpars.setter
     def subplotpars(self, params):
         self._subplotpars = _assign_figure_subplotpars(
-            self._native, params, self.__dict__.get("_subplotpars"))
+            self, params, self.__dict__.get("_subplotpars"))
 
     def subplots_adjust(self, left=None, bottom=None, right=None, top=None,
                         wspace=None, hspace=None):
@@ -1018,6 +1018,14 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
                 "not calling subplots_adjust.")
             return
         self.subplotpars.update(left, bottom, right, top, wspace, hspace)
+        if self is not self.figure:
+            # A subfigure moves only the axes it owns.
+            for ax in self.axes:
+                spec = ax.get_subplotspec()
+                if spec is not None:
+                    ax.set_subplotspec(spec)
+            self.stale = True
+            return
         _figure.subplots_adjust(self._native, _gridspec_kept.held(
             (left, bottom, right, top, wspace, hspace)))
         # The subplots placed again, as matplotlib places them.
@@ -1395,6 +1403,7 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
         if not keep_observers:
             self._forget_axobservers()
         _handles.forget_removed(self)
+        self.subplotpars.reset()
         self.stale = True
 
     def delaxes(self, ax):
@@ -1499,12 +1508,12 @@ class SubFigure(FigureBase):
         own = self.__dict__.get("_subplotpars")
         if own is None:
             return self._parent.subplotpars
-        return _figure_subplotpars(self._native, own)
+        return _figure_subplotpars(self, own)
 
     @subplotpars.setter
     def subplotpars(self, params):
         self._subplotpars = _assign_figure_subplotpars(
-            self._native, params, self.__dict__.get("_subplotpars"))
+            self, params, self.__dict__.get("_subplotpars"))
 
     @_values.assignable
     def images(self):
@@ -1899,7 +1908,7 @@ None}, default: None
             # ``clear`` resets to the rc defaults.
             subplotpars.reset()
             if isinstance(subplotpars, SubplotParams):
-                self._subplotpars = _figure_subplotpars(self._native, subplotpars)
+                self._subplotpars = _figure_subplotpars(self, subplotpars)
         self._internal_update(kwargs)
 
     @property

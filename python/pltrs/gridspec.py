@@ -993,11 +993,17 @@ class SubplotParams:
                 kept.pop(key, None)
             else:
                 kept[key] = value
-        figure_native = _FIGURE_OF_PARAMS.get(self)
-        if figure_native is not None:
-            # The parameters of a figure, which pltrs (Rust) holds.
+        owner = _FIGURE_OF_PARAMS.get(self)
+        if owner is not None and (figure := owner()) is not None:
+            # Frames share the parameters. Only subplots_adjust moves axes.
             from ._native import figure as _figure
-            _figure.subplots_adjust(figure_native, _gridspec_kept.held(values))
+            overrides = _gridspec_kept.held(values)
+            pending = [figure]
+            while pending:
+                frame = pending.pop()
+                _figure.set_subplot_params(frame._native, overrides)
+                pending.extend(sub for sub in frame.subfigs
+                               if "_subplotpars" not in vars(sub))
 
     def reset(self):
         """Restore the subplot positioning parameters to the default rcParams values"""
@@ -1009,24 +1015,23 @@ class SubplotParams:
         return {key: getattr(self, key) for key in _KEYS}
 
 
-#: The figure (its native handle) of each `SubplotParams` a figure gives
-#: as its `.Figure.subplotpars`.
+#: The figure that owns each set of subplot parameters.
 _FIGURE_OF_PARAMS = weakref.WeakKeyDictionary()
 
 
-def _figure_subplotpars(figure_native, params=None):
+def _figure_subplotpars(figure, params=None):
     """
-    The `SubplotParams` of the figure *figure_native*: *params*, the
+    The `SubplotParams` of *figure*: *params*, the
     object the figure gave before or was made with (a new one for None),
     with the parameters pltrs (Rust) holds for the figure now. Its
     `~.SubplotParams.update` gives the figure its changes.
     """
     if params is None:
         params = SubplotParams.__new__(SubplotParams)
-    _FIGURE_OF_PARAMS[params] = figure_native
+    _FIGURE_OF_PARAMS[params] = weakref.ref(figure)
     given = params.__dict__.get("_given", {})
     unheld = params.__dict__.get("_kept", {})
-    for key, value in zip(_KEYS, _gridspec.figure_params(figure_native)):
+    for key, value in zip(_KEYS, _gridspec.figure_params(figure._native)):
         if key in unheld:
             # A value pltrs (Rust) cannot hold reads back as given.
             setattr(params, key, unheld[key])
@@ -1038,20 +1043,20 @@ def _figure_subplotpars(figure_native, params=None):
     return params
 
 
-def _assign_figure_subplotpars(figure_native, params, previous):
+def _assign_figure_subplotpars(figure, params, previous):
     """
-    *params* made the `SubplotParams` of the (sub)figure *figure_native*
+    *params* made the `SubplotParams` of the (sub)figure *figure*
     in place of *previous* (``fig.subplotpars = params``), as matplotlib's
     figure keeps the object: the subplots added after and the next
     `~.Figure.subplots_adjust` take its parameters, those placed so far
     stay where they are, and *previous* is the figure's no more.
     """
     from ._native import figure as _figure
-    _figure.set_subplot_params(figure_native, _gridspec_kept.held(
+    _figure.set_subplot_params(figure._native, _gridspec_kept.held(
         tuple(getattr(params, key) for key in _KEYS)))
     if previous is not None and previous is not params:
         _FIGURE_OF_PARAMS.pop(previous, None)
-    return _figure_subplotpars(figure_native, params)
+    return _figure_subplotpars(figure, params)
 
 
 # What matplotlib's module also has from its imports, which programs

@@ -250,7 +250,6 @@ fn get_urls(collection: Collection) -> PyResult<Vec<Option<String>>> {
 /// the faces' colours (`"face"`) and the hatches the edges' (`"edge"`).
 fn get(collection: Collection, name: String) -> PyResult<Owned> {
     Python::with_gil(|py| {
-        let style = collection.style();
         let colors = || {
             collection
                 .reported_colors()
@@ -258,30 +257,27 @@ fn get(collection: Collection, name: String) -> PyResult<Owned> {
         };
         let value = match name.as_str() {
             "facecolor" => rgba_array(&colors()?.faces)?.into_py(py)?,
-            "edgecolor" => rgba_array(&colors()?.edges)?.into_py(py)?,
+            "edgecolor_setting" if collection.edges_follow_faces() => "face".into_py(py)?,
+            "edgecolor_setting" if collection.uses_default_edges() => Bound::none(py),
+            "edgecolor" | "edgecolor_setting" => rgba_array(&colors()?.edges)?.into_py(py)?,
             "hatchcolor" => rgba_array(&colors()?.hatches)?.into_py(py)?,
-            "hatchcolor_setting" => match style.hatchcolors {
-                HatchColors::Edge => "edge".into_py(py)?,
-                HatchColors::Colors(_) => Bound::none(py),
-            },
-            "edgecolor_setting" => match style.edgecolors {
-                EdgeColors::Face => "face".into_py(py)?,
-                EdgeColors::Default => Bound::none(py),
-                EdgeColors::Colors(_) => rgba_array(&colors()?.edges)?.into_py(py)?,
-            },
+            "hatchcolor_setting" => collection
+                .hatches_follow_edges()
+                .then_some("edge")
+                .into_py(py)?,
             "linewidth" => collection.linewidths().into_py(py)?,
-            "linestyle" => style
-                .linestyles
+            "linestyle" => collection
+                .linestyles()
                 .into_iter()
                 .map(PyLineStyle)
                 .collect::<Vec<_>>()
                 .into_py(py)?,
-            "hatch" => style.hatch.into_py(py)?,
-            "hatch_linewidth" => style.hatch_linewidth.into_py(py)?,
-            "antialiased" => style.antialiased.into_py(py)?,
-            "alpha_array" => style.alphas.into_py(py)?,
-            "capstyle" => style.capstyle.map(CapStyle::name).into_py(py)?,
-            "joinstyle" => style.joinstyle.map(JoinStyle::name).into_py(py)?,
+            "hatch" => collection.hatch().into_py(py)?,
+            "hatch_linewidth" => collection.hatch_linewidth().into_py(py)?,
+            "antialiased" => collection.antialiased().into_py(py)?,
+            "alpha_array" => collection.alphas().into_py(py)?,
+            "capstyle" => collection.capstyle().map(CapStyle::name).into_py(py)?,
+            "joinstyle" => collection.joinstyle().map(JoinStyle::name).into_py(py)?,
             _ => {
                 return Err(PyErr::new(
                     ExceptionKind::AttributeError,

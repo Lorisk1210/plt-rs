@@ -293,6 +293,31 @@ fn snapped_mesh_matches_paths_at_pixel_edges() {
 }
 
 #[test]
+fn thin_meshes_keep_face_indices_across_collapsed_and_overlapping_cells() {
+    // Straight grids leave a few visible cells. The folded grid draws
+    // more than one block of visible columns over the same pixels.
+    for (columns, rows, folded) in [(8193, 2, false), (2, 8193, false), (8193, 2, true)] {
+        let coords: Vec<_> = (0..=rows)
+            .flat_map(|r| {
+                (0..=columns).map(move |c| {
+                    let x = if folded { c % 2 * columns } else { c };
+                    Point::new(f64::from(x), f64::from(r))
+                })
+            })
+            .collect();
+        let mesh = QuadMesh {
+            master_transform: Affine2D::scaling(17.0 / f64::from(columns), 11.0 / f64::from(rows)),
+            columns: columns as usize,
+            coordinates: &coords,
+            facecolors: &[Rgba::WHITE, Rgba::TRANSPARENT, Rgba::BLACK],
+            edgecolors: &[],
+            antialiased: false,
+        };
+        check_mesh_against_paths(&GraphicsContext::default(), mesh);
+    }
+}
+
+#[test]
 fn mesh_matches_paths_for_partial_coverage_and_irregular_cells() {
     let coords = [
         Point::new(-1.0, 1.5),

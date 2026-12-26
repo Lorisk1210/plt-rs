@@ -452,32 +452,34 @@ impl RasterRenderer {
         let device = self.to_device(&mesh.master_transform);
         let xs = first.iter().map(|&p| device.agg_transform_point(p).x);
         let ys = rows.map(|row| device.agg_transform_point(row[0]).y);
-        let Some(xs) = mesh_edges(xs, clip.x0(), clip.x1(), self.width()) else {
+        let Some(mut columns) = mesh_spans(xs, clip.x0(), clip.x1(), self.width()) else {
             return false;
         };
-        let Some(ys) = mesh_edges(ys, clip.y0(), clip.y1(), self.height()) else {
+        let Some(rows) = mesh_spans(ys, clip.y0(), clip.y1(), self.height()) else {
             return false;
         };
 
-        // Keep the cell order even when the grid folds back on itself.
+        // Reuse up to one block of visible columns across rows. Read any
+        // remaining columns in order, even when the grid folds back.
+        let mut cached = Vec::new();
+        if cached
+            .try_reserve_exact(mesh.columns.min(MESH_BLOCK))
+            .is_ok()
+        {
+            cached.extend(columns.by_ref().take(MESH_BLOCK));
+        }
         let width = self.width() as usize;
         let pixels = self.pixmap.data_mut().as_chunks_mut::<4>().0;
-        for (row, &[y0, y1]) in ys.array_windows().enumerate() {
-            if y0 == y1 {
-                continue;
-            }
-            for (col, &[x0, x1]) in xs.array_windows().enumerate() {
-                if x0 == x1 {
-                    continue;
-                }
+        for (row, vertical) in rows {
+            for (col, horizontal) in cached.iter().cloned().chain(columns.clone()) {
                 let face = mesh.facecolors[(row * mesh.columns + col) % mesh.facecolors.len()];
                 if face.is_transparent() {
                     continue;
                 }
                 let color = face.to_rgba8();
-                for y in y0.min(y1)..y0.max(y1) {
+                for y in vertical.clone() {
                     let start = y * width;
-                    pixels[start + x0.min(x1)..start + x0.max(x1)].fill(color);
+                    pixels[start + horizontal.start..start + horizontal.end].fill(color);
                 }
             }
         }
@@ -525,26 +527,33 @@ impl RasterRenderer {
     }
 }
 
-/// Snap each shared edge once. The clip box can extend beyond the canvas.
-/// Leave non-finite vertices and saturated 24.8 coordinates to Agg.
-fn mesh_edges(
-    values: impl ExactSizeIterator<Item = f64>,
+/// Check every edge before drawing. Keep only the previous edge so a long
+/// row or column needs constant space even when most cells snap flat.
+fn mesh_spans(
+    values: impl Iterator<Item = f64> + Clone,
     low: i32,
     high: i32,
     size: u32,
-) -> Option<Vec<usize>> {
+) -> Option<impl Iterator<Item = (usize, Range<usize>)> + Clone> {
     // Agg clamps the 8-bit subpixel coordinates at 2^30 - 1.
     const MAX_EDGE: f64 = ((1 << 22) - 1) as f64;
-    let mut edges = Vec::new();
-    edges.try_reserve_exact(values.len()).ok()?;
-    for value in values {
-        let edge = (value + 0.5).floor();
-        if !(-MAX_EDGE..=MAX_EDGE).contains(&edge) {
-            return None;
-        }
-        edges.push((edge as i32).clamp(low, high).clamp(0, size as i32) as usize);
+    let snapped = values.map(|v| (v + 0.5).floor());
+    if !snapped
+        .clone()
+        .all(|edge| (-MAX_EDGE..=MAX_EDGE).contains(&edge))
+    {
+        return None;
     }
-    Some(edges)
+    // The clip box can extend beyond the canvas.
+    let mut edges =
+        snapped.map(move |v| (v as i32).clamp(low, high).clamp(0, size as i32) as usize);
+    let mut previous = edges.next()?;
+    let spans = edges.map(move |edge| {
+        let span = previous.min(edge)..previous.max(edge);
+        previous = edge;
+        span
+    });
+    Some(spans.enumerate().filter(|(_, span)| !span.is_empty()))
 }
 
 /// The pieces matplotlib's `RendererAgg.draw_path` splits a long path into

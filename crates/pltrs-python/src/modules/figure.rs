@@ -227,13 +227,16 @@ fn current_axes(figure: Figure) -> PyResult<Option<Axes>> {
     Ok(figure.current_axes())
 }
 
-/// Makes `axes` current if it is on the figure's axes stack.
-fn sca(figure: Figure, axes: Axes) -> PyResult<bool> {
-    if !figure.in_axes_stack(&axes) {
-        return Ok(false);
-    }
+/// Whether `axes` is on the figure's axes stack.
+fn in_axes_stack(figure: Figure, axes: Axes) -> PyResult<bool> {
+    Ok(figure.in_axes_stack(&axes))
+}
+
+/// Makes `axes` current. A text transform can check membership during
+/// measurement. The binding can defer this change only if it returns nothing.
+fn sca(figure: Figure, axes: Axes) -> PyResult<()> {
     figure.sca(&axes);
-    Ok(true)
+    Ok(())
 }
 
 /// The figure's axes, in the order they were added.
@@ -585,6 +588,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_linewidth", set_linewidth)?;
     module.add("set_frameon", set_frameon)?;
     module.add("current_axes", current_axes)?;
+    module.add("in_axes_stack", in_axes_stack)?;
     module.add("sca", sca)?;
     module.add("axes", axes)?;
     module.add("suptitle", suptitle)?;

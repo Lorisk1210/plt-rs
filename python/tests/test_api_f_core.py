@@ -240,7 +240,8 @@ def test_sca_checks_stack_membership_before_notifying_observers():
     current = fig.add_subplot(122)
     seen = []
     fig.add_axobserver(seen.append)
-    for invalid in (other, copy.copy(ax), inset, ax.xaxis, None):
+    uninitialized = object.__new__(type(ax))
+    for invalid in (other, copy.copy(ax), inset, ax.xaxis, uninitialized, None):
         with pytest.raises(ValueError, match="^Axes has not been added yet$"):
             fig.sca(invalid)
     assert fig.gca() is current
@@ -253,6 +254,31 @@ def test_sca_checks_stack_membership_before_notifying_observers():
     assert fig.sca(ax) is ax
     assert fig.gca() is ax
     assert seen == [fig, fig, fig]
+
+
+def test_sca_from_a_text_transform():
+    fig = Figure()
+    ax = fig.add_subplot(121)
+    inset = ax.inset_axes([0.1, 0.1, 0.4, 0.4])
+    other = fig.add_subplot(122)
+    seen = []
+
+    class SelectAxes(transforms.Transform):
+        input_dims = output_dims = 2
+
+        def transform_non_affine(self, values):
+            if not seen:
+                with pytest.raises(ValueError, match="^Axes has not been added yet$"):
+                    fig.sca(inset)
+                assert fig.sca(ax) is ax
+            return values
+
+    text = ax.text(0.5, 0.5, "label", transform=SelectAxes())
+    fig.add_axobserver(seen.append)
+    assert fig.gca() is other
+    text.get_window_extent()
+    assert seen == [fig]
+    assert fig.gca() is ax
 
 
 def test_sca_shares_the_stack_and_observers_across_subfigures():

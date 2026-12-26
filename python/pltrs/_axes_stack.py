@@ -40,10 +40,11 @@ class _AxesStack:
     def bubble(self, a):
         """Move an Axes, which must already exist in the stack, to the top."""
         # A shallow copy shares the native handle with the original Axes.
-        if (not isinstance(a, _AxesBase)
-                or self._figure._artists.get(_artist.id(a._native)) is not a
-                or not _figure.sca(self._figure._native, a._native)):
+        native = getattr(a, "_native", None) if isinstance(a, _AxesBase) else None
+        if (native is None or self._figure._artists.get(_artist.id(native)) is not a
+                or not _figure.in_axes_stack(self._figure._native, native)):
             raise ValueError("Axes has not been added yet")
+        _figure.sca(self._figure._native, native)
 
     def add(self, a):
         """Add an Axes to the stack, ignoring it if already present."""

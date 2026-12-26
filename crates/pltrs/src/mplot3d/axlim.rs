@@ -71,14 +71,8 @@ mod tests {
     use super::*;
     use crate::collections::CollectionArtist;
     use crate::figure::Figure;
-    use crate::lines::LineArtist;
     use crate::mplot3d::{Contour3DOptions, Errorbar3DOptions, Scatter3DOptions, Stem3DOptions};
     use crate::numeric::Grid;
-
-    /// The projected x data of a line after a draw.
-    fn projected_x(line: &crate::lines::Line2D) -> Vec<f64> {
-        line.raw().with::<LineArtist, _>(|l| l.xdata.clone())
-    }
 
     #[test]
     fn lines_hide_their_points_outside_the_view_limits() {
@@ -88,11 +82,11 @@ mod tests {
         let line = ax.plot(values, values, values).expect("valid line");
         ax.set_xlim(-0.5, 1.5).expect("valid limits");
         fig.to_png().expect("drawable");
-        assert!(projected_x(&line).iter().all(|x| x.is_finite()));
+        assert!(line.xdata().iter().all(|x| x.is_finite()));
         assert_eq!(ax.axlim_clip(&line), Some(false));
         ax.set_axlim_clip(&line, true).expect("a 3-D line");
         fig.to_png().expect("drawable");
-        let x = projected_x(&line);
+        let x = line.xdata();
         assert!(x[0].is_finite() && x[1].is_finite());
         assert!(x[2].is_nan(), "the point beyond x = 1.5 is hidden");
     }

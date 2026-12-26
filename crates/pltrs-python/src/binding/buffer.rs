@@ -84,6 +84,35 @@ impl Element for f64 {
     dtype_cell!();
 }
 
+impl Element for f32 {
+    const DTYPE: &'static str = "<f4";
+
+    fn from_scalar(value: Scalar) -> Option<Self> {
+        f64::from_scalar(value).map(|x| x as Self)
+    }
+
+    fn from_object(object: &Bound<'_>) -> PyResult<Self> {
+        object.extract()
+    }
+
+    fn write_le(self, out: &mut [u8]) {
+        out.copy_from_slice(&self.to_le_bytes());
+    }
+
+    fn read_le(bytes: &[u8]) -> Self {
+        let bits = u32::from_le_bytes(bytes.try_into().expect("an item of four bytes"));
+        // The scalar path widens to f64, which quiets signalling NaNs.
+        // Keep the sign and payload identical in figure archives.
+        if bits & 0x7fff_ffff > f32::INFINITY.to_bits() {
+            Self::from_bits(bits | 0x0040_0000)
+        } else {
+            Self::from_bits(bits)
+        }
+    }
+
+    dtype_cell!();
+}
+
 impl Element for i64 {
     const DTYPE: &'static str = "<i8";
 
@@ -298,6 +327,26 @@ impl WritableView {
     }
 }
 
+/// Replaces each run of `length` numbers of `array`, a writable row-major
+/// array of doubles, by as many that `replace` makes of them.
+pub(crate) fn replace_runs(
+    array: &Bound<'_>,
+    length: usize,
+    replace: impl Fn(&[f64]) -> Vec<f64>,
+) -> PyResult<()> {
+    let mut view = WritableView::of(array)?;
+    let mut run = Vec::with_capacity(length);
+    let item = std::mem::size_of::<f64>();
+    for bytes in view.bytes().chunks_exact_mut(length.max(1) * item) {
+        run.clear();
+        run.extend(bytes.chunks_exact(item).map(f64::read_le));
+        for (out, value) in bytes.chunks_exact_mut(item).zip(replace(&run)) {
+            value.write_le(out);
+        }
+    }
+    Ok(())
+}
+
 /// The numbers of an argument as `numpy.asarray(argument, dtype=float)`
 /// makes them: a numpy array of numbers, or a tuple or list of Python
 /// floats and ints, is read as it is; anything else (nested sequences,
@@ -407,6 +456,13 @@ fn numpy_ndarray(py: Python<'_>) -> PyResult<Bound<'_>> {
     Ok(NDARRAY.get_or_init(|| class.unbind()).bind(py))
 }
 
+impl Bound<'_> {
+    /// Whether the object is a numpy array of exactly type `ndarray`.
+    pub(crate) fn is_plain_ndarray(&self) -> bool {
+        numpy_ndarray(self.py()).is_ok_and(|class| self.type_ptr() == class.as_ptr().cast())
+    }
+}
+
 /// A number Python receives as a `numpy.float64` scalar: what matplotlib
 /// hands the program's code where it read the number off an array (a
 /// tick location, a limit of its boxes).
@@ -489,6 +545,7 @@ impl Layout {
     fn dtype(self) -> Option<&'static str> {
         match (self.kind, self.size, self.big_endian) {
             (Kind::Float, 8, false) => Some(f64::DTYPE),
+            (Kind::Float, 4, false) => Some(f32::DTYPE),
             (Kind::Signed, 8, false) => Some(i64::DTYPE),
             (Kind::Unsigned, 1, _) => Some(u8::DTYPE),
             (Kind::Bool, 1, _) => Some(bool::DTYPE),
@@ -665,7 +722,29 @@ fn read_buffer<T: Element>(object: &Bound<'_>) -> PyResult<Option<NdArray<T>>> {
             PyErr::value_error(format!("{scalar:?} does not fit an array of {}", T::DTYPE))
         })
     };
-    if is_row_major(&shape, strides, size) {
+    let (outer, width) = contiguous_rows(&shape, strides, size);
+    if !outer.is_empty() && width > 1 && layout.dtype() == Some(T::DTYPE) {
+        let mut data = Vec::with_capacity(count);
+        let mut index = vec![0_usize; outer.len()];
+        for _ in 0..count / width {
+            let offset: isize = index
+                .iter()
+                .zip(strides)
+                .map(|(&i, &stride)| i as isize * stride)
+                .sum();
+            // SAFETY: The exporter keeps every item live until we release
+            // the view. The outer index selects the first item of a row.
+            // Its width items occupy consecutive bytes by contiguous_rows.
+            // A byte slice needs no item alignment.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(raw.buf.cast::<u8>().offset(offset), width * size)
+            };
+            data.extend(bytes.chunks_exact(size_of::<T>()).map(T::read_le));
+            advance(&mut index, outer);
+        }
+        return Ok(Some(NdArray { data, shape }));
+    }
+    if outer.is_empty() {
         // SAFETY: a row-major buffer holds its `count` items of `size`
         // bytes one after another from `buf`, valid until the view is
         // released (when this function returns).
@@ -716,14 +795,20 @@ unsafe fn format_of<'a>(format: *const std::ffi::c_char) -> Cow<'a, str> {
 /// Whether `strides` lay out items of `size` bytes in row-major order,
 /// one after another (extents of one or zero allow any stride).
 fn is_row_major(shape: &[usize], strides: &[isize], size: usize) -> bool {
-    let mut expected = size;
-    for (&extent, &stride) in shape.iter().zip(strides).rev() {
-        if extent > 1 && usize::try_from(stride).ok() != Some(expected) {
-            return false;
+    contiguous_rows(shape, strides, size).0.is_empty()
+}
+
+/// The shape of the outer index and the number of consecutive items at
+/// each index. A row can span several axes, such as pixels and channels.
+fn contiguous_rows<'a>(shape: &'a [usize], strides: &[isize], size: usize) -> (&'a [usize], usize) {
+    let mut width = 1;
+    for (axis, (&extent, &stride)) in shape.iter().zip(strides).enumerate().rev() {
+        if extent > 1 && usize::try_from(stride).ok() != Some(width * size) {
+            return (&shape[..=axis], width);
         }
-        expected *= extent;
+        width *= extent;
     }
-    true
+    (&[], width)
 }
 
 /// Moves a row-major multi-index to the next position.
@@ -801,10 +886,17 @@ mod tests {
     fn items_in_an_elements_own_layout_read_as_it() {
         assert_eq!(Layout::parse("<d", 8).unwrap().dtype(), Some("<f8"));
         assert_eq!(Layout::parse(">d", 8).unwrap().dtype(), None, "swapped");
-        assert_eq!(Layout::parse("f", 4).unwrap().dtype(), None, "single");
+        assert_eq!(Layout::parse("f", 4).unwrap().dtype(), Some("<f4"));
+        assert_eq!(Layout::parse(">f", 4).unwrap().dtype(), None, "swapped");
         assert_eq!(Layout::parse("q", 8).unwrap().dtype(), Some("<i8"));
         assert_eq!(Layout::parse("?", 1).unwrap().dtype(), Some("|b1"));
         assert_eq!(f64::read_le(&2.5_f64.to_le_bytes()), 2.5);
+        for bits in [0x7f80_0123_u32, 0xff80_0123] {
+            assert_eq!(
+                f32::read_le(&bits.to_le_bytes()).to_bits(),
+                bits | 0x0040_0000
+            );
+        }
         assert_eq!(i64::read_le(&(-3_i64).to_le_bytes()), -3);
         assert!(bool::read_le(&[1]));
         assert_eq!(u8::read_le(&[7]), 7);
@@ -819,6 +911,62 @@ mod tests {
         assert!(!is_row_major(&[3], &[16], 8), "every other item");
         assert!(!is_row_major(&[3], &[-8], 8), "reversed");
         assert!(!is_row_major(&[2, 3], &[8, 16], 8), "column-major");
+    }
+
+    #[test]
+    fn rows_span_only_consecutive_inner_axes() {
+        let shape = [2, 3, 1, 4];
+        for stride in [16, -16, 0] {
+            let rows = contiguous_rows(&shape, &[stride, 4, -1, 1], 1);
+            assert_eq!(rows, (&shape[..1], 12));
+        }
+        let pixels = contiguous_rows(&shape, &[12, -4, 0, 1], 1);
+        assert_eq!(pixels, (&shape[..2], 4));
+        let transposed = contiguous_rows(&shape, &[4, 1, 0, 12], 1);
+        assert_eq!(transposed, (&shape[..], 1));
+    }
+
+    #[test]
+    fn strided_rows_keep_their_order_and_item_types() {
+        with_python(|py| {
+            let pixels = eval(
+                py,
+                "",
+                "memoryview(bytes(range(24))).cast('B', [4, 1, 2, 3])[::2]",
+            );
+            let pixels = pixels.extract::<NdArray<u8>>().unwrap();
+            assert_eq!(pixels.shape, [2, 1, 2, 3]);
+            assert_eq!(pixels.data, [0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17]);
+
+            let rows = eval(
+                py,
+                "import array\nraw = b'x' + array.array('d', range(12)).tobytes()",
+                "memoryview(raw)[1:].cast('d', [4, 3])[::-2]",
+            );
+            let unaligned = rows.extract::<NdArray>().unwrap();
+            assert_eq!(unaligned.shape, [2, 3]);
+            assert_eq!(unaligned.data, [9.0, 10.0, 11.0, 3.0, 4.0, 5.0]);
+            let converted = rows.extract::<NdArray<i64>>().unwrap();
+            assert_eq!(converted.data, [9, 10, 11, 3, 4, 5]);
+
+            let swapped = eval(
+                py,
+                "import ctypes\nrow = ctypes.c_double.__ctype_be__ * 2",
+                "memoryview((row * 3)((1, 2), (3, 4), (5, 6)))[::2]",
+            );
+            assert_eq!(
+                swapped.extract::<NdArray>().unwrap().data,
+                [1.0, 2.0, 5.0, 6.0]
+            );
+
+            let flags = eval(
+                py,
+                "",
+                "memoryview(bytes([0, 2, 255, 0])).cast('?', [2, 2])[::-1]",
+            );
+            let flags = flags.extract::<NdArray<bool>>().unwrap();
+            assert_eq!(flags.data, [true, false, false, true]);
+        });
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use pltrs_core::Point;
 use pltrs_core::path::PolygonOptions;
+use pltrs_core::path::convert::SimplifySettings;
 
 use super::driver::{Core, Driver};
 use super::region::{Region, RegionSettings, SelectorUnits};
@@ -294,6 +295,7 @@ fn outline<S: PatchShape>(ax: &Axes, shape: &S) -> Vec<Point> {
     let display = trans.transform_path(&shape.path().transformed(&shape.patch_transform()));
     let options = PolygonOptions {
         closed_only: true,
+        simplify: SimplifySettings::default().for_path(&display),
         ..PolygonOptions::default()
     };
     display

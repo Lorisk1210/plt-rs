@@ -241,6 +241,10 @@ because of a bug. pltrs draws or gives an answer.
   every line and arrow gets one color, and the colorbar spans a narrow
   range. pltrs scales the norm to all color values. In each library, the
   lines agree with the colorbar.
+* `fill_between` and `fill_betweenx` with `interpolate=True` beside a
+  masked position. matplotlib gives `np.interp` the two positions in the
+  wrong order. Thus the corner of the fill can get the value of the masked
+  point. pltrs puts the corner where the curves cross.
 * A patch that an Axes draws through a curving transform, such as a bar of
   a polar Axes. In pltrs, `contains()` and picking hit the patch where it
   is drawn, up to its arcs. matplotlib splits the outline into paths that

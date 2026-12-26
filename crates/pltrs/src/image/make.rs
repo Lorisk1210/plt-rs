@@ -127,30 +127,11 @@ pub(crate) struct Placement {
     pub(crate) magnification: f64,
 }
 
-/// Sets the unset limits of `mappable`'s norm from `data`, when it holds
-/// scalars (matplotlib's `autoscale_None` on new image data). A norm of the
-/// program's is left alone: matplotlib's `set_data` does not autoscale it
-/// (its plotting functions' `_scale_norm` and its draws do).
-pub(crate) fn autoscale_unset(mappable: &mut ScalarMappable, data: &ImageData) {
-    if let Some(field) = data.scalars()
-        && !mappable.norm().calls_program()
-    {
-        mappable.norm_mut().autoscale_none(&field.masked_values());
-    }
-}
-
 impl ImageCore {
-    /// Replaces the image array; unset limits of the norm come from new
-    /// scalar data (matplotlib's `set_data`).
-    pub(crate) fn replace_data(&mut self, data: ImageData) {
-        autoscale_unset(self.mappable.get_mut(), &data);
-        self.data = data;
-    }
-
     /// Replaces the image array, the norm's limits as they are: an
     /// unscaled norm takes them when the image is first made, from the
     /// values it resamples (matplotlib's `set_data` and `_make_image`).
-    pub(crate) fn set_data_as_given(&mut self, data: ImageData) {
+    pub(crate) fn replace_data(&mut self, data: ImageData) {
         self.data = data;
     }
 

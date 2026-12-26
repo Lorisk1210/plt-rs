@@ -40,6 +40,12 @@ impl fmt::Display for ImageSizeError {
 
 impl std::error::Error for ImageSizeError {}
 
+fn has_alpha(pixels: &[[u8; 4]]) -> bool {
+    // OR whole pixels so the scan needs no branch for each alpha byte.
+    let channels = pixels.iter().fold(0, |acc, &p| acc | u32::from_ne_bytes(p));
+    channels.to_ne_bytes()[3] != 0
+}
+
 impl RgbaImage {
     /// Wraps `data` (`width * height * 4` bytes, row-major, top row first).
     pub fn new(width: usize, height: usize, data: Vec<u8>) -> Result<Self, ImageSizeError> {
@@ -97,19 +103,28 @@ impl RgbaImage {
     /// are (matplotlib's `cbook._get_nonzero_slices` of the alpha
     /// channel).
     pub fn opaque_bounds(&self) -> Option<(usize, usize, usize, usize)> {
-        let alpha = |x: usize, y: usize| self.data[(y * self.width + x) * 4 + 3];
-        let rows: Vec<usize> = (0..self.height)
-            .filter(|&y| (0..self.width).any(|x| alpha(x, y) != 0))
-            .collect();
-        let columns: Vec<usize> = (0..self.width)
-            .filter(|&x| (0..self.height).any(|y| alpha(x, y) != 0))
-            .collect();
-        Some((
-            *columns.first()?,
-            *rows.first()?,
-            *columns.last()? + 1,
-            *rows.last()? + 1,
-        ))
+        if self.data.is_empty() {
+            return None;
+        }
+        let pixels = self.data.as_chunks::<4>().0;
+        let rows = pixels.chunks_exact(self.width);
+        let top = rows.clone().position(has_alpha)?;
+        let bottom = rows.clone().rposition(has_alpha)? + 1;
+
+        // Only pixels outside the current bounds can extend them.
+        let (mut left, mut right) = (self.width, 0);
+        for row in rows.skip(top).take(bottom - top) {
+            if has_alpha(&row[..left]) {
+                left = row[..left].iter().position(|p| p[3] != 0)?;
+            }
+            if has_alpha(&row[right..]) {
+                right += row[right..].iter().rposition(|p| p[3] != 0)? + 1;
+            }
+            if left == 0 && right == self.width {
+                break;
+            }
+        }
+        Some((left, top, right, bottom))
     }
 
     /// The part `(left, top, right, bottom)` (ends exclusive) of the
@@ -150,6 +165,30 @@ mod tests {
         assert_eq!(image.opaque_bounds(), Some((2, 1, 3, 2)));
         assert_eq!(image.crop((2, 1, 3, 2)).data(), &[0, 0, 0, 255]);
         assert_eq!(RgbaImage::transparent(2, 2).opaque_bounds(), None);
+    }
+
+    #[test]
+    fn bounds_include_faint_pixels_and_ignore_transparent_colors() {
+        let mut image = RgbaImage::new(7, 6, [255, 255, 255, 0].repeat(7 * 6)).unwrap();
+        assert_eq!(image.opaque_bounds(), None);
+        for (x, y, alpha) in [(3, 1, 255), (1, 2, 1), (5, 4, 128)] {
+            image.data_mut()[(y * 7 + x) * 4 + 3] = alpha;
+        }
+        assert_eq!(image.opaque_bounds(), Some((1, 1, 6, 5)));
+    }
+
+    #[test]
+    fn bounds_keep_the_last_visible_row_after_reaching_both_sides() {
+        let mut image = RgbaImage::transparent(3, 5);
+        image.data_mut()[..3 * 4].fill(255);
+        image.data_mut()[(3 * 3 + 1) * 4 + 3] = 1;
+        assert_eq!(image.opaque_bounds(), Some((0, 0, 3, 4)));
+    }
+
+    #[test]
+    fn empty_images_have_no_bounds() {
+        assert_eq!(RgbaImage::transparent(0, 3).opaque_bounds(), None);
+        assert_eq!(RgbaImage::transparent(3, 0).opaque_bounds(), None);
     }
 
     #[test]

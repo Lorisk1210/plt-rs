@@ -215,12 +215,6 @@ fn contains_point(axes: Axes, x: f64, y: f64) -> PyResult<bool> {
     Ok(axes.contains_point(Point::new(x, y)))
 }
 
-/// The data of the topmost visible artist with `mouseover` set under
-/// display point `(x, y)`, as a status bar shows it.
-fn cursor_text(axes: Axes, x: f64, y: f64) -> PyResult<Option<String>> {
-    Ok(axes.cursor_text(Point::new(x, y)))
-}
-
 /// Formats the coordinates along axis `name` with the Python function
 /// `function`, called with the value, or with the axis' major formatter
 /// again for `None` (`fmt_xdata`, `fmt_ydata`).
@@ -258,7 +252,6 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("zoomed_bounds", zoomed_bounds)?;
     module.add("zoom_view", zoom_view)?;
     module.add("contains_point", contains_point)?;
-    module.add("cursor_text", cursor_text)?;
     module.add("set_fmt_data", set_fmt_data)
 }
 

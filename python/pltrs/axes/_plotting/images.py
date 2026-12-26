@@ -7,10 +7,11 @@ import numpy as np
 
 from ... import _docstring
 from ... import _api, _values, cbook, collections as mcoll, colors as mcolors
-from ... import image as mimage, lines as mlines
+from ... import image as mimage, lines as mlines, ticker as mticker
 from ..._artist_kwargs import check_known
 from ..._native import plotting as _plotting
 from ..._preprocess import _preprocess_data
+from .. import _failed_calls
 from .._aspect import _checked_aspect
 from ._helpers import keep_data, wrap
 from .scatter import _mapping
@@ -42,6 +43,41 @@ def _fast_coords(args, nr, nc):
             f"two (X and Y) must be both 1D or both 2D; the given X was "
             f"{x.ndim}D and the given Y was {y.ndim}D")
     return x.astype(float), y.astype(float)
+
+
+def _spy_sparse(axes, Z, precision, marker, markersize, aspect, origin, kwargs):
+    """Plot stored entries in COO order, including repeated coordinates."""
+    coo = Z.tocoo()
+    if precision == 'present':
+        x, y = coo.col, coo.row
+    else:
+        mask = np.abs(coo.data) > precision
+        x, y = coo.col[mask], coo.row[mask]
+    if 'linestyle' in kwargs:
+        raise _api.kwarg_error("spy", "linestyle")
+    line = mlines.Line2D(x, y, linestyle='None',
+                        marker='s' if marker is None else marker,
+                        markersize=10 if markersize is None else markersize,
+                        **kwargs)
+    axes.add_line(line)
+    rows, columns = Z.shape
+    axes.set_xlim(-0.5, columns - 0.5)
+    if origin == 'upper':
+        axes.set_ylim(rows - 0.5, -0.5)
+    else:
+        axes.set_ylim(-0.5, rows - 0.5)
+    axes.set_aspect(aspect)
+    # The setters update ticks the caller holds and notify the formatters.
+    axes.title.set_y(1.05)
+    if origin == 'upper':
+        axes.xaxis.tick_top()
+    else:
+        axes.xaxis.tick_bottom()
+    axes.xaxis.set_ticks_position('both')
+    for axis in (axes.xaxis, axes.yaxis):
+        axis.set_major_locator(mticker.MaxNLocator(
+            nbins=9, steps=[1, 2, 5, 10], integer=True))
+    return line
 
 
 class ImagesMixin:
@@ -183,15 +219,17 @@ class ImagesMixin:
             ret = wrap(self, mesh, mcoll.QuadMesh)
             ret._attach_native_mapping(colorizer=made)
         else:
+            x, y = ((0, nc), (0, nr)) if len(args) == 1 else map(np.asarray, args[:2])
+            extent = (x[0], x[-1], y[0], y[-1])
             if image is not None:
                 ret = wrap(self, image, mimage.AxesImage)
+                ret._set_mapped_data(made, A)
+                _values.remember(ret, "extent", extent)
             else:
                 ret = wrap(self, pcolor_image, mimage.PcolorImage)
-            ret._set_mapped_data(made, A)
-            # matplotlib's extent is made of the ends of the coordinates
-            # as given (their array's items, or the ints of the shape).
-            x, y = ((0, nc), (0, nr)) if len(args) == 1 else map(np.asarray, args[:2])
-            _values.remember(ret, "extent", (x[0], x[-1], y[0], y[-1]))
+                ret._attach_colorizer(made)
+                ret._keep_grid(*coords, A)
+                ret.set_extent(extent)
         ret._made_with(kwargs)
         return ret
 
@@ -285,9 +323,14 @@ class ImagesMixin:
 
             %(Line2D:kwdoc)s
         """
-        if marker is None and markersize is None and hasattr(Z, 'tocoo'):
-            marker = 's'
         _api.check_in_list(["upper", "lower"], origin=origin)
+        if hasattr(Z, 'tocoo'):
+            try:
+                return _spy_sparse(self, Z, precision, marker, markersize, aspect, origin, kwargs)
+            except Exception:
+                # If a later setter fails, matplotlib keeps the line and any limits it set.
+                _failed_calls.keep_added(self)
+                raise
         image = marker is None and markersize is None
         if image:
             if 'interpolation' in kwargs:

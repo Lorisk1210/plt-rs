@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 use pltrs::mlab::{
     Complex, Detrend, GaussianKde, MlabError, Specgram, SpectralMode, SpectralOptions,
-    SpectrumSides, Window, detrend_grid, spectral_segments,
+    SpectrumSides, Window, detrend_linear, spectral_segments,
 };
 use pltrs::numeric::Grid;
 use pltrs::stats::{BandwidthMethod, StatsError};
 
 use crate::binding::prelude::*;
-use crate::binding::{dict_value, registered_error};
+use crate::binding::{dict_value, registered_error, replace_runs};
 
 native_value!(GaussianKde);
 
@@ -31,9 +31,6 @@ impl From<MlabError> for PyErr {
             }
             MlabError::WindowLength { .. } => {
                 PyErr::value_error("The window length must match the data's first dimension")
-            }
-            MlabError::AxisOutOfBounds { axis, .. } => {
-                PyErr::value_error(format!("axis(={axis}) out of bounds"))
             }
             other => PyErr::value_error(other.to_string()),
         }
@@ -222,36 +219,10 @@ fn spectral_helper(
     ))
 }
 
-/// numpy's `axis` (negative counts from the end) as an index below `ndim`.
-fn array_axis(axis: i64, ndim: usize) -> PyResult<usize> {
-    let ndim_signed = i64::try_from(ndim).unwrap_or(i64::MAX);
-    let index = if axis < 0 { axis + ndim_signed } else { axis };
-    usize::try_from(index)
-        .ok()
-        .filter(|&index| index < ndim)
-        .ok_or_else(|| PyErr::value_error(format!("axis(={axis}) out of bounds")))
-}
-
-/// `detrend(x, key, axis)` with `key` `"mean"` or `"linear"`, for arrays
-/// of up to two dimensions (`axis` `None` detrends the whole array).
-fn detrend_array(x: NdArray, key: String, axis: Option<i64>) -> PyResult<NdArray> {
-    let method = named_detrend(&key)?;
-    let shape = x.shape.clone();
-    let axis = axis.map(|axis| array_axis(axis, shape.len())).transpose()?;
-    let (rows, cols, axis) = match shape[..] {
-        [] if method == Detrend::None => return Ok(x),
-        [] => return NdArray::with_shape(vec![0.0], shape),
-        [n] => (1, n, Some(1)),
-        [rows, cols] => (rows, cols, axis),
-        _ => {
-            return Err(PyErr::value_error(format!(
-                "pltrs detrends arrays of up to 2 dimensions, not {}",
-                shape.len()
-            )));
-        }
-    };
-    let values = Grid::from_vec(rows, cols, x.data).map_err(shape_error)?;
-    NdArray::with_shape(detrend_grid(&values, &method, axis)?.into_vec(), shape)
+/// Subtracts from each signal of `samples` numbers in `signals`, a
+/// row-major array of doubles, its best line (`detrend_linear`).
+fn detrend_lines(signals: Owned, samples: usize) -> PyResult<()> {
+    Python::with_gil(|py| replace_runs(&signals.bind(py), samples, detrend_linear))
 }
 
 /// A grid that does not have the shape its array claims.
@@ -315,7 +286,7 @@ fn kde_evaluate(kde: Native<GaussianKde>, points: NdArray) -> PyResult<NdArray> 
 /// Registers the module's functions.
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("spectral_helper", spectral_helper)?;
-    module.add("detrend", detrend_array)?;
+    module.add("detrend_lines", detrend_lines)?;
     module.add("bandwidth_factor", bandwidth_factor)?;
     module.add("gaussian_kde", gaussian_kde)?;
     module.add("kde_covariance", kde_covariance)?;
@@ -327,29 +298,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn axes_count_from_the_end_and_are_checked() {
-        assert_eq!(array_axis(-1, 2).unwrap(), 1);
-        assert_eq!(array_axis(0, 1).unwrap(), 0);
-        assert!(array_axis(1, 1).is_err());
-        assert!(array_axis(-3, 2).is_err());
-        assert!(array_axis(0, 0).is_err());
-    }
-
-    #[test]
-    fn detrending_scalars_rows_and_columns() {
-        let scalar = NdArray::with_shape(vec![5.5], vec![]).unwrap();
-        assert_eq!(
-            detrend_array(scalar, "mean".into(), None).unwrap().data,
-            [0.0]
-        );
-        let rows = NdArray::with_shape(vec![1.0, 3.0, 10.0, 20.0], vec![2, 2]).unwrap();
-        let by_row = detrend_array(rows.clone(), "mean".into(), Some(1)).unwrap();
-        assert_eq!(by_row.data, [-1.0, 1.0, -5.0, 5.0]);
-        let by_column = detrend_array(rows, "mean".into(), Some(-2)).unwrap();
-        assert_eq!(by_column.data, [-4.5, -8.5, 4.5, 8.5]);
-        let line = NdArray::from_vec(vec![1.0, 2.0, 3.0]);
-        let flat = detrend_array(line, "linear".into(), None).unwrap();
-        assert!(flat.data.iter().all(|v| v.abs() < 1e-12));
+    fn detrend_methods_take_matplotlibs_names() {
+        assert_eq!(named_detrend("linear").unwrap(), Detrend::Linear);
         assert!(named_detrend("spam").is_err());
     }
 

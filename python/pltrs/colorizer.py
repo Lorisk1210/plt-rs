@@ -836,6 +836,7 @@ class ColorizingArtist(_ScalarMappable, artist.Artist):
         colorizer = self.__dict__.get("_colorizer")
         norm = getattr(colorizer, "_norm", None)
         if norm is not None:
+            colors._track_colorizer(colorizer.cmap, colorizer)
             colors._follow_unheard(norm, colorizer)
             colors._follow_unheard(colorizer, self)
 

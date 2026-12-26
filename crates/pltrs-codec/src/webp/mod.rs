@@ -103,20 +103,20 @@ pub fn encode_animation_rgba8(
     if frames.is_empty() {
         return Err(EncodeError::NoFrames);
     }
-    let coded = frames
-        .iter()
-        .map(|frame| {
-            let (bitstream, alpha) = lossless_bitstream(width, height, frame.pixels)?;
-            Ok((bitstream, alpha, frame.duration_ms))
-        })
-        .collect::<Result<Vec<_>, EncodeError>>()?;
-    let uses_alpha = coded.iter().any(|&(_, alpha, _)| alpha);
-    let frames: Vec<(Vec<u8>, u32)> = coded
-        .into_iter()
-        .map(|(bitstream, _, duration)| (bitstream, duration))
-        .collect();
+    // Encode each run of equal frames once. Keep each frame's duration.
+    let mut runs = Vec::new();
+    let mut uses_alpha = false;
+    for run in frames.chunk_by(|a, b| a.pixels == b.pixels) {
+        let (bitstream, alpha) = lossless_bitstream(width, height, run[0].pixels)?;
+        uses_alpha |= alpha;
+        runs.push((bitstream, run));
+    }
+    let frames = runs.iter().flat_map(|(bitstream, run)| {
+        run.iter()
+            .map(|frame| (bitstream.as_slice(), frame.duration_ms))
+    });
     Ok(container::write_animation(
-        width, height, uses_alpha, loops, &frames,
+        width, height, uses_alpha, loops, frames,
     ))
 }
 
@@ -242,6 +242,25 @@ mod tests {
         assert_eq!(
             encode_animation_rgba8(4, 3, &[], 0),
             Err(EncodeError::NoFrames)
+        );
+    }
+
+    #[test]
+    fn a_short_frame_after_repeated_frames_is_invalid() {
+        let frame = AnimationFrame {
+            pixels: &[10, 20, 30, 255],
+            duration_ms: 10,
+        };
+        let short = AnimationFrame {
+            pixels: &frame.pixels[..3],
+            ..frame
+        };
+        assert_eq!(
+            encode_animation_rgba8(1, 1, &[frame, frame, short], 0),
+            Err(EncodeError::DataLengthMismatch {
+                expected: 4,
+                actual: 3
+            })
         );
     }
 }

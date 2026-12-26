@@ -104,15 +104,12 @@ def detrend(x, key=None, axis=None):
             raise ValueError(f'axis(={axis}) out of bounds')
         if (axis is None and x.ndim == 0) or (not axis and x.ndim == 1):
             return key(x)
-        if (key is _NATIVE_LINEAR and isinstance(axis, Integral)
-                and -x.ndim <= axis < x.ndim and x.shape[axis] > 1
-                and _computed_natively(x, axis)):
-            # Fit one signal per row. Like apply_along_axis, keep the
-            # samples of each signal contiguous in the result.
-            signals = np.moveaxis(x, axis, -1)
-            rows = signals.reshape(-1, signals.shape[-1])
-            result = _detrend(rows, "linear", 1)
-            return np.moveaxis(result.reshape(signals.shape), -1, axis)
+        if (key is _native_linear and isinstance(axis, Integral)
+                and axis >= -x.ndim and x.shape[axis] > 1
+                and _computed_natively(x)):
+            # All the signals in one call, laid out as apply_along_axis
+            # lays out its result.
+            return np.moveaxis(_detrend_lines(np.moveaxis(x, axis, -1)), -1, axis)
         # try to use the 'axis' argument if the function supports it,
         # otherwise use apply_along_axis to do it
         try:
@@ -150,8 +147,6 @@ def detrend_mean(x, axis=None):
     if axis is not None and axis+1 > x.ndim:
         raise ValueError('axis(=%s) out of bounds' % axis)
 
-    if _computed_natively(x, axis):
-        return _detrend(x, "mean", axis)
     return x - x.mean(axis, keepdims=True)
 
 
@@ -202,8 +197,8 @@ def detrend_linear(y):
         return np.array(0., dtype=y.dtype)
 
     # numpy warns of the slope of one value (0 / 0).
-    if y.size > 1 and _computed_natively(y, None):
-        return _detrend(y, "linear", None)
+    if y.size > 1 and _computed_natively(y):
+        return _detrend_lines(y)
     x = np.arange(y.size, dtype=float)
 
     C = np.cov(x, y, bias=1)
@@ -213,8 +208,8 @@ def detrend_linear(y):
     return y - (b*x + a)
 
 
-# A program can replace the public detrend_linear function.
-_NATIVE_LINEAR = detrend_linear
+#: This module's own function, whatever a program sets in its place.
+_native_linear = detrend_linear
 
 #: The detrend functions pltrs (Rust) implements, by the name it knows them by.
 _DETREND_FUNCTIONS = {detrend_none: "none", detrend_mean: "mean",
@@ -234,22 +229,20 @@ def _detrend_name(key):
     return None
 
 
-def _computed_natively(x, axis):
-    """Whether pltrs (Rust) detrends the array *x* along *axis* as numpy's
-    arithmetic does in matplotlib's: finite integers or doubles, at least
-    one, along an integer axis (or all of them). Anything else (other
-    dtypes, NaN, nothing, an axis of no integer) is computed with numpy, for
-    its result types, errors and warnings."""
+def _computed_natively(x):
+    """Whether pltrs (Rust) detrends the array *x* as numpy's arithmetic
+    does in matplotlib's: finite integers or doubles, at least one. Anything
+    else (other dtypes, NaN, nothing) is computed with numpy, for its result
+    types, errors and warnings."""
     return ((x.dtype.kind in "iu" or x.dtype == np.float64) and x.size > 0
-            and (axis is None or isinstance(axis, Integral))
             and bool(np.isfinite(x).all()))
 
 
-def _detrend(x, name, axis):
-    """*x* (an array-like of any dtype) detrended by pltrs (Rust)'s *name*."""
-    x = np.asarray(x)
-    return _mlab.detrend(np.asarray(x, dtype=float), name, axis).astype(
-        np.result_type(x.dtype, float), copy=False)
+def _detrend_lines(x):
+    """*x* without the best line of each signal along its last axis."""
+    lines = np.array(x, dtype=float, order="C")
+    _mlab.detrend_lines(lines, x.shape[-1])
+    return lines
 
 
 def _signal(x):

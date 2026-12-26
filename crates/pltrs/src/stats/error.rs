@@ -4,6 +4,8 @@ use std::fmt;
 
 use pltrs_core::pyfmt;
 
+use super::{HistOrientation, HistType};
+
 /// Why a statistical computation rejected its input.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatsError {
@@ -41,6 +43,17 @@ pub enum StatsError {
         expected: usize,
         /// Number of weights.
         actual: usize,
+    },
+    /// The histogram baselines cannot be broadcast over the bins.
+    BottomMismatch {
+        /// Number of bins.
+        bins: usize,
+        /// Number of baselines.
+        actual: usize,
+        /// The layout, including explicit stacking of bars.
+        histtype: HistType,
+        /// Which axis holds the bins.
+        orientation: HistOrientation,
     },
     /// The coordinates of two-dimensional samples differ in length.
     SampleLengthMismatch {
@@ -124,6 +137,32 @@ impl fmt::Display for StatsError {
             Self::WeightsMismatch { expected, actual } => {
                 write!(f, "{actual} weights given for {expected} samples")
             }
+            Self::BottomMismatch {
+                bins,
+                actual,
+                histtype,
+                orientation,
+            } => match histtype {
+                HistType::Step | HistType::StepFilled => write!(
+                    f,
+                    "could not broadcast input array from shape ({actual},) into shape ({bins},)"
+                ),
+                HistType::BarStacked => write!(
+                    f,
+                    "operands could not be broadcast together with shapes ({bins},) ({actual},) "
+                ),
+                HistType::Bar => {
+                    let (x, name, size) = match orientation {
+                        HistOrientation::Vertical => (bins, "y", actual),
+                        HistOrientation::Horizontal => (actual, "height", bins),
+                    };
+                    write!(
+                        f,
+                        "shape mismatch: objects cannot be broadcast to a single shape.  \
+                         Mismatch is between 'x' with shape ({x},) and '{name}' with shape ({size},)."
+                    )
+                }
+            },
             // numpy's message.
             Self::SampleLengthMismatch { .. } => f.write_str("x and y must have the same length."),
             Self::WeightedEstimator => f.write_str(

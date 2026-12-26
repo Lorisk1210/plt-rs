@@ -2387,28 +2387,36 @@ or callable, default: value of *xycoords*
         if self._figure is not None:
             _computed_transforms.track(self, self._figure)
 
-    def _evaluate_coords(self):
-        """Hand pltrs (Rust) the coordinate systems the program evaluates
-        as they are now."""
-        if _text_coords.is_evaluated(self._xycoords):
+    def _evaluate_coords(self, renderer=None):
+        """Refresh mutable coordinates before drawing or measuring."""
+        if (_text_coords.is_evaluated(self._xycoords)
+                and (self._places_xy() or _is_offset(self._textcoords))):
+            coords = self._xycoords
+            if renderer is not None:
+                coords = self._get_xy_transform(renderer, coords)
             _annotation.set_xycoords(
-                self._native, _native_coords(self._xycoords, self.figure))
+                self._native, _native_coords(coords, self.figure))
         if _text_coords.is_evaluated(self._textcoords):
+            coords = self._textcoords
+            if renderer is not None:
+                coords = self._get_xy_transform(renderer, coords)
+                # PositionedMixin must return this transform without calling
+                # the coordinates again with the figure's renderer.
+                key = (_artist.draw_count(self._native),
+                       self.__dict__.get("_measures", 0) + 1)
+                self._positioned_transform = (key, coords, True)
             _annotation.set_textcoords(
-                self._native,
-                _native_coords(self._textcoords, self.figure, "textcoords"))
+                self._native, _native_coords(coords, self.figure, "textcoords"))
 
     def get_window_extent(self, renderer=None):
-        # Return the `.Bbox` bounding the text and the arrow, in display
-        # units. The renderer is not used: pltrs (Rust) measures them.
+        # The text and arrow share the renderer that positions them.
         if not self.get_visible() or (self._figure is not None
                                       and not self._check_xy(renderer)):
             return Bbox.unit()
+        renderer = self._measuring_renderer(renderer, self.get_figure(root=True))
         self.update_positions(renderer)
-        # matplotlib's measures the text then (``Text.get_window_extent``).
-        self._measuring_renderer(renderer, self.get_figure(root=True))
-        self._measured()
-        return self._native_extent(lambda: Text._text_extent(self))
+        with _measured_by_given(renderer, self):
+            return self._native_extent(lambda: Text._text_extent(self))
 
     def contains(self, mouseevent):
         if self._different_canvas(mouseevent):
@@ -2551,8 +2559,10 @@ or callable, default: value of *xycoords*
         # the text coordinates, and for the arrow the text's extent (with
         # *renderer*) and the point.
         _unusable.check(self, measuring=True)
+        self._evaluate_coords(renderer)
         if self.arrowprops is not None:
             self._measuring_renderer(renderer, self.get_figure(root=True))
+        self._measured()
         self.stale = True
 
 

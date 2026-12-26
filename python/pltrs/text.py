@@ -562,13 +562,12 @@ class Text(Artist):
         This method should be used when the position and size of the bbox needs
         to be updated before actually drawing the bbox.
         """
-        if self.get_bbox_patch() is not None:
-            # matplotlib lays the text out with *renderer* to size the box.
+        patch = self.get_bbox_patch()
+        if patch is not None:
+            from ._text_box import place
             _check_metrics_renderer(renderer)
-        # pltrs: the patch of `get_bbox_patch` moves where pltrs (Rust) draws
-        # the box in the figure's current layout.
-        from ._text_box import place
-        place(self)
+            with _measured_by_given(renderer, self):
+                place(self, patch, renderer)
 
     def update_from(self, other):
         # docstring inherited

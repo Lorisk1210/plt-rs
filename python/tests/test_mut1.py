@@ -977,23 +977,53 @@ def test_3d_polygons_patches_and_texts_keep_the_fields_of_their_geometry():
     assert circle._segment3d is outline and label._dir_vec.tolist() == [0, 1, 0]
 
 
-def test_a_projection_replaces_offsets_read_before_conversion_to_3d():
+@pytest.mark.parametrize("added_first", [False, True])
+def test_a_projection_replaces_offsets_read_before_conversion_to_3d(added_first):
     from pltrs.mpl_toolkits.mplot3d import art3d, proj3d
 
     fig, ax = axes3d()
     points = collections.PathCollection([Path.unit_circle()], offsets=[[0, 1], [2, 3]],
                                         offset_transform=ax.transData)
+    if added_first:
+        ax.add_collection(points)
     offsets = points.get_offsets()
     offsets[0, 0] = 0.5
     art3d.patch_collection_2d_to_3d(points, zs=[1, 2])
-    ax.add_collection(points)
+    if not added_first:
+        ax.add_collection(points)
     threed.frame(ax)
-    for angle in (-60, 20):
+    assert points.get_offsets() is offsets
+    for angle, y0 in [(-60, 1.5), (20, 2.5)]:
+        offsets[0, 1] = y0
         ax.view_init(azim=angle)
         fig.canvas.draw()
-        x, y, _ = proj3d.proj_transform([0.5, 2], [1, 3], [1, 2], ax.M)
+        x, y, _ = proj3d.proj_transform([0.5, 2], [y0, 3], [1, 2], ax.M)
         assert points.get_offsets() is not offsets
         np.testing.assert_allclose(points.get_offsets(), np.column_stack((x, y)))
+
+
+@pytest.mark.parametrize("replace_before_add", [False, True])
+def test_set_offsets_keeps_the_3d_positions_and_their_mask(replace_before_add):
+    from pltrs.mpl_toolkits.mplot3d import art3d, proj3d
+
+    fig, ax = axes3d()
+    points = collections.PatchCollection([], offsets=np.ma.array(
+        [[0., 1.], [2., 3.]], mask=[[False, False], [True, True]]))
+    offsets = points.get_offsets()
+    art3d.patch_collection_2d_to_3d(points, zs=[1, 2])
+    if not replace_before_add:
+        ax.add_collection(points)
+    points.set_offsets([[1, 1], [2, 3]])
+    if replace_before_add:
+        ax.add_collection(points)
+    threed.frame(ax)
+    assert points.get_offsets()[0, 0] == 1
+    offsets[0, 0] = 0.5
+    fig.canvas.draw()
+    projected = np.ma.filled(points.get_offsets(), np.nan)
+    x, y, _ = proj3d.proj_transform(0.5, 1, 1, ax.M)
+    np.testing.assert_allclose(projected[0], [x, y])
+    assert np.isnan(projected[1]).all()
 
 
 def test_a_scatter_reads_back_what_its_projection_left():

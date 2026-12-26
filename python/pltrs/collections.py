@@ -733,18 +733,14 @@ class Collection(mcolorizer.ColorizingArtist):
 
     def get_offsets(self):
         """Return the offsets for the collection."""
-        record = self.__dict__.get(_OWN, {}).get("offsets")
-        natively = record is not None and record.seen is _own_state.NATIVELY
-        if natively and type(self) is PathCollection:
+        if type(self) is PathCollection:
             # Only the offset setters replace this array. Both drop the
             # record. Compare edits when native code next reads the points.
-            return record.obj
+            record = self.__dict__.get(_OWN, {}).get("offsets")
+            if record is not None and record.seen is _own_state.NATIVELY:
+                return record.obj
         if not self._has_offsets():
             return np.zeros((1, 2))
-        if natively and hasattr(self, "do_3d_projection"):
-            # Conversion to 3-D changed the class. Track edits against the
-            # array's contents, since each projection replaces the native offsets.
-            _own_state.keep(self, _state.OFFSETS, record.obj)
         pickled = self.__dict__.pop(_PICKLED_OFFSETS, None)
         if pickled is not None:
             self._keep_given_offsets(pickled)
@@ -876,12 +872,16 @@ class Collection(mcolorizer.ColorizingArtist):
              np.asanyarray(self.convert_yunits(offsets[:, 1]), float)))
         _collections.set_offsets(
             self._native, np.ma.filled(offsets, np.nan).reshape(-1, 2), masked)
+        self._forget_offsets()
+        if masked and _state.offsets_differ_natively(offsets):
+            self._keep_given_offsets(offsets)
+
+    def _forget_offsets(self):
         self.__dict__.pop("_offsets_dtype", None)
+        self.__dict__.pop("_offsets_before_projection", None)
         self.__dict__.pop(_PICKLED_OFFSETS, None)
         if _OWN in self.__dict__:
             _own_state.drop(self, "offsets")
-        if masked and _state.offsets_differ_natively(offsets):
-            self._keep_given_offsets(offsets)
 
     def get_pickradius(self):
         return _values.given(self, "pickradius",
@@ -1413,10 +1413,7 @@ class Collection(mcolorizer.ColorizingArtist):
         offsets = np.ma.asarray(offsets, float).reshape(-1, 2)
         masked = np.ma.is_masked(offsets)
         _collections.set_offsets(self._native, np.ma.filled(offsets, np.nan), masked)
-        self.__dict__.pop("_offsets_dtype", None)
-        self.__dict__.pop(_PICKLED_OFFSETS, None)
-        if _OWN in self.__dict__:
-            _own_state.drop(self, "offsets")
+        self._forget_offsets()
         self.stale = True
 
     @property

@@ -1072,7 +1072,7 @@ class _Lifted3DOffsets(_Loose3D):
         """The 3-D geometry handed to pltrs (Rust): the offsets placed in
         3-D, and the depth shading."""
         from pltrs import rcParams
-        zs, zdir = self.__dict__.pop('_offsets3d_pending')
+        zs, zdir = self.__dict__.pop('_offsets3d_pending')[:2]
         depthshade, minalpha = self.__dict__.pop('_depthshade_pending')
         return ("patches", (
             np.atleast_1d(np.asarray(zs, dtype=float)).ravel().tolist(), zdir,
@@ -1085,14 +1085,20 @@ class _Lifted3DOffsets(_Loose3D):
         offsets = self._lifted_offsets(zs, zdir)
         if _lifted(self) is None:
             self._offsets3d_pending = (zs, zdir)
+            # A later set_offsets replaces the 2-D array. The 3-D positions
+            # still use the columns of the array exposed before conversion.
+            record = self.__dict__.get(_own_state.RECORDS, {}).get("offsets")
+            if record is not None and record.seen is _own_state.NATIVELY:
+                self._offsets3d_pending += (record.obj,)
         else:
             self._offsets3d = offsets
         self.stale = True
 
-    def _lifted_offsets(self, zs, zdir):
+    def _lifted_offsets(self, zs, zdir, offsets=None):
         """The 3-D positions of the members: their 2-D offsets placed at
         *zs* along *zdir*, as given (matplotlib's ``set_3d_properties``)."""
-        offsets = self.get_offsets()
+        if offsets is None:
+            offsets = self.get_offsets()
         xs, ys = offsets.T if len(offsets) else ([], [])
         return juggle_axes(xs, ys, np.atleast_1d(zs), zdir)
 
@@ -1100,12 +1106,20 @@ class _Lifted3DOffsets(_Loose3D):
         # docstring inherited; positions matplotlib's draws fail to project
         # (more z values than offsets, say) are recorded once the axes
         # holds the collection.
-        zs, zdir = self.__dict__['_offsets3d_pending']
-        offsets = self._lifted_offsets(zs, zdir)
+        pending = self.__dict__['_offsets3d_pending']
+        offsets = self._lifted_offsets(*pending)
         super()._adopt_into(axes, autolim, axlim_clip)
         problem = _draw_problems.offsets_problem(self, offsets)
         if problem is not None:
             self._keep_unprojectable(offsets)
+        elif len(pending) == 3:
+            source = pending[2]
+            if source is _own_state.kept(self, "offsets"):
+                _own_state.drop(self, "offsets")
+                self._offsets_before_projection = (_properties.stamp(self), source)
+            else:
+                self._take_offsets3d(offsets)
+            _own_state.keep(self, _OFFSETS3D, offsets)
         _draw_problems.record(self, problem or self._sizes_problem())
         return self
 
@@ -1139,7 +1153,10 @@ class _Lifted3DOffsets(_Loose3D):
     def _take_offsets3d(self, offsets):
         """Hand pltrs (Rust) the 3-D positions handed out, *offsets*, which
         the program changed in place."""
-        columns = _three_columns(offsets)
+        # Broadcasting drops masks. Keep masked points out of the projection.
+        columns = _three_columns(tuple(
+            np.ma.asarray(values, float).filled(np.nan) if np.ma.isMA(values) else values
+            for values in offsets))
         if columns is not None:
             _mplot3d.set_scatter_offsets(self.axes._native, self._native, columns)
 
@@ -1177,10 +1194,25 @@ class _Lifted3DOffsets(_Loose3D):
                 raise problem
         return _projected_depth(self)
 
+    def _original_offsets(self):
+        """The original 2-D array until the first projection or replacement."""
+        before = self.__dict__.get("_offsets_before_projection")
+        if before is not None:
+            if before[0] == _properties.stamp(self):
+                return before[1]
+            del self._offsets_before_projection
+
+    def __getstate__(self):
+        # Discard the original array even if nobody read the projection.
+        self._original_offsets()
+        return super().__getstate__()
+
     def get_offsets(self):
         # docstring inherited; those of the last projection while the
         # positions kept cannot be projected.
         kept = self.__dict__.get("_offsets_unprojected")
+        if kept is None:
+            kept = self._original_offsets()
         return super().get_offsets() if kept is None else kept
 
     def get_depthshade(self):

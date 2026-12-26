@@ -8,9 +8,8 @@ import pytest
 from pltrs import cm, colors, scale
 
 
-@pytest.mark.parametrize("norm_class", [colors.SymLogNorm, colors.AsinhNorm])
-def test_fixed_limits_skip_the_native_map(norm_class, monkeypatch):
-    norm = norm_class(1, vmin=-1, vmax=1)
+def test_fixed_limits_skip_the_native_map(monkeypatch):
+    norm = colors.SymLogNorm(1, vmin=-1, vmax=1)
     mappable = cm.ScalarMappable(norm=norm)
     values = np.ma.array([[-8., -3.], [.5, np.nan]], mask=[[1, 0], [0, 0]])
     mappable.set_array(values)
@@ -60,10 +59,10 @@ def test_fixed_limits_still_call_program_transforms():
 
 
 def test_fixed_limits_call_a_transform_spy(monkeypatch):
-    norm = colors.AsinhNorm(vmin=-1, vmax=1)
-    spy = Mock(spec=scale.AsinhTransform.transform_non_affine,
+    norm = colors.SymLogNorm(1, vmin=-1, vmax=1)
+    spy = Mock(spec=scale.SymmetricalLogTransform.transform_non_affine,
                wraps=norm._trf.transform_non_affine)
-    monkeypatch.setattr(scale.AsinhTransform, "transform_non_affine", spy)
+    monkeypatch.setattr(scale.SymmetricalLogTransform, "transform_non_affine", spy)
     norm.autoscale_None(np.ones(3))
     spy.assert_called_once()
     assert spy.call_args.args[0].shape == (3, 1)
@@ -114,6 +113,6 @@ def test_fixed_limits_still_call_array_and_parameter_overrides():
             return super().__float__()
 
     values = np.ones(3).view(Values)
-    colors.AsinhNorm(vmin=-1, vmax=1).autoscale_None(np.ma.array(values))
-    colors.AsinhNorm(Width(1), vmin=-1, vmax=1).autoscale_None(np.ones(3))
+    colors.SymLogNorm(1, vmin=-1, vmax=1).autoscale_None(np.ma.array(values))
+    colors.SymLogNorm(Width(1), vmin=-1, vmax=1).autoscale_None(np.ones(3))
     assert calls == ["reshape", "width"]

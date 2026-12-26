@@ -3516,10 +3516,8 @@ _AUTOSCALE_DEFAULTS = {
     cls: {name: _class_member(cls, name) for name in names}
     for cls, names in (
         (SymLogNorm, ("vmin", "vmax")),
-        (AsinhNorm, ("vmin", "vmax")),
         (np.ma.MaskedArray, ("reshape", "ravel", "take")),
         (scale.SymmetricalLogTransform, _TRANSFORM_METHODS),
-        (scale.AsinhTransform, _TRANSFORM_METHODS),
     )
 }
 _AUTOSCALE_NONE = Normalize.autoscale_None
@@ -3537,11 +3535,7 @@ def _uses_autoscale_defaults(obj):
 def _can_skip_autoscale(norm, A):
     # With both limits set, Normalize ignores the transformed data. Only
     # skip native maps that cannot warn, reject the input or call user code.
-    if type(norm) is SymLogNorm:
-        transform = scale.SymmetricalLogTransform
-    elif type(norm) is AsinhNorm:
-        transform = scale.AsinhTransform
-    else:
+    if type(norm) is not SymLogNorm:
         return False
     if norm._vmin is None or norm._vmax is None:
         return False
@@ -3558,7 +3552,7 @@ def _can_skip_autoscale(norm, A):
             return False
 
     trf = norm._trf
-    if type(trf) is not transform or not _uses_autoscale_defaults(trf):
+    if type(trf) is not scale.SymmetricalLogTransform or not _uses_autoscale_defaults(trf):
         return False
     # The generated norm delegates to its base class. The affine part
     # of each transform delegates to IdentityTransform.
@@ -3566,16 +3560,13 @@ def _can_skip_autoscale(norm, A):
             or _class_member(type(norm).__base__, "autoscale_None") is not _AUTOSCALE_NONE
             or _class_member(scale.IdentityTransform, "transform") is not _IDENTITY_TRANSFORM):
         return False
-    if type(trf) is scale.SymmetricalLogTransform:
-        kind, params = "symlog", (trf.base, trf.linthresh, trf.linscale)
-    else:
-        kind, params = "asinh", (trf.linear_width,)
+    params = trf.base, trf.linthresh, trf.linscale
     # Native maps convert the parameters to doubles. A custom number can
     # run code here, and a large integer can raise OverflowError.
     if not all((type(p) is float or type(p) is int) and p <= sys.float_info.max
                for p in params):
         return False
-    return (scale._maps_natively(kind, params, A)
+    return (scale._maps_natively("symlog", params, A)
             and type(trf.input_dims) is int and trf.input_dims == 1)
 
 

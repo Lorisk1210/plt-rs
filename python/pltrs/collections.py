@@ -131,7 +131,7 @@ def _native_style(style):
 
 def _safe_dash_products(widths, dashes):
     """Can we omit the products without losing an error or warning?"""
-    if type(widths) is not np.ndarray or widths.dtype.char not in "efd":
+    if widths.dtype.char not in "efd":
         return False
     # Keep both factors in a range where their product is normal or zero.
     limits = np.finfo(widths.dtype)
@@ -142,20 +142,27 @@ def _safe_dash_products(widths, dashes):
         return False
 
     def plain(value):
-        return type(value) in (float, int) and (value == 0 or low <= abs(value) <= high)
+        if type(value) is not float and type(value) is not int:
+            return False
+        return value == 0 or low <= abs(value) <= high
 
     for offset, pattern in dashes:
         if not plain(offset):
             return False
-        if pattern is not None and (type(pattern) not in (tuple, list)
-                                    or not all(map(plain, pattern))):
-            return False
+        if pattern is not None:
+            if type(pattern) is not tuple and type(pattern) is not list:
+                return False
+            if not all(map(plain, pattern)):
+                return False
     return True
 
 
-def _cycle_with(values, other):
-    """Repeat *values* up to the first point where both cycles restart."""
-    return list(values) * (len(other) // math.gcd(len(values), len(other)))
+def _cycle_lwls(widths, dashes, *, widths_only=False):
+    """Repeat unequal sequences until both cycles restart."""
+    nstyles, nwidths = len(dashes), len(widths)
+    gcd = math.gcd(nstyles, nwidths)
+    dashes = None if widths_only else list(dashes) * (nwidths // gcd)
+    return list(widths) * (nstyles // gcd), dashes
 
 
 def _native_kwargs(kwargs):
@@ -1240,15 +1247,18 @@ class Collection(mcolorizer.ColorizingArtist):
             self, "linewidth", np.asarray(self._get("linewidth"), dtype=float),
             same=_values.same_cycled)
         dashes = [mlines._get_dash_pattern(style) for style in self._given_linestyles()]
-        if widths_only and len(linewidths) != len(dashes):
+        broadcast = self._bcast_lwls
+        if (widths_only and broadcast is _DEFAULT_BCAST_LWLS
+                and type(linewidths) is np.ndarray and linewidths.ndim == 1
+                and len(linewidths) != len(dashes)):
             # A width read needs the length of the joint cycle. Only scale
             # the patterns if multiplication can warn or run user code.
             params = _rcParams()
             if params['_internal.classic_mode']:
                 return linewidths, None
             if not params['lines.scale_dashes'] or _safe_dash_products(linewidths, dashes):
-                return _cycle_with(linewidths, dashes), None
-        return self._bcast_lwls(linewidths, dashes)
+                return _cycle_lwls(linewidths, dashes, widths_only=True)
+        return broadcast(linewidths, dashes)
 
     @staticmethod
     def _bcast_lwls(linewidths, dashes):
@@ -1276,8 +1286,7 @@ class Collection(mcolorizer.ColorizingArtist):
             return linewidths, dashes
         # make sure they are the same length so we can zip them
         if len(dashes) != len(linewidths):
-            dashes, linewidths = (_cycle_with(dashes, linewidths),
-                                  _cycle_with(linewidths, dashes))
+            linewidths, dashes = _cycle_lwls(linewidths, dashes)
 
         # scale the dash patterns
         dashes = [mlines._scale_dashes(o, d, lw)
@@ -1556,6 +1565,10 @@ class Collection(mcolorizer.ColorizingArtist):
             self.cmap, self._mapped.dtype.kind in "iub")
         _collections.set_mapping(self._native, self.cmap, self._colorizer.norm,
                                  self._handing_norm())
+
+
+# A program can replace the broadcast rule on Collection or a subclass.
+_DEFAULT_BCAST_LWLS = Collection._bcast_lwls
 
 
 class _CollectionWithSizes(Collection):

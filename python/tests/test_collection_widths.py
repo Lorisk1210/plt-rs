@@ -5,7 +5,7 @@ import pytest
 
 import pltrs
 from pltrs import lines
-from pltrs.collections import LineCollection
+from pltrs.collections import Collection, LineCollection
 
 
 def test_reading_widths_cycles_them_without_scaling_each_dash(monkeypatch):
@@ -39,8 +39,36 @@ def test_classic_mode_alone_disables_width_cycling(classic):
             assert traces.get_linestyle() == styles * 3
 
 
+@pytest.mark.parametrize("cls", [Collection, LineCollection])
+def test_width_reads_use_custom_broadcast_rules(cls, monkeypatch):
+    broadcast = Collection._bcast_lwls
+
+    def capped(widths, dashes):
+        return broadcast(np.minimum(widths, 2.), dashes)
+
+    monkeypatch.setattr(cls, "_bcast_lwls", staticmethod(capped))
+    traces = LineCollection([], linewidths=[1., 2., 3.], linestyles=['-', (1, (3, 1))])
+    assert traces.get_linewidth() == [1., 2., 2.] * 2
+    assert traces.get_linestyle()[-1] == (2., [6., 2.])
+
+
+def test_classic_mode_does_not_count_widths():
+    class Widths(np.ndarray):
+        def __len__(self):
+            raise TypeError("no length")
+
+    widths = np.array([1., 2.]).view(Widths)
+    with pltrs.rc_context({"_internal.classic_mode": True}):
+        traces = LineCollection([], linewidths=widths)
+        assert traces.get_linewidth() is widths
+
+
 def test_width_reads_preserve_dash_arithmetic_errors():
-    class Dash(float):
+    class DashType(type):
+        def __eq__(cls, other):
+            return other is float
+
+    class Dash(float, metaclass=DashType):
         def __mul__(self, width):
             raise TypeError("custom dash")
 

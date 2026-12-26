@@ -367,6 +367,9 @@ def _remember_given(line, props):
     if isinstance(props.get("linestyle"), tuple):
         # The pattern as matplotlib keeps it (`_unscaled_dash_pattern`).
         line._given_dash_pattern = _get_dash_pattern(props["linestyle"])
+    if cbook._str_lower_equal(props.get("markerfacecoloralt"), "auto"):
+        # A plotted line gets its cycle color when the Axes creates it.
+        _lines.update(line._native, {"markerfacecoloralt": line._get("color")})
 
 
 def _constructor_setters(linewidth, linestyle, color, markersize, antialiased,
@@ -528,7 +531,7 @@ class Line2D(Artist):
             "markeredgewidth": markeredgewidth,
             "markeredgecolor": markeredgecolor,
             "markerfacecolor": markerfacecolor,
-            "markerfacecoloralt": markerfacecoloralt,
+            "markerfacecoloralt": "auto" if markerfacecoloralt is None else markerfacecoloralt,
             "fillstyle": fillstyle, "antialiased": antialiased,
             "dash_capstyle": None if dash_capstyle is None
             else _capstyle_name(dash_capstyle),
@@ -594,7 +597,16 @@ class Line2D(Artist):
 
     def _set_native(self, **kwargs):
         """Set native properties by their resolved names."""
-        _lines.update(self._native, _native_kwargs(kwargs))
+        native = _native_kwargs(kwargs)
+        # The native alternate face takes a color. Keep "auto" in Python
+        # and send the line color whenever either setting changes.
+        if "markerfacecoloralt" in native:
+            if cbook._str_lower_equal(native["markerfacecoloralt"], "auto"):
+                native["markerfacecoloralt"] = (native["color"] if "color" in native
+                                                else self._get("color"))
+        elif "color" in native and self._auto_alt_face():
+            native["markerfacecoloralt"] = native["color"]
+        _lines.update(self._native, native)
         _values.remember_all(self, kwargs, _GIVEN_COLORS)
         if "marker" in kwargs:
             self._given_marker = kwargs["marker"]
@@ -637,14 +649,11 @@ class Line2D(Artist):
                              same=_values.same_color)
 
     def _marker_color(self, name, setting):
-        """A marker colour: the line's colour where it is ``"auto"`` (for a
-        colour pltrs (Rust) resolves, while it resolves it so; the
-        alternate face colour, *setting* itself, it keeps as set)."""
+        """Return the line color when the native marker color follows it."""
         if _values.is_kept(self, name):
             return self._given_color(name)
         if (cbook._str_lower_equal(self._get(setting), "auto")
-                and (name == setting
-                     or _values.same_color(self._get(name), self._get("color")))):
+                and _values.same_color(self._get(name), self._get("color"))):
             return self._color
         return self._given_color(name)
 
@@ -1399,6 +1408,10 @@ class Line2D(Artist):
         """
         self._set_marker_color("markerfacecolor", fc)
 
+    def _auto_alt_face(self):
+        given = self.__dict__.get("_given_values", {})
+        return cbook._str_lower_equal(given.get("markerfacecoloralt"), "auto")
+
     def get_markerfacecoloralt(self):
         """
         Return the alternate marker face color.
@@ -1407,7 +1420,9 @@ class Line2D(Artist):
         """
         if self.get_fillstyle() == 'none':
             return 'none'
-        return self._marker_color("markerfacecoloralt", "markerfacecoloralt")
+        if self._auto_alt_face():
+            return self._color
+        return self._given_color("markerfacecoloralt")
 
     def set_markerfacecoloralt(self, fc):
         """
@@ -1705,7 +1720,8 @@ class Line2D(Artist):
             linewidth=other.get_linewidth(), color=other.get_color(),
             gapcolor=other.get_gapcolor(), markersize=other.get_markersize(),
             markerfacecolor=other._get("markerfacecolor_setting"),
-            markerfacecoloralt=other.get_markerfacecoloralt(),
+            markerfacecoloralt=("auto" if other._auto_alt_face()
+                                else other._given_color("markerfacecoloralt")),
             markeredgecolor=other._get("markeredgecolor_setting"),
             markeredgewidth=other.get_markeredgewidth(),
             dash_capstyle=other.get_dash_capstyle(),

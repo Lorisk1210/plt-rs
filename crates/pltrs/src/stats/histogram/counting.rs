@@ -76,6 +76,14 @@ pub(super) fn by_edges<T: BinSample>(
         cumulative.push(running);
     }
     let boundary = |edge: f64, inclusive: bool| {
+        if edge.is_nan() {
+            // numpy sorts NaN after all numbers and includes it at the last edge.
+            return if inclusive {
+                order.len()
+            } else {
+                order.partition_point(|&(v, _)| !v.is_nan())
+            };
+        }
         order.partition_point(|&(v, _)| if inclusive { v <= edge } else { v < edge })
     };
     let positions: Vec<f64> = inner_edges
@@ -123,6 +131,15 @@ mod tests {
         assert_eq!(counts, vec![2.0, 0.0, 3.0]);
         assert_eq!(by_edges(&[1.0], None, &[5.0]), Vec::<f64>::new());
         assert_eq!(by_edges(&[1.0], None, &[]), Vec::<f64>::new());
+    }
+
+    #[test]
+    fn nan_edges_sort_after_numbers() {
+        let values = [0.0, 0.5, 1.0, 1.5, 2.0, f64::NAN];
+        let bins = by_edges(&values, None, &[0.0, 1.0, f64::NAN]);
+        assert_eq!(bins, [2.0, 4.0]);
+        let bins = by_edges(&values, None, &[0.0, f64::NAN, f64::NAN]);
+        assert_eq!(bins, [5.0, 1.0]);
     }
 
     #[test]

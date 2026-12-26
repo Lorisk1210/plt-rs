@@ -686,12 +686,15 @@ class SymmetricalLogScale(ScaleBase):
 
 
 def _asinh_transform(values, width, inverse=False):
-    # The native transform reuses the array that division returns. Let
-    # subclasses control their arithmetic and masked arrays keep their masks.
+    # Reuse the array that division returns. Let subclasses control their
+    # arithmetic and masked arrays keep their masks.
+    function = np.sinh if inverse else np.arcsinh
     if (type(values) is np.ndarray and values.ndim and values.dtype == np.float64
             and type(width) in (float, int, np.float64) and width > 0):
-        return _scale.asinh(values, width, inverse, np)
-    return width * (np.sinh if inverse else np.arcsinh)(values / width)
+        out = values / width
+        function(out, out=out)
+        return out if width == 1 else np.multiply(width, out, out=out)
+    return width * function(values / width)
 
 
 class AsinhTransform(Transform):

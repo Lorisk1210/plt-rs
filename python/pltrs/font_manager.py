@@ -37,7 +37,7 @@ from . import _afm, _api, _mirrors, cbook, ft2font, get_cachedir
 from ._fontconfig_pattern import (
     parse_fontconfig_pattern, generate_fontconfig_pattern)
 from ._native import (font_manager as _font_manager, ft2font as _native_ft2font,
-                      register as _register)
+                      rcsetup as _rcsetup, register as _register)
 
 _log = logging.getLogger(__name__)
 
@@ -49,6 +49,28 @@ def _rcParams():
     """The current rcParams (the package's, imported once it exists)."""
     from . import rcParams
     return rcParams
+
+
+#: What `_font_rc_params` gives, by the generation of the parameters.
+_font_rc_params_read = (None, None)
+
+
+def _font_rc_params():
+    """The current font rcParams, hashable. They are read again only once a
+    parameter changed: a font manager looks fonts up for each text that has
+    a family no font has."""
+    global _font_rc_params_read
+    params = _rcParams()
+    # What the program changed in the lists it holds counts first.
+    params._take_changed_lists()
+    generation = _rcsetup.generation()
+    if _font_rc_params_read[0] != generation:
+        _font_rc_params_read = generation, tuple(
+            tuple(value) if isinstance(value, list) else value
+            for value in (params._get(f"font.{key}") for key in [
+                "family", "style", "variant", "weight", "stretch", "size",
+                "serif", "sans-serif", "cursive", "fantasy", "monospace"]))
+    return _font_rc_params_read[1]
 
 
 def _val_or_rc(val, *rc_names):
@@ -1378,11 +1400,7 @@ class FontManager:
         # pltrs bundles).
         # Pass the relevant rcParams to _findfont_cached so as not to use a
         # stale cache entry after an rcParam was changed.
-        rc_params = tuple(
-            tuple(value) if isinstance(value, list) else value
-            for value in (_rcParams()._get(f"font.{key}") for key in [
-                "family", "style", "variant", "weight", "stretch", "size",
-                "serif", "sans-serif", "cursive", "fantasy", "monospace"]))
+        rc_params = _font_rc_params()
         if directory is None and os.getenv('MPL_IGNORE_SYSTEM_FONTS'):
             directory = cbook._get_data_path('fonts')
         ret = self._findfont_cached(

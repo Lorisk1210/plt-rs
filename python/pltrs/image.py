@@ -1559,7 +1559,11 @@ class PcolorImage(AxesImage):
             raise ValueError(
                 "Axes don't match array shape. Got %s, expected %s." %
                 (A.shape[:2], (y.size - 1, x.size - 1)))
-        # For efficient cursor readout, ensure x and y are increasing.
+        self._keep_grid(x, y, A)
+        self._array_set()
+
+    def _keep_grid(self, x, y, A):
+        """Keep the same increasing grid as the native image for cursor lookup."""
         if x[-1] < x[0]:
             x = x[::-1]
             A = A[:, ::-1]
@@ -1569,7 +1573,6 @@ class PcolorImage(AxesImage):
         self._keep_data(A)
         self._Ax = x
         self._Ay = y
-        self._array_set()
 
     def _array_set(self):
         # docstring inherited: the data on its grid.

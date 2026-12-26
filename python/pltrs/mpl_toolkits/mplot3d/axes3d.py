@@ -141,6 +141,15 @@ def _shading(shade, lightsource):
     return (None if shade is None else bool(shade), art3d._native_light(lightsource))
 
 
+def _line_colors(kwargs):
+    """Split a line collection's color into a single name or RGBA rows."""
+    color = kwargs.pop('color', None)
+    colors = kwargs.pop('colors', None)
+    if colors is None and color is not None and not isinstance(color, str):
+        colors, color = color, None
+    return color, None if colors is None else mcolors.to_rgba_array(colors)
+
+
 def _check_quiver(arrows, length, arrow_length_ratio, pivot):
     """Raise what matplotlib's ``quiver`` raises computing the shafts of
     the *arrows* (its arguments broadcast together, the masked ones left
@@ -189,23 +198,12 @@ def _sampling(rstride, cstride, rcount, ccount, default_stride):
     return None
 
 
-def _face_colors(fcolors, shape):
-    """
-    The colours *fcolors* of the faces of a surface over a grid of *shape*
-    as an RGBA array of that shape: a face takes the colour at its first
-    vertex, as matplotlib's ``plot_surface`` indexes them, so one colour
-    per face (a row and a column fewer than vertices) is enough.
-    """
-    rows, cols = np.shape(fcolors)[:2]
-    rgba = mcolors.to_rgba_array(
-        np.reshape(fcolors, (-1,) + np.shape(fcolors)[2:])).reshape(rows, cols, 4)
-    if rows < shape[0] - 1 or cols < shape[1] - 1:
-        raise ValueError(f"facecolors of shape {np.shape(fcolors)} do not "
-                         f"cover the faces of a surface of shape {shape}")
-    padded = np.zeros(shape + (4,))
-    rows, cols = min(rows, shape[0]), min(cols, shape[1])
-    padded[:rows, :cols] = rgba[:rows, :cols]
-    return padded
+def _face_colors(fcolors):
+    """Keep the color grid's dimensions. Rust checks the first vertex of
+    each sampled face against this grid."""
+    rows, cols, *channels = np.shape(fcolors)
+    return mcolors.to_rgba_array(
+        np.reshape(fcolors, (-1, *channels))).reshape(rows, cols, 4)
 
 #: The names of the view angles, in the order of a view.
 _VIEW_ANGLES = ("elev", "azim", "roll")
@@ -2615,7 +2613,7 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
             raise ValueError("shade cannot be None.")
         shade = kwargs.pop('shade', None)
         if fcolors is not None:
-            fcolors = _face_colors(fcolors, Z.shape)
+            fcolors = _face_colors(fcolors)
         made, mapping = _surface_mapping(cmap, norm, vmin, vmax)
         grids = tuple(np.ascontiguousarray(np.ma.filled(
             np.ma.asarray(a, dtype=float), np.nan)) for a in (X, Y, Z))
@@ -2685,7 +2683,9 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
         if sampling is None and rcParams['_internal.classic_mode']:
             sampling = ("stride", 1, 1)
         kwargs = cbook.normalize_kwargs(kwargs, mcoll.Collection)
-        color = kwargs.pop('color', None)
+        color, colors = _line_colors(kwargs)
+        if colors is not None:
+            kwargs['colors'] = colors
         grids = tuple(np.ascontiguousarray(np.ma.filled(
             np.ma.asarray(a, dtype=float), np.nan)) for a in (X, Y, Z))
         _properties.check_known(art3d.Line3DCollection, kwargs)
@@ -2909,17 +2909,13 @@ class Axes3D(ChartsMixin, ContoursMixin, VoxelsMixin, LimitBoxesMixin, Axes):
             keep &= ~mask.ravel()
         x, y, z, u, v, w = (a[keep] for a in arrays)
         kwargs = cbook.normalize_kwargs(kwargs, mcoll.Collection)
-        color = kwargs.pop('color', None)
-        colors = kwargs.pop('colors', None)
-        if colors is None and color is not None and np.ndim(color) == 2:
-            color, colors = None, color
+        colors = _line_colors(kwargs)
         _properties.check_known(art3d.Line3DCollection, kwargs)
         native = _mplot3d.quiver(
             self._native,
             (np.column_stack([x, y, z]), np.column_stack([u, v, w])),
             (float(length), float(arrow_length_ratio), pivot, bool(normalize)),
-            (color, None if colors is None else mcolors.to_rgba_array(colors)),
-            bool(axlim_clip))
+            colors, bool(axlim_clip))
         collection = wrap(self, native, art3d.Line3DCollection)
         collection._internal_update(kwargs)
         return collection

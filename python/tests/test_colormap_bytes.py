@@ -33,6 +33,29 @@ def test_bad_color_can_become_transparent_in_bytes():
         cmap([0, 1], alpha=[0.5], bytes=True)
 
 
+def test_byte_lookup_uses_the_bad_color_before_alpha_conversion():
+    cmap = colormaps["viridis"]
+
+    class Alpha:
+        def __array__(self, dtype=None, copy=None):
+            cmap._lut[-1] = (1, 0, 0, 1)
+            return np.array(0.5, dtype=dtype)
+
+    assert cmap(np.nan, alpha=Alpha(), bytes=True) == (0, 0, 0, 0)
+    assert cmap(np.nan, bytes=True) == (255, 0, 0, 255)
+
+
+def test_copy_of_a_colormap_with_a_boolean_table():
+    class Binary(colors.Colormap):
+        def _init(self):
+            self._lut = np.ones((self.N + 3, 4), dtype=bool)
+            self._isinit = True
+
+    cmap = Binary("binary")
+    assert cmap(0, bytes=True) == (255, 255, 255, 255)
+    assert cmap.copy()(0, bytes=True) == (255, 255, 255, 255)
+
+
 def test_byte_samples_follow_table_edits():
     cmap = colormaps["viridis"]
     before = cmap([0], bytes=True)

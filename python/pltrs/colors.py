@@ -1012,7 +1012,7 @@ class Colormap:
 
         lut = self._lut
         # Select first if the float rows need less space than the byte table.
-        convert_rows = (bytes and xa.size * lut.itemsize < self.N
+        convert_rows = (bytes and type(lut) is np.ndarray and xa.size * lut.itemsize < self.N
                         and self._can_skip_lut_rows(lut))
         if bytes and not convert_rows:
             lut = (lut * 255).astype(np.uint8)
@@ -1021,6 +1021,10 @@ class Colormap:
         if convert_rows:
             rgba *= 255
             rgba = rgba.astype(np.uint8)
+            if alpha is not None:
+                # Only the bad color is still needed. Copy it before
+                # alpha conversion can call code that changes the table.
+                lut = (lut[-1:] * 255).astype(np.uint8)
 
         if alpha is not None:
             alpha = np.clip(alpha, 0, 1)
@@ -1031,11 +1035,8 @@ class Colormap:
                     f"alpha is array-like but its shape {alpha.shape} does "
                     f"not match that of X {xa.shape}")
             rgba[..., -1] = alpha
-            # Test the bad color at the output precision.
-            bad = lut[-1]
-            if convert_rows:
-                bad = (bad * 255).astype(np.uint8)
-            if (bad == 0).all():
+            # If the "bad" color is all zeros, then ignore alpha input.
+            if (lut[-1] == 0).all():
                 rgba[mask_bad] = (0, 0, 0, 0)
 
         return rgba, mask_bad
@@ -1197,8 +1198,12 @@ class Colormap:
     @_lut.setter
     def _lut(self, lut):
         self.__dict__["_lut"] = lut
-        internal = sys._getframe(1).f_code.co_filename.startswith(_PACKAGE)
-        self._skip_unused_rows = None if internal and id(self) not in _luts_read else False
+        # A copy of a custom map can have a different dtype or share data.
+        owned = (type(self) in (ListedColormap, LinearSegmentedColormap)
+                 and id(self) not in _luts_read
+                 and sys._getframe(1).f_code.co_filename.startswith(_PACKAGE)
+                 and lut.dtype == float)
+        self._skip_unused_rows = None if owned else False
 
     _skip_unused_rows = False
 

@@ -533,16 +533,16 @@ impl Layout {
         }
     }
 
-    /// Decodes one item from its bytes.
-    fn decode(self, raw: &[u8]) -> Scalar {
+    /// Decodes one item from its bytes, `size` of them.
+    fn decode<const N: usize>(self, raw: &[u8; N]) -> Scalar {
         let mut bytes = [0_u8; 8];
-        bytes[..self.size].copy_from_slice(raw);
+        bytes[..N].copy_from_slice(raw);
         if self.big_endian {
-            bytes[..self.size].reverse();
+            bytes[..N].reverse();
         }
         let bits = u64::from_le_bytes(bytes);
-        let shift = 64 - 8 * self.size as u32;
-        match (self.kind, self.size) {
+        let shift = 64 - 8 * N as u32;
+        match (self.kind, N) {
             (Kind::Bool, _) => Scalar::Bool(bits != 0),
             (Kind::Unsigned, _) => Scalar::UInt(bits),
             (Kind::Signed, _) => Scalar::Int(((bits << shift) as i64) >> shift),
@@ -555,15 +555,16 @@ impl Layout {
 
 /// An IEEE 754 half-precision number as an `f64`.
 fn half_to_f64(bits: u16) -> f64 {
-    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
-    let exponent = i32::from((bits >> 10) & 0x1f);
-    let mantissa = f64::from(bits & 0x3ff);
-    sign * match exponent {
-        0 => mantissa * 2f64.powi(-24),
-        31 if mantissa == 0.0 => f64::INFINITY,
-        31 => f64::NAN,
-        _ => (1.0 + mantissa / 1024.0) * 2f64.powi(exponent - 15),
-    }
+    let sign = u64::from(bits & 0x8000) << 48;
+    let magnitude = bits & 0x7fff;
+    let value = match magnitude {
+        // Zero and the subnormal numbers count in steps of 2^-24.
+        0..0x0400 => (f64::from(magnitude) * 2f64.powi(-24)).to_bits(),
+        0x0400..0x7c00 => (u64::from(magnitude) << 42) + ((1023 - 15) << 52),
+        0x7c00 => f64::INFINITY.to_bits(),
+        _ => f64::NAN.to_bits(),
+    };
+    f64::from_bits(sign | value)
 }
 
 /// A buffer view, released when dropped. An exporter may point into the
@@ -679,83 +680,84 @@ fn read_buffer<T: Element>(object: &Bound<'_>) -> PyResult<Option<NdArray<T>>> {
     if !view.fill(object) {
         return Ok(None);
     }
-    let raw = &view.view;
     let (format, shape, strides) = view.layout();
-    let size = usize::try_from(raw.itemsize).unwrap_or_default();
+    let size = usize::try_from(view.view.itemsize).unwrap_or_default();
     let layout = Layout::parse(&format, size).ok_or_else(|| {
         PyErr::type_error(format!(
             "cannot read numbers from a buffer of format {format:?}"
         ))
     })?;
     let shape = extents(shape);
-    let count = shape.iter().product::<usize>();
-    if count == 0 {
+    let data = match size {
         // Nothing to read, from a pointer that may be NULL.
-        return Ok(Some(NdArray {
-            data: Vec::new(),
-            shape,
-        }));
-    }
-    let item = |bytes: &[u8]| {
-        let scalar = layout.decode(bytes);
-        T::from_scalar(scalar).ok_or_else(|| {
-            PyErr::value_error(format!("{scalar:?} does not fit an array of {}", T::DTYPE))
-        })
+        _ if shape.contains(&0) => Vec::new(),
+        1 => read_items::<T, 1>(&view, layout, &shape, strides)?,
+        2 => read_items::<T, 2>(&view, layout, &shape, strides)?,
+        4 => read_items::<T, 4>(&view, layout, &shape, strides)?,
+        _ => read_items::<T, 8>(&view, layout, &shape, strides)?,
     };
-    let (outer, width) = contiguous_rows(&shape, strides, size);
-    if !outer.is_empty() && width > 1 && layout.dtype() == Some(T::DTYPE) {
-        let mut data = Vec::with_capacity(count);
-        let mut index = vec![0_usize; outer.len()];
-        for _ in 0..count / width {
-            let offset: isize = index
-                .iter()
-                .zip(strides)
-                .map(|(&i, &stride)| i as isize * stride)
-                .sum();
-            // SAFETY: The exporter keeps every item live until we release
-            // the view. The outer index selects the first item of a row.
-            // Its width items occupy consecutive bytes by contiguous_rows.
-            // A byte slice needs no item alignment.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(raw.buf.cast::<u8>().offset(offset), width * size)
-            };
-            data.extend(bytes.chunks_exact(size_of::<T>()).map(T::read_le));
-            advance(&mut index, outer);
-        }
-        return Ok(Some(NdArray { data, shape }));
-    }
-    if outer.is_empty() {
-        // SAFETY: a row-major buffer holds its `count` items of `size`
-        // bytes one after another from `buf`, valid until the view is
-        // released (when this function returns).
-        let bytes = unsafe { std::slice::from_raw_parts(raw.buf.cast::<u8>(), count * size) };
-        let data = if layout.dtype() == Some(T::DTYPE) {
-            bytes.chunks_exact(size).map(T::read_le).collect()
-        } else {
-            bytes
-                .chunks_exact(size)
-                .map(item)
-                .collect::<PyResult<_>>()?
-        };
-        return Ok(Some(NdArray { data, shape }));
-    }
+    Ok(Some(NdArray { data, shape }))
+}
+
+/// The items of a view that holds at least one, `N` bytes each, in
+/// row-major order. With their size known, the compiler makes a loop for
+/// each layout.
+fn read_items<T: Element, const N: usize>(
+    view: &View,
+    layout: Layout,
+    shape: &[usize],
+    strides: &[isize],
+) -> PyResult<Vec<T>> {
+    let own = layout.dtype() == Some(T::DTYPE);
+    let count = shape.iter().product::<usize>();
     let mut data = Vec::with_capacity(count);
-    let mut index = vec![0_usize; shape.len()];
-    for _ in 0..count {
-        let offset: isize = index
+    let (outer, width, step) = runs(shape, strides, N);
+    // Runs can be as short as the channels of a pixel, so the axis next to
+    // them is a plain loop.
+    let (outer, rows, stride) = match outer {
+        [outer @ .., rows] => (outer, *rows, strides[outer.len()]),
+        [] => (outer, 1, 0),
+    };
+    let mut index = vec![0_usize; outer.len()];
+    for _ in 0..count / (rows * width) {
+        let start: isize = index
             .iter()
             .zip(strides)
             .map(|(&i, &stride)| i as isize * stride)
             .sum();
-        // SAFETY: the exporter guarantees an item of `size` bytes at
-        // `buf + Σ index·stride` for every index within `shape`, valid
-        // until the view is released (after this loop).
-        let bytes =
-            unsafe { std::slice::from_raw_parts(raw.buf.cast::<u8>().offset(offset), size) };
-        data.push(item(bytes)?);
-        advance(&mut index, &shape);
+        for row in 0..rows {
+            let offset = start + row as isize * stride;
+            // SAFETY: the exporter keeps every item within `shape` live
+            // until the view is released. `offset` is that of the first
+            // item of a run.
+            let first = unsafe { view.view.buf.cast::<u8>().offset(offset) };
+            if own && step == N as isize {
+                // SAFETY: the `width` items of the run lie one after
+                // another from `first`. Byte arrays need no alignment.
+                let run = unsafe { std::slice::from_raw_parts(first.cast::<[u8; N]>(), width) };
+                data.extend(run.iter().map(|item| T::read_le(item)));
+                continue;
+            }
+            for i in 0..width {
+                // SAFETY: item `i` of the run lies `i * step` bytes from
+                // `first`, for every `i` below `width`.
+                let item = unsafe { &*first.offset(i as isize * step).cast::<[u8; N]>() };
+                data.push(if own {
+                    T::read_le(item)
+                } else {
+                    let scalar = layout.decode(item);
+                    T::from_scalar(scalar).ok_or_else(|| {
+                        PyErr::value_error(format!(
+                            "{scalar:?} does not fit an array of {}",
+                            T::DTYPE
+                        ))
+                    })?
+                });
+            }
+        }
+        advance(&mut index, outer);
     }
-    Ok(Some(NdArray { data, shape }))
+    Ok(data)
 }
 
 /// The item format of a filled buffer view: `"B"` (unsigned bytes) when
@@ -775,20 +777,27 @@ unsafe fn format_of<'a>(format: *const std::ffi::c_char) -> Cow<'a, str> {
 /// Whether `strides` lay out items of `size` bytes in row-major order,
 /// one after another (extents of one or zero allow any stride).
 fn is_row_major(shape: &[usize], strides: &[isize], size: usize) -> bool {
-    contiguous_rows(shape, strides, size).0.is_empty()
+    let (outer, _, step) = runs(shape, strides, size);
+    outer.is_empty() && step == size as isize
 }
 
-/// The shape of the outer index and the number of consecutive items at
-/// each index. A row can span several axes, such as pixels and channels.
-fn contiguous_rows<'a>(shape: &'a [usize], strides: &[isize], size: usize) -> (&'a [usize], usize) {
-    let mut width = 1;
+/// Splits a buffer into runs of items at equal distances: the shape of the
+/// outer index, the number of items at each outer index and the distance
+/// between them in bytes. A run can span several axes, such as pixels and
+/// channels.
+fn runs<'a>(shape: &'a [usize], strides: &[isize], size: usize) -> (&'a [usize], usize, isize) {
+    let (mut width, mut step) = (1, size as isize);
     for (axis, (&extent, &stride)) in shape.iter().zip(strides).enumerate().rev() {
-        if extent > 1 && usize::try_from(stride).ok() != Some(width * size) {
-            return (&shape[..=axis], width);
+        if extent > 1 {
+            if width == 1 {
+                step = stride;
+            } else if stride != width as isize * step {
+                return (&shape[..=axis], width, step);
+            }
         }
         width *= extent;
     }
-    (&[], width)
+    (&[], width, step)
 }
 
 /// Moves a row-major multi-index to the next position.
@@ -863,6 +872,23 @@ mod tests {
     }
 
     #[test]
+    fn every_half_widens_to_its_value() {
+        for bits in 0..=u16::MAX {
+            let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+            let exponent = i32::from((bits >> 10) & 0x1f);
+            let fraction = f64::from(bits & 0x3ff) / 1024.0;
+            let magnitude = match exponent {
+                0 => fraction * 2f64.powi(-14),
+                31 if fraction == 0.0 => f64::INFINITY,
+                31 => f64::NAN,
+                _ => (1.0 + fraction) * 2f64.powi(exponent - 15),
+            };
+            let value = magnitude.copysign(sign);
+            assert_eq!(half_to_f64(bits).to_bits(), value.to_bits(), "{bits:#06x}");
+        }
+    }
+
+    #[test]
     fn items_in_an_elements_own_layout_read_as_it() {
         assert_eq!(Layout::parse("<d", 8).unwrap().dtype(), Some("<f8"));
         assert_eq!(Layout::parse(">d", 8).unwrap().dtype(), None, "swapped");
@@ -894,16 +920,19 @@ mod tests {
     }
 
     #[test]
-    fn rows_span_only_consecutive_inner_axes() {
+    fn runs_span_the_inner_axes_at_equal_distances() {
         let shape = [2, 3, 1, 4];
         for stride in [16, -16, 0] {
-            let rows = contiguous_rows(&shape, &[stride, 4, -1, 1], 1);
-            assert_eq!(rows, (&shape[..1], 12));
+            let rows = runs(&shape, &[stride, 4, -1, 1], 1);
+            assert_eq!(rows, (&shape[..1], 12, 1));
         }
-        let pixels = contiguous_rows(&shape, &[12, -4, 0, 1], 1);
-        assert_eq!(pixels, (&shape[..2], 4));
-        let transposed = contiguous_rows(&shape, &[4, 1, 0, 12], 1);
-        assert_eq!(transposed, (&shape[..], 1));
+        let pixels = runs(&shape, &[12, -4, 0, 1], 1);
+        assert_eq!(pixels, (&shape[..2], 4, 1));
+        let planes = runs(&shape, &[4, 1, 0, 12], 1);
+        assert_eq!(planes, (&shape[..2], 4, 12));
+        assert_eq!(runs(&[2, 3], &[-48, -16], 8), (&[][..], 6, -16));
+        assert_eq!(runs(&[2, 3], &[0, 0], 8), (&[][..], 6, 0), "one number");
+        assert_eq!(runs(&[], &[], 8), (&[][..], 1, 8), "a scalar");
     }
 
     #[test]

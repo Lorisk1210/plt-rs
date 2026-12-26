@@ -327,6 +327,26 @@ impl WritableView {
     }
 }
 
+/// Replaces each run of `length` numbers of `array`, a writable row-major
+/// array of doubles, by as many that `replace` makes of them.
+pub(crate) fn replace_runs(
+    array: &Bound<'_>,
+    length: usize,
+    replace: impl Fn(&[f64]) -> Vec<f64>,
+) -> PyResult<()> {
+    let mut view = WritableView::of(array)?;
+    let mut run = Vec::with_capacity(length);
+    let item = std::mem::size_of::<f64>();
+    for bytes in view.bytes().chunks_exact_mut(length.max(1) * item) {
+        run.clear();
+        run.extend(bytes.chunks_exact(item).map(f64::read_le));
+        for (out, value) in bytes.chunks_exact_mut(item).zip(replace(&run)) {
+            value.write_le(out);
+        }
+    }
+    Ok(())
+}
+
 /// The numbers of an argument as `numpy.asarray(argument, dtype=float)`
 /// makes them: a numpy array of numbers, or a tuple or list of Python
 /// floats and ints, is read as it is; anything else (nested sequences,

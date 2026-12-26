@@ -17,7 +17,7 @@ import logging
 
 import numpy as np
 
-from . import _api, _mathtext
+from . import _api, _mathtext, font_manager as _font_manager
 from ._native import mathtext as _native_mathtext, register as _register
 from .font_manager import (
     FontManager, FontPath, FontProperties, _data_font_path, findfont, get_font)
@@ -175,14 +175,36 @@ class MathTextParser:
             # of the glyphs' heights, which it moves them by).
             return VectorParse(
                 np.float64(width), np.float64(height), np.float64(depth),
-                [(get_font(FontPath(_data_font_path(file), face_index)),
-                  size, code, index, ox, np.float64(oy))
-                 for (file, face_index), size, (code, index), (ox, oy)
-                 in glyphs],
+                _vector_glyphs(glyphs),
                 [(x, np.float64(y), width, height) for x, y, width, height in rects])
         (width, height, depth), image = _native_mathtext.parse_raster(
             s, float(dpi), props, bool(antialiased))
         return RasterParse(0, 0, width, height, depth, image)
+
+
+def _vector_glyphs(glyphs):
+    # Look up each face on first use and again on last use to keep the
+    # font manager's eviction order. If a face can be evicted during the
+    # parse or a program replaced a lookup, ask again for every glyph.
+    last = {}
+    if (len(glyphs) > 2 and get_font is _font_manager.get_font
+            and FontPath is _font_manager.FontPath
+            and _data_font_path is _font_manager._data_font_path):
+        last = {glyph[0]: i for i, glyph in enumerate(glyphs)}
+        cache_info = getattr(_font_manager._get_font, "cache_info", None)
+        if cache_info is None or len(last) > (cache_info().maxsize or 0):
+            last.clear()
+    fonts = {}
+    result = []
+    for i, (face, size, (code, index), (ox, oy)) in enumerate(glyphs):
+        font = fonts.get(face)
+        if font is None or last[face] == i:
+            file, face_index = face
+            font = get_font(FontPath(_data_font_path(file), face_index))
+            if last:
+                fonts[face] = font
+        result.append((font, size, code, index, ox, np.float64(oy)))
+    return result
 
 
 def _program_fontset(fontset, font, dpi):

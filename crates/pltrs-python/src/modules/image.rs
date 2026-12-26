@@ -1,7 +1,7 @@
 //! `_native.image`: images (matplotlib's `image` and its native `_image`).
 //!
 //! An image's data crosses as `(kind, values, mask)`: the kind of numbers
-//! (`"double"`, `"single"`, `"integer"`, `"boolean"` scalars to be colour
+//! (`"double"`, `"single"`, `"half"`, `"integer"`, `"boolean"` scalars to be colour
 //! mapped, or `"float128"` and the like for floats wider than double
 //! precision, narrowed to it by Python; `"rgb"`/`"rgba"` colours as
 //! fractions, `"rgb32"`/`"rgba32"` as single-precision fractions,
@@ -107,6 +107,17 @@ impl FromPy<'_> for ImageArray {
         };
         let data = match kind.as_str() {
             "double" => scalars(ScalarField::new(grid(values.extract::<NdArray>()?)?))?,
+            "half" => {
+                // Use the binding's half-to-double conversion. Matplotlib
+                // resamples these values at single precision.
+                let values = grid(values.extract::<NdArray>()?)?;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "every half-precision value fits in single precision"
+                )]
+                let single = values.map(|&v| v as f32);
+                scalars(ScalarField::single(&single))?
+            }
             "single" => scalars(ScalarField::single(&grid(
                 values.extract::<NdArray<f32>>()?,
             )?))?,
@@ -545,6 +556,24 @@ mod tests {
             assert_eq!(
                 pixels[(0, 0)].map(f32::to_bits),
                 [0x8000_0000, 1, 0x7f80_0000, 0x7fc0_0123]
+            );
+        });
+    }
+
+    #[test]
+    fn half_precision_scalars_keep_subnormals_and_negative_zero() {
+        with_python(|py| {
+            let data = eval(
+                py,
+                "import struct\nraw = struct.pack('=4H', 0x8000, 1, 0x7bff, 0x7c00)",
+                "('half', memoryview(raw).cast('e', [2, 2]), None)",
+            );
+            let image = data.extract::<ImageArray>().unwrap().0;
+            let field = image.scalars().unwrap();
+            assert!(field.values()[(0, 0)].is_sign_negative());
+            assert_eq!(
+                field.masked_values(),
+                [Some(-0.0), Some(2f64.powi(-24)), Some(65504.0), None]
             );
         });
     }

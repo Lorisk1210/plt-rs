@@ -36,11 +36,7 @@ class InteractionMixin:
 
     def sca(self, a):
         """Set the current Axes to be *a* and return *a*."""
-        root = self.get_figure(root=True)
-        if a not in root.axes:
-            # matplotlib's stack of the figure's Axes holds those added.
-            raise ValueError("Axes has not been added yet")
-        _figure.sca(root._native, a._native)
+        self._axstack.bubble(a)
         self._axes_changed()
         return a
 

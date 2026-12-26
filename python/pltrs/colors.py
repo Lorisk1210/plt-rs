@@ -771,14 +771,11 @@ def _create_lookup_table(N, data, gamma=1.0):
     except Exception as err:
         raise TypeError("data must be convertible to an array") from err
     _api.check_shape((None, 3), data=adata)
-    if N == 1:
-        # convention: use the y = f(x=1) value for a 1-element lookup table
-        return np.clip(np.array(adata[-1, 1], dtype=float), 0.0, 1.0)
-    if isinstance(gamma, Real) and gamma >= 0:
+    if N != 1 and isinstance(gamma, Real) and gamma >= 0:
         return _colors.lookup_table(int(N), [tuple(map(float, row)) for row in adata],
                                     float(gamma))
-    # matplotlib's sampling with another gamma (negative, NaN, no number),
-    # which pltrs (Rust) refuses: as numpy computes and fails with it.
+    # A single sample is a scalar. Other gamma values (negative, NaN or
+    # nonnumeric) need NumPy's sampling behavior.
     x = adata[:, 0]
     y0 = adata[:, 1]
     y1 = adata[:, 2]
@@ -787,6 +784,8 @@ def _create_lookup_table(N, data, gamma=1.0):
             "data mapping points must start with x=0 and end with x=1")
     if (np.diff(x) < 0).any():
         raise ValueError("data mapping points must have x in increasing order")
+    if N == 1:
+        return np.clip(np.array(y0[-1]), 0.0, 1.0)
     x = x * (N - 1)
     xind = (N - 1) * np.linspace(0, 1, N) ** gamma
     ind = np.searchsorted(x, xind)[1:-1]

@@ -2342,6 +2342,29 @@ _GET_SEGMENTS = LineCollection.get_segments
 _GET_PATHS = Collection.get_paths
 
 
+def _native_event_segments(events):
+    """Return native copies if get_segments would give the same points."""
+    if (type(events) is not EventCollection
+            or EventCollection.get_segments is not _GET_SEGMENTS
+            or EventCollection.get_paths is not _GET_PATHS):
+        return None
+    state = vars(events)
+    if ("get_segments" in state or "get_paths" in state
+            or "paths" in state.get(_OWN, ())
+            or "paths" in state.get("_given_values", ())):
+        return None
+    if (_program_classes.from_program(Path.iter_segments)
+            or _program_classes.from_program(Path.cleaned)):
+        return None
+
+    # Path cleanup leaves two finite points without codes unchanged.
+    paths = _collections.get_paths(events._native)
+    if any(codes is not None or len(vertices) != 2 for vertices, codes in paths):
+        return None
+    segments = [vertices for vertices, _ in paths]
+    return segments if np.isfinite(segments).all() else None
+
+
 class EventCollection(LineCollection):
     """
     A collection of locations along a single axis at which an "event" occurred.
@@ -2486,28 +2509,13 @@ class EventCollection(LineCollection):
         if is_horizontal != self.is_horizontal():
             self.switch_orientation()
 
-    def _event_segments(self):
-        """Return copies of the segments for the line offset and length checks."""
-        state = self.__dict__
-        if (type(self) is EventCollection
-                and EventCollection.get_segments is _GET_SEGMENTS
-                and EventCollection.get_paths is _GET_PATHS
-                and "get_segments" not in state and "get_paths" not in state
-                and "paths" not in state.get(_OWN, ())
-                and "paths" not in state.get("_given_values", ())):
-            # Path cleanup leaves two finite points without codes unchanged.
-            # Use the native copies without registering paths for edits.
-            paths = _collections.get_paths(self._native)
-            if all(codes is None and len(vertices) == 2 for vertices, codes in paths):
-                segments = [vertices for vertices, _ in paths]
-                if np.isfinite(segments).all():
-                    return segments
-        return self.get_segments()
-
     def _place_lines(self, lineoffset, linelength):
         """Check the arithmetic and indexing before Rust moves the lines."""
         pos = 1 if self.is_horizontal() else 0
-        for segment in self._event_segments():
+        segments = _native_event_segments(self)
+        if segments is None:
+            segments = self.get_segments()
+        for segment in segments:
             segment[0, pos] = lineoffset + linelength / 2.
             segment[1, pos] = lineoffset - linelength / 2.
 

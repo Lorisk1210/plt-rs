@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from pltrs.collections import EventCollection
+from pltrs.path import Path
 
 
 @pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
@@ -53,6 +54,26 @@ def test_event_line_uses_custom_segments(override):
     with pytest.raises(IndexError):
         events.set_linelength(2)
     assert events.get_linelength() == 1
+
+
+def test_event_line_keeps_subclass_data():
+    class Events(EventCollection):
+        _event_segments = None
+
+    events = Events([1])
+    events.set_lineoffset(2)
+    np.testing.assert_array_equal(events.get_segments(), [[[1, 2.5], [1, 1.5]]])
+
+
+def test_event_line_checks_points_after_custom_cleanup(monkeypatch):
+    def one_point(path, *args, **kwargs):
+        return Path([path.vertices[0], [0, 0]], [Path.MOVETO, Path.STOP])
+
+    events = EventCollection([1])
+    monkeypatch.setattr(Path, "cleaned", one_point)
+    with pytest.raises(IndexError):
+        events.set_lineoffset(2)
+    assert events.get_lineoffset() == 0
 
 
 def test_event_line_rejects_numeric_strings():

@@ -2073,10 +2073,12 @@ class FillBetweenPolyCollection(PolyCollection):
         # matplotlib's mask of the points masked in any curve, which fails
         # for curves that do not broadcast together.
         masked = functools.reduce(np.logical_or, map(np.ma.getmaskarray, [t, f1, f2]))
-        # Infinite coordinates break the fill but still set the direction
-        # of an interpolated crossing at the edge of the gap.
+        # A masked position is not filled, but its value still places an
+        # interpolated crossing at the edge of the gap.
         if np.ma.is_masked(t):
-            t = np.where(np.isinf(t.data), t.data, t.filled(np.nan))
+            shown = ~np.ma.getmaskarray(t)
+            where = shown if where is None else where & shown
+            t = t.data
         curves = np.broadcast_arrays(*(np.atleast_1d(np.ma.filled(v, np.nan))
                                        for v in (t, f1, f2)))
         if where is None:

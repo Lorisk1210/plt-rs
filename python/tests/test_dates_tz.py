@@ -191,6 +191,15 @@ def test_goldens(op):
                             + "\n".join(mismatches[:20]))
 
 
+@pytest.mark.parametrize("days, expected", [
+    (-120_000_000, datetime.timedelta(days=-120_000_000)),
+    (0.5 / mdates.MUSECONDS_PER_DAY, datetime.timedelta(0)),
+    (np.float64(-1.5 / mdates.MUSECONDS_PER_DAY), datetime.timedelta(microseconds=-2)),
+])
+def test_scalar_timedelta_range_and_rounding(days, expected):
+    assert mdates.num2timedelta(days) == expected
+
+
 def test_tick_values_run_the_rule_in_the_zone_of_the_dates():
     # Naive dates tick on their own (UTC) hours, not the locator's: no
     # second tick at midnight UTC where Berlin skips 02:00, and every six

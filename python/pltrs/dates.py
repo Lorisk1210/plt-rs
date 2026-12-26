@@ -295,6 +295,9 @@ def num2timedelta(x):
     -------
     `datetime.timedelta` or list[`datetime.timedelta`]
     """
+    kind = type(x)
+    if kind is float or kind is int or kind is np.float64:
+        return datetime.timedelta(x)
     if not _plain_days(x):
         # matplotlib's own conversion, value by value.
         return np.vectorize(

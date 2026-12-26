@@ -122,6 +122,25 @@ pub fn resample_from<P: Pixel>(
     };
 
     let mut rasterizer = coverage(src, dst, affine, interpolation);
+    #[expect(clippy::float_cmp, reason = "Agg skips the scaling for exactly 1")]
+    let scaled = params.alpha != 1.0;
+    // The identity samples each pixel at full coverage unless the rasterizer
+    // clips a large coordinate. Gray pixels copy at full alpha. RGBA pixels
+    // still blend with the destination.
+    if affine == Some(AggAffine::IDENTITY)
+        && (src.width(), src.height()) == (dst.width(), dst.height())
+        && rasterizer.bounds() == Some((0, 0, dst.width() as i32, dst.height() as i32))
+    {
+        for (i, pixel) in dst.as_mut_slice().iter_mut().enumerate() {
+            let mut color = src.pixel(i).nearest();
+            if scaled {
+                P::scale_alpha(&mut color, params.alpha);
+            }
+            pixel.blend(color, u8::MAX);
+        }
+        return Ok(());
+    }
+
     let mut generator = match FilterShape::for_interpolation(interpolation, params.radius) {
         None => match mesh {
             None => Generator::NearestAffine(NearestInterpolator::new(inverted)),
@@ -159,8 +178,6 @@ pub fn resample_from<P: Pixel>(
                 colors.clear();
                 colors.resize(run_covers.len(), P::Color::default());
                 generator.generate(src, x, sl.y(), &mut colors);
-                #[expect(clippy::float_cmp, reason = "Agg skips the scaling for exactly 1")]
-                let scaled = params.alpha != 1.0;
                 if scaled {
                     for color in &mut colors {
                         P::scale_alpha(color, params.alpha);
@@ -361,6 +378,47 @@ mod tests {
 
     fn gray(width: usize, height: usize, values: &[f64]) -> Grid<f64> {
         Grid::from_vec(width, height, values.to_vec()).expect("grid")
+    }
+
+    #[test]
+    fn identity_preserves_gray_bits_for_every_kernel() {
+        let values = [f32::from_bits(0x7fc0_1234), -0.0, f32::INFINITY, -3.0];
+        let src = GridRef::new(2, 2, &values).unwrap();
+        for kernel in Interpolation::ALL {
+            let mut dst = Grid::filled(2, 2, 0.25).unwrap();
+            let params = ResampleParams::new(Affine2D::IDENTITY)
+                .with_interpolation(kernel)
+                .with_resample(true);
+            resample(src, &mut dst, &params).unwrap();
+            for (pixel, expected) in dst.as_slice().iter().zip(values) {
+                assert_eq!(pixel.to_bits(), expected.to_bits(), "{kernel}");
+            }
+        }
+    }
+
+    #[test]
+    fn identity_blends_with_existing_pixels() {
+        let params = ResampleParams::new(Affine2D::IDENTITY);
+        let src = gray(2, 1, &[1.0, 0.0]);
+        let mut dst = gray(2, 1, &[0.5, 0.5]);
+        resample(&src, &mut dst, &params.clone().with_alpha(0.0)).unwrap();
+        assert_eq!(dst.as_slice(), &[0.5, 0.5]);
+        resample(&src, &mut dst, &params.clone().with_alpha(0.5)).unwrap();
+        assert_eq!(dst.as_slice(), &[0.75, 0.25]);
+
+        let blue = [0.0_f32, 0.0, 1.0, 1.0];
+        let colors = [[1.0, 0.0, 0.0, 0.0], [0.5, 0.0, 0.0, 0.5]];
+        let mut dst = Grid::filled(2, 1, blue).unwrap();
+        resample(GridRef::new(2, 1, &colors).unwrap(), &mut dst, &params).unwrap();
+        assert_eq!(dst.as_slice(), &[blue, [0.5, 0.0, 0.5, 1.0]]);
+    }
+
+    #[test]
+    fn identity_clips_grids_with_equal_lengths_but_different_shapes() {
+        let src = gray(2, 2, &[1.0, 2.0, 3.0, 4.0]);
+        let mut dst = Grid::filled(4, 1, -1.0).unwrap();
+        resample(&src, &mut dst, &ResampleParams::new(Affine2D::IDENTITY)).unwrap();
+        assert_eq!(dst.as_slice(), &[1.0, 2.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -686,6 +744,7 @@ mod tests {
         let grid = Grid::from_vec(5, 4, pixels.collect()).expect("grid");
         for (scale, interpolation) in [
             (0.4, Interpolation::Hanning),
+            (1.0, Interpolation::Lanczos),
             (3.0, Interpolation::Bicubic),
             (2.5, Interpolation::Nearest),
         ] {

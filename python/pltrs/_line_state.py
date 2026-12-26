@@ -73,15 +73,11 @@ def _steps_of(line):
 
 
 def _read_path(line):
-    xy = hand_out(line, XY)
-    if line._path_without_steps():
-        vertices, codes = xy, None
+    if not _stepped(line) or line._path_without_steps():
+        vertices, codes = hand_out(line, XY), None
     else:
+        # A step path owns its vertices even for a single point.
         vertices, codes = _lines.get_path(line._native)
-        if codes is None and vertices.shape == xy.shape and np.array_equal(
-                vertices, xy, equal_nan=True):
-            # No steps: the path is made of the line's own array.
-            vertices = xy
     path = Path(vertices, codes)
     path._steps_of = _steps_of(line)
     return path
@@ -95,6 +91,8 @@ def _path_drawn(line):
 
 
 def _take_path(line, path):
+    if _stepped(line) and not line._path_without_steps():
+        return
     vertices = np.asarray(path.vertices, dtype=float)
     if len(vertices) == len(_lines.get_xdata(line._native)):
         _lines.set_data(line._native, np.array(vertices[:, 0]), np.array(vertices[:, 1]))

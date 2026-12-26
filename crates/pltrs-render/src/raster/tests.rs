@@ -179,6 +179,81 @@ fn markers_images_and_triangles_draw() {
 }
 
 #[test]
+fn sparse_gouraud_mesh_uses_the_vertex_alphas() {
+    let triangles: Vec<_> = (0..100)
+        .map(|i| {
+            let x = f64::from(i % 10);
+            let y = f64::from(i / 10);
+            [
+                Point::new(x, y),
+                Point::new(x + 1.0, y),
+                Point::new(x, y + 1.0),
+            ]
+        })
+        .collect();
+    let mut colors = [[
+        Rgba::WHITE.with_alpha(f64::NAN),
+        Rgba::BLACK.with_alpha(0.49 / 255.0),
+        Rgba::TRANSPARENT,
+    ]; 100];
+    colors[33][2] = Rgba::BLACK.with_alpha(f64::INFINITY);
+    colors[35] = [Rgba::WHITE.with_alpha(0.5 / 255.0); 3];
+    colors[66] = [Rgba::BLACK; 3];
+    let transform = Affine2D::scaling(8.0, 8.0);
+    let gc = GraphicsContext {
+        alpha: Some(0.0),
+        clip_path: Some(ClipPath::new(
+            square(20.0, 20.0, 50.0, 40.0),
+            Affine2D::IDENTITY,
+        )),
+        ..GraphicsContext::default()
+    };
+    let mut mesh = RasterRenderer::new(80.0, 80.0, 72.0).unwrap();
+    mesh.draw_gouraud_triangles(&gc, &triangles, &colors, &transform);
+    assert_eq!(mesh.take_errors(), []);
+    assert!(alpha_at(&mesh, 25, 51) > 0);
+    assert_eq!(alpha_at(&mesh, 41, 54), 1);
+
+    let mut expected = RasterRenderer::new(80.0, 80.0, 72.0).unwrap();
+    expected.draw_gouraud_triangles(
+        &GraphicsContext::default(),
+        &[triangles[33], triangles[35]],
+        &[colors[33], colors[35]],
+        &transform,
+    );
+    assert_eq!(mesh.pixmap(), expected.pixmap());
+}
+
+#[test]
+fn transparent_gouraud_triangles_still_report_mask_errors() {
+    let mut r = RasterRenderer::new(8.0, 8.0, 72.0).unwrap();
+    let gc = GraphicsContext {
+        clip_path: Some(ClipPath::new(
+            square(1.0, 1.0, 7.0, 7.0),
+            Affine2D::IDENTITY,
+        )),
+        ..GraphicsContext::default()
+    };
+    let triangle = |x| {
+        [
+            Point::new(x, 1.0),
+            Point::new(6.0, 1.0),
+            Point::new(2.0, 6.0),
+        ]
+    };
+    let colors = [[Rgba::TRANSPARENT; 3]; 4];
+    r.draw_gouraud_triangles(&gc, &[triangle(1.0)], &colors, &Affine2D::IDENTITY);
+    *r.pixmap_mut() = Pixmap::new(10, 8).unwrap();
+    let triangles = [1.0, f64::NAN, f64::INFINITY, -1e100].map(triangle);
+    r.draw_gouraud_triangles(&gc, &triangles, &colors, &Affine2D::IDENTITY);
+    let error = RasterError::MaskSize {
+        mask: (8, 8),
+        target: (10, 8),
+    };
+    assert_eq!(r.take_errors(), [error.clone(), error]);
+}
+
+#[test]
 fn png_round_trip() {
     let mut r = RasterRenderer::new(3.0, 2.0, 100.0).unwrap();
     r.draw_path(

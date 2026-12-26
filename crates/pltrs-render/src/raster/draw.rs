@@ -273,20 +273,30 @@ impl Renderer for RasterRenderer {
     ) {
         let rect = self.clip_box(gc);
         let masked = self.prepare_clip_mask(gc, Some(rect.unwrap_or_else(|| self.full_box())));
+        let clip = Clip {
+            rect,
+            mask: cached_mask(self.clip_cache.as_ref(), masked),
+        };
+        // If the canvas changed size, let the painter report each mask error.
+        let mask_fits = clip
+            .mask
+            .is_none_or(|m| (m.width(), m.height()) == (self.width(), self.height()));
         let to_pixels = self.to_device(transform);
         for (triangle, colors) in triangles.iter().zip(colors) {
+            // Gouraud shading interpolates the 8-bit vertex alphas.
+            if mask_fits && !colors.iter().copied().any(visible) {
+                continue;
+            }
             let points = triangle.map(|p| to_pixels.agg_transform_point(p));
             if points.iter().any(|p| p.x.is_nan() || p.y.is_nan()) {
                 continue;
             }
-            let clip = Clip {
-                rect,
-                mask: cached_mask(self.clip_cache.as_ref(), masked),
-            };
-            let result = self
-                .painter
-                .gouraud_triangle(&mut self.pixmap, points, *colors, &clip);
-            self.record(result);
+            if let Err(err) =
+                self.painter
+                    .gouraud_triangle(&mut self.pixmap, points, *colors, &clip)
+            {
+                self.errors.push(err);
+            }
         }
     }
 

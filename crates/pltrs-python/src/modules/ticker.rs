@@ -28,8 +28,8 @@ use pltrs::ticker::{
     SymmetricalLogLocator, TickContext, TickSpace, TickerError, TickerSettings,
 };
 
-use crate::binding::dict_value;
 use crate::binding::prelude::*;
+use crate::binding::{FloatArray, dict_value};
 
 impl From<TickerError> for PyErr {
     /// matplotlib's `ValueError` for invalid parameters and data,
@@ -445,17 +445,18 @@ fn log_sublabels(spec: Owned, info: Option<Owned>) -> PyResult<Option<Vec<f64>>>
     with_context(info, |ctx| Ok(formatter.sublabels(ctx)?))
 }
 
-/// The label the log formatter `spec` gives `x` when the ticks with the
-/// coefficients `sublabels` get labels (`LogFormatter.__call__`).
-fn log_label(
+/// The labels the log formatter `spec` gives `values` when the ticks with
+/// the coefficients `sublabels` get labels (`LogFormatter.__call__` of each).
+fn log_labels(
     spec: Owned,
-    x: f64,
+    values: FloatArray,
     sublabels: Option<Vec<f64>>,
     info: Option<Owned>,
-) -> PyResult<String> {
+) -> PyResult<Vec<String>> {
     let formatter = Python::with_gil(|py| log_formatter(&spec.bind(py)))?;
     with_context(info, |ctx| {
-        Ok(formatter.call(x, sublabels.as_deref(), ctx)?)
+        let label = |&x| Ok(formatter.call(x, sublabels.as_deref(), ctx)?);
+        values.0.data.iter().map(label).collect()
     })
 }
 
@@ -536,7 +537,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("logit_labelled", logit_labelled)?;
     module.add("format_data", format_data)?;
     module.add("log_sublabels", log_sublabels)?;
-    module.add("log_label", log_label)?;
+    module.add("log_labels", log_labels)?;
     module.add("pprint_val", pprint_val)?;
     module.add("format_pct", format_pct)?;
     module.add("is_log_base", is_log_base)

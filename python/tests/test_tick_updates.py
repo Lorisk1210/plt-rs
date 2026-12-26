@@ -14,7 +14,7 @@ import pytest
 
 import pltrs
 import pltrs.pyplot as plt
-from pltrs import colors, ticker, units
+from pltrs import colors, scale, ticker, units
 
 
 @pytest.fixture(autouse=True)
@@ -183,3 +183,75 @@ def test_the_figure_is_lent_to_the_program_only_while_it_ticks():
     fig.canvas.draw()
     assert events == ["nested"]
     assert [t.get_text() for t in ax.get_xticklabels()][:2] == ["-0.2", "0.0"]
+
+
+LOG_FORMATTERS = [ticker.LogFormatter, ticker.LogFormatterExponent,
+                  ticker.LogFormatterMathtext, ticker.LogFormatterSciNotation]
+
+
+def _log_axis(major, minor=None):
+    """An x axis on a log scale with the formatters given, with minor ticks
+    labeled and ticks outside the view."""
+    fig, ax = plt.subplots()
+    ax.set_xscale("log")
+    ax.set_xlim(2, 50)
+    ax.xaxis.set_major_locator(ticker.FixedLocator([1, 10, 100]))
+    ax.xaxis.set_major_formatter(major)
+    ax.xaxis.set_minor_formatter(minor or ticker.NullFormatter())
+    return fig, ax.xaxis
+
+
+@pytest.mark.parametrize("cls", LOG_FORMATTERS)
+def test_a_draw_labels_log_ticks_as_calls_of_the_formatter_do(cls):
+    minor = cls(minor_thresholds=(3, 1))
+    fig, axis = _log_axis(cls(), minor)
+    fig.canvas.draw()
+    locs = axis.get_minorticklocs()
+    labels = [text.get_text() for text in axis.get_minorticklabels()]
+    minor.set_locs(locs)
+    assert labels == [minor(loc, i) for i, loc in enumerate(locs)]
+    assert "" in labels and any(labels)
+
+
+@pytest.mark.parametrize("cls", LOG_FORMATTERS)
+def test_a_draw_calls_a_log_formatter_of_the_program_for_each_tick(cls):
+    calls = []
+
+    class Counted(cls):
+        def __call__(self, x, pos=None):
+            calls.append((float(x), pos))
+            return super().__call__(x, pos)
+
+    fig, axis = _log_axis(Counted())
+    fig.canvas.draw()
+    assert calls == [(1, 0), (10, 1), (100, 2)] * 3
+
+
+def test_a_draw_labels_with_the_call_a_log_formatter_borrows():
+    class Borrowed(ticker.LogFormatterMathtext):
+        __call__ = ticker.LogFormatter.__call__
+
+    fig, axis = _log_axis(Borrowed())
+    fig.canvas.draw()
+    assert [text.get_text() for text in axis.get_majorticklabels()] == ["1", "10", "100"]
+
+
+def test_a_scale_of_the_program_maps_each_tick_alone():
+    asked = []
+
+    class Counted(scale.LogScale):
+        def get_transform(self):
+            asked.append(self)
+            return super().get_transform()
+
+    fig, axis = _log_axis(ticker.ScalarFormatter())
+    axis.axes.set_xscale(Counted(axis))
+    axis.set_major_locator(ticker.FixedLocator([1, 10, 100]))
+    axis.set_minor_locator(ticker.NullLocator())
+    axis.set_major_formatter(ticker.ScalarFormatter())
+    fig.canvas.draw()
+    asked.clear()
+    fig.canvas.draw()
+    # Each of three updates maps the view, then each tick.
+    assert len(asked) == 3 * (1 + 3)
+    assert [tick.get_loc() for tick in axis._update_ticks()] == [10]

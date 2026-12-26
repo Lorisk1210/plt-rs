@@ -1212,6 +1212,19 @@ class LogFormatter(Formatter):
                            else {1} if sublabels == [1.0]
                            else set(np.asarray(sublabels)))
 
+    @_qualnames.named_as("Formatter.format_ticks")
+    def format_ticks(self, values):
+        # docstring inherited
+        self.set_locs(values)
+        if (type(self).__call__ is type(self)._own_call
+                and self._drawn_axis is not None and self.axis is not None
+                and type(values) is np.ndarray and values.ndim == 1
+                and values.dtype == np.float64 and np.isfinite(values).all()):
+            # The view stays while the axis is drawn, so no code of the
+            # program's sees that matplotlib labels each tick alone.
+            return self._log_labels(values)
+        return [self(value, i) for i, value in enumerate(values)]
+
     #: matplotlib's first steps with the value (see `_first_steps`): it
     #: tests for zero (``x == 0.0``), then takes its absolute value.
     _value_steps = (lambda x: bool(x == 0.0), abs)
@@ -1222,6 +1235,9 @@ class LogFormatter(Formatter):
         # calls this method on it (its exponents label as their class).
         kind = None if self._kind == LogFormatterExponent._kind else LogFormatter._kind
         return self._log_label(x, LogFormatter._value_steps, kind, reads_view=True)
+
+    #: The ``__call__`` that labels as formatters of the class' `_kind` do.
+    _own_call = __call__
 
     def _log_label(self, x, steps, kind=None, reads_view=False):
         """The label of *x*, after matplotlib's first *steps* with it (its
@@ -1236,10 +1252,16 @@ class LogFormatter(Formatter):
         if (reads_view and x != 0 and math.isfinite(x) and not self.labelOnlyBase
                 and self._sublabels is None):
             self._axis_or_fail("get_view_interval")
+        [label] = self._log_labels([float(x)], kind)
+        return label
+
+    def _log_labels(self, values, kind=None):
+        """The labels pltrs (Rust) writes for *values*, as the formatters of
+        *kind* write them (by default, as this one's)."""
         spec = self._spec()
         if kind is not None:
             spec["kind"] = kind
-        return _ticker.log_label(spec, float(x), self._sublabels, self._axis_info())
+        return _ticker.log_labels(spec, values, self._sublabels, self._axis_info())
 
     def format_data(self, value):
         # docstring inherited
@@ -1275,6 +1297,8 @@ class LogFormatterMathtext(LogFormatter):
     def __call__(self, x, pos=None):
         # docstring inherited
         return self._log_label(x, LogFormatterMathtext._value_steps)
+
+    _own_call = __call__
 
 
 class LogFormatterSciNotation(LogFormatterMathtext):

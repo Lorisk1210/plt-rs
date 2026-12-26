@@ -1746,8 +1746,10 @@ At these sites, pltrs (Rust) calls the `TickUpdater` of the figure
 such an axis. It runs the matplotlib `_update_ticks` with the program
 objects. So the program code runs as often, in the same order and with
 the same arguments as under matplotlib. pltrs computes its own helpers
-natively where it needs them. The ticks that the program gave stay valid
-while the geometry stays the same.
+natively where it needs them. If the scale is the linear or log scale of
+the package, one call maps all ticks. If the formatter is a log formatter
+of the package, one call labels all ticks of a level. The ticks that the
+program gave stay valid while the geometry stays the same.
 
 If a program axis class answers `get_view_interval` itself (as skewt
 does), the program also ticks that axis (`AxisState::program_view`). The

@@ -289,6 +289,70 @@ def test_blitting_events(host):
     assert 0 < draws < 5
 
 
+def _idle_draw_order():
+    import gc
+    import weakref
+    from unittest.mock import patch
+
+    from pltrs.backends.backend_pltrs import FigureCanvasPltrs
+    from pltrs.figure import Figure
+
+    class Canvas(FigureCanvasPltrs):
+        def __eq__(self, other):
+            return isinstance(other, Canvas)
+
+    drawn = []
+    canvases = [Canvas(Figure(figsize=(1, 1))) for _ in range(32)]
+    old = Canvas()
+    ref = weakref.ref(old)
+    # Simulate Python reusing the old canvas's id for the last canvas.
+    with patch.object(_pltrs_loop, "id", return_value=id(canvases[-1]), create=True):
+        old.draw_idle()
+    del old
+    gc.collect()
+    assert ref() is None
+
+    for canvas in canvases:
+        canvas.mpl_connect("draw_event", lambda event: drawn.append(id(event.canvas)))
+        canvas.draw_idle()
+    for canvas in reversed(canvases):
+        canvas.draw_idle()
+    canvases[0].flush_events()
+    assert drawn == list(map(id, canvases))
+
+
+def test_idle_draws_follow_the_first_request_for_each_canvas():
+    _run(_idle_draw_order)
+
+
+def _idle_draw_callbacks():
+    import pltrs.pyplot as plt
+
+    first, exposed, last = [plt.figure().canvas for _ in range(3)]
+    drawn = []
+
+    def fail():
+        drawn.append(first)
+        last.draw_idle()
+        raise ValueError("idle draw failed")
+
+    first.draw = fail
+    for canvas in (first, exposed, last):
+        canvas.mpl_connect("draw_event", lambda event: drawn.append(event.canvas))
+        canvas.draw_idle()
+    _pltrs_loop._dispatch(("expose", exposed._window))
+    assert drawn == [exposed]
+    first.flush_events()
+    assert drawn == [exposed, first, last]
+    first.flush_events()
+    assert drawn == [exposed, first, last, last]
+
+
+def test_expose_and_requests_during_a_failed_idle_draw():
+    proc = _finished(_idle_draw_callbacks)
+    assert proc.stderr.count("ValueError: idle draw failed") == 1
+
+
 def _canvas_input():
     """Injected input reaches the callbacks as matplotlib's events, in
     matplotlib's coordinates (from the figure's bottom left)."""

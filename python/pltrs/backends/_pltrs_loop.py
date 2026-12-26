@@ -64,8 +64,8 @@ _canvases = weakref.WeakValueDictionary()
 #: The running timers by number (the loop keeps them alive, as Tk's
 #: ``after`` keeps its callbacks).
 _timers = {}
-#: The canvases waiting for an idle draw, in order.
-_idle_draws = []
+#: Weak references by canvas id, in the order of the first requests.
+_idle_draws = {}
 #: The files chosen in the file choosers of `choose_file`, by window.
 _chosen = {}
 
@@ -160,17 +160,23 @@ def _stop_timers():
 def draw_idle(canvas):
     """Draw *canvas* once the loop is next idle (once, however often it
     is asked meanwhile)."""
-    if not any(pending() is canvas for pending in _idle_draws):
-        _idle_draws.append(weakref.ref(canvas))
-        wake()
+    key = id(canvas)
+    pending = _idle_draws.get(key)
+    if pending is not None:
+        if pending() is canvas:
+            return
+        # Python reused a dead canvas's id. The new request goes last.
+        del _idle_draws[key]
+    _idle_draws[key] = weakref.ref(canvas)
+    wake()
 
 
 def _draw_pending():
     """Run the idle draws asked for; those asked for meanwhile wait for
     the next round, as Qt's single-shot timers do."""
-    pending = _idle_draws[:]
-    del _idle_draws[:]
-    for ref in pending:
+    global _idle_draws
+    pending, _idle_draws = _idle_draws, {}
+    for ref in pending.values():
         canvas = ref()
         if canvas is not None:
             _draw(canvas)
@@ -180,11 +186,9 @@ def _draw_exposed(canvas):
     """Run the idle draw of *canvas* asked for, if any, now that its
     window is repainted (matplotlib's Qt canvas draws in its
     ``paintEvent``)."""
-    for index, ref in enumerate(_idle_draws):
-        if ref() is canvas:
-            del _idle_draws[index]
-            _draw(canvas)
-            return
+    ref = _idle_draws.pop(id(canvas), None)
+    if ref is not None and ref() is canvas:
+        _draw(canvas)
 
 
 def _draw(canvas):

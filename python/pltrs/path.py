@@ -713,12 +713,17 @@ class Path:
             if len(xys):
                 return Bbox([xys.min(axis=0), xys.max(axis=0)])
             return Bbox.null()
-        if kwargs:
-            # matplotlib iterates the curves with them (`iter_segments`
-            # refuses those it does not take).
-            next(self.iter_bezier(**kwargs), None)
+        if kwargs or self.should_simplify or type(self) is not Path:
+            # The native bounds use the original curves. Measure the segments
+            # that the cleanup options or a subclass give us instead.
+            points = []
+            for curve, _ in self.iter_bezier(**kwargs):
+                _, roots = curve.axis_aligned_extrema()
+                points.append(curve([0, *roots, 1]))
+            xys = np.concatenate(points)
+            return Bbox([xys.min(axis=0), xys.max(axis=0)])
         extents = Bbox(_native_path.get_extents(self, None))
-        if extents.x0 == np.inf and next(self.iter_bezier(**kwargs), None) is None:
+        if extents.x0 == np.inf and next(self.iter_bezier(), None) is None:
             # matplotlib concatenates the extents of the path's curves, of
             # which there are none (every vertex NaN): it fails.
             np.concatenate([])

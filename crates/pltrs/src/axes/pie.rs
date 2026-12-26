@@ -388,16 +388,15 @@ impl Axes {
                 } else {
                     options.colors[i % options.colors.len()].clone()
                 };
-                let mut props = PatchProps::default().facecolor(face);
+                let mut props = PatchProps::default().clip_on(false);
+                props.base.label = options.labels.get(i).cloned();
+                if options.wedgeprops.color.is_none() {
+                    props.facecolor = Some(face);
+                }
                 if !options.hatches.is_empty() {
                     props = props.hatch(options.hatches[i % options.hatches.len()].clone());
                 }
-                let wedge = self.add_patch(shape);
-                wedge.update_props(props.overlay(options.wedgeprops.clone()));
-                wedge.set_clip_on(false);
-                if let Some(label) = options.labels.get(i) {
-                    wedge.set_label(label.clone());
-                }
+                let wedge = self.add_patch_with(shape, props.overlay(options.wedgeprops.clone()));
                 if let Some(PieShadow {
                     ox,
                     oy,
@@ -405,9 +404,12 @@ impl Axes {
                     props,
                 }) = &options.shadow
                 {
-                    let shadow = self.add_patch(Shadow::of_shaded(&wedge, *ox, *oy, *shade)?);
-                    shadow.update_props(props.clone());
-                    shadow.set_clip_on(false).set_label("_nolegend_");
+                    self.add_patch_with(
+                        Shadow::of_shaded(&wedge, *ox, *oy, *shade)?,
+                        PatchProps::default()
+                            .label("_nolegend_")
+                            .overlay(props.clone()),
+                    );
                 }
                 theta1 = theta2;
                 Ok(wedge)
@@ -552,6 +554,33 @@ mod tests {
         let pie = ax.pie([1.0, 2.0], options).unwrap();
         assert!(pie.labels.is_empty(), "no labels drawn without a distance");
         assert_eq!(ax.legend_handles_labels().1, ["a", "b"]);
+    }
+
+    #[test]
+    fn wedge_and_shadow_properties_override_pie_defaults() {
+        let ax = Figure::new().subplot();
+        let options = PieOptions {
+            labels: vec!["a".into()],
+            colors: vec!["blue".into()],
+            wedgeprops: PatchProps::default()
+                .color("red")
+                .clip_on(true)
+                .label("wedge"),
+            shadow: Some(PieShadow {
+                props: PatchProps::default().clip_on(false).label("shadow"),
+                ..PieShadow::default()
+            }),
+            ..PieOptions::default()
+        };
+        let pie = ax.pie([1.0], options).unwrap();
+        let wedge = &pie.wedges[0];
+        assert_eq!(wedge.style().facecolor, Some("red".into()));
+        assert_eq!(wedge.style().edgecolor, Some("red".into()));
+        assert!(wedge.clip_on());
+        assert_eq!(wedge.label(), "wedge");
+        let shadow = &ax.patches()[1];
+        assert!(!shadow.clip_on());
+        assert_eq!(shadow.label(), "shadow");
     }
 
     #[test]

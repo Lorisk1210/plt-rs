@@ -1203,6 +1203,12 @@ Artist.set = _LazySet(Artist, Artist.set)
 cbook._set_module(__name__, _XYPair, ArtistInspector, get, getp, setp, kwdoc)
 cbook._own_mixin_methods(Artist, object)
 
+# Keep the originals so ArtistAnimation can recognize methods a program
+# replaced before it imported animation.
+_ANIMATION_METHODS = {method.__name__: method for method in (
+    Artist.set_visible, Artist.get_visible, Artist.set_animated, Artist.get_animated,
+    Artist.get_figure, Artist._get_figure, Artist._home_figure, Artist.pchanged)}
+
 
 # What matplotlib's module also has from its imports, which programs
 # import from it.

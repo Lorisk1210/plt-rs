@@ -1,7 +1,7 @@
 """
 Animations: `FuncAnimation` and `ArtistAnimation`, and the writers that
 save them as movies, GIFs or HTML pages (matplotlib's ``animation``, from
-matplotlib 3.11.2, under the Matplotlib License, kept as it is). Frames
+matplotlib 3.11.2, under the Matplotlib License). Frames
 are the figure saved by pltrs (Rust); the movie writers pipe them to
 ffmpeg or ImageMagick, as matplotlib does.
 """
@@ -29,7 +29,7 @@ from . import (
     ExecutableNotFoundError, rc_context, rcParams)
 from ._animation_data import (
     DISPLAY_TEMPLATE, INCLUDED_FRAMES, JS_INCLUDE, STYLE_INCLUDE)
-from .artist import Artist
+from .artist import Artist, _ANIMATION_METHODS
 
 _log = logging.getLogger(__name__)
 
@@ -1499,6 +1499,68 @@ class TimedAnimation(Animation):
         return True
 
 
+def _plain_animation_class(cls):
+    """Check the methods used to initialize a frame without calling descriptors."""
+    from inspect import getattr_static
+    from types import FunctionType
+    from . import _mirrors
+
+    module = vars(cls).get('__module__')
+    if (not issubclass(cls, Artist) or type(module) is not str
+            or not module.startswith(__package__ + '.')
+            or getattr_static(cls, '__getattribute__') is not object.__getattribute__):
+        return False
+    for name, original in _ANIMATION_METHODS.items():
+        method = getattr_static(cls, name, None)
+        # A mirror wrapper calls the original method on an ordinary artist.
+        if type(method) is FunctionType and method.__globals__ is vars(_mirrors):
+            method = getattr(method, '__wrapped__', None)
+        if method is not original:
+            return False
+    return True
+
+
+_INIT_HOOKS = frozenset(_ANIMATION_METHODS).union(
+    {'_callbacks', '_mirror', '_decoupled', '_no_figure'})
+
+
+def _plain_animation_artist(artist, fig, classes):
+    cls = type(artist)
+    if type(cls) is not type:
+        return False
+    if cls not in classes:
+        if not _plain_animation_class(cls):
+            return False
+        classes.add(cls)
+    state = vars(artist)
+    given = state.get('_given_values', {})
+    return (state.get('_figure') is fig and _INIT_HOOKS.isdisjoint(state)
+            and type(given) is dict
+            and type(given.get('visible', True)) is bool
+            and type(given.get('animated', False)) is bool)
+
+
+_DEFAULT_FRAME_SEQ = Animation.new_frame_seq
+
+
+def _fixed_frames(animation):
+    """Whether frame iteration and figure lookups can skip repeated visits."""
+    from inspect import getattr_static
+    from . import _artist_staleness
+    from .figure import Figure
+
+    if (type(animation) is not ArtistAnimation
+            or getattr_static(animation, 'new_frame_seq', None) is not _DEFAULT_FRAME_SEQ):
+        return False
+    frames, fig = animation._framedata, animation._fig
+    return ((type(frames) is list or type(frames) is tuple)
+            and type(animation._blit) is bool and type(fig) is Figure
+            and getattr_static(Figure, '__hash__') is object.__hash__
+            and getattr_static(Figure, '__eq__') is object.__eq__
+            and fig not in _artist_staleness._watched
+            and not vars(fig).get('_subfigures_made'))
+
+
 class ArtistAnimation(TimedAnimation):
     """
     `TimedAnimation` subclass that creates an animation by using a fixed
@@ -1544,8 +1606,21 @@ class ArtistAnimation(TimedAnimation):
         super()._init_draw()
         # Make all the artists involved in *any* frame invisible
         figs = set()
+        # A shared artist needs the same flags in every frame. Stop skipping
+        # repeats as soon as user code could change a previous artist.
+        seen = set() if _fixed_frames(self) else None
+        classes = set()
         for f in self.new_frame_seq():
+            if type(f) is not list and type(f) is not tuple:
+                seen = None
             for artist in f:
+                if seen is not None:
+                    if id(artist) in seen:
+                        continue
+                    if _plain_animation_artist(artist, self._fig, classes):
+                        seen.add(id(artist))
+                    else:
+                        seen = None
                 artist.set_visible(False)
                 artist.set_animated(self._blit)
                 # Assemble a list of unique figures that need flushing

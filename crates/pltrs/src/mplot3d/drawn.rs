@@ -295,7 +295,7 @@ impl Axes3D {
             return Ok(None);
         }
         let mask = line.raw().with::<LineArtist, _>(|line| {
-            (line.xdata.iter().zip(&line.ydata))
+            (line.xdata().iter().zip(&line.ydata))
                 .map(|(x, y)| !ortho && (x.is_nan() || y.is_nan()))
                 .collect()
         });

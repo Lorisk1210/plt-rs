@@ -66,7 +66,7 @@ impl PolarMarkerRotation {
 #[derive(Clone, Debug)]
 pub(crate) struct LineArtist {
     pub(super) base: ArtistBase,
-    pub(crate) xdata: Vec<f64>,
+    xdata: Vec<f64>,
     pub(crate) ydata: Vec<f64>,
     /// The x values for binary search, or `None` if x cannot be searched.
     pub(super) search_x: OnceCell<Option<SearchX>>,
@@ -193,6 +193,18 @@ impl LineArtist {
         };
         line.recache();
         line
+    }
+
+    /// Only this module can change x. Each change must discard the search in `recache`.
+    pub(crate) fn xdata(&self) -> &[f64] {
+        &self.xdata
+    }
+
+    /// Replaces both coordinates after a 3-D projection and keeps the original units.
+    pub(crate) fn set_projected_data(&mut self, x: Vec<f64>, y: Vec<f64>) {
+        self.xdata = x;
+        self.ydata = y;
+        self.recache();
     }
 
     /// Rebuilds the drawn path after data or draw-style changes.

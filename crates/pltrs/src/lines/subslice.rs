@@ -24,7 +24,7 @@ impl LineArtist {
     /// An eligible line returns a range even when all its points are in view.
     pub(super) fn subslice(&self, ctx: LayoutContext<'_>) -> Option<Range<usize>> {
         let axes = self.base.parent?;
-        let x = &self.xdata;
+        let x = self.xdata();
         if x.len() <= MIN_SIZE
             || x.len() != self.ydata.len()
             || self.infinite.is_some()
@@ -254,6 +254,30 @@ mod tests {
         line.raw()
             .with_mut::<LineArtist, _>(|l| l.reconvert_units(AxisName::X, vec![vec![2.]]));
         assert_eq!(range(&line), Some(0..2000));
+    }
+
+    #[test]
+    fn moving_a_gap_without_changing_the_length_rebuilds_the_search() {
+        let ax = Figure::new().subplot();
+        let mut x: Vec<_> = (0..2000).map(f64::from).collect();
+        x[10] = f64::NAN;
+        let line = ax.plot(&x, vec![0.0; x.len()]).unwrap();
+        ax.set_xlim(1000.0, 1002.0).unwrap();
+        assert_eq!(range(&line), Some(999..1004));
+
+        // The first comparison now needs a replacement at a different index.
+        x[10] = 10.0;
+        x[1000] = f64::NAN;
+        line.set_xdata(&x);
+        assert_eq!(range(&line), Some(999..1004));
+
+        x[..1500].fill(f64::NAN);
+        line.raw()
+            .with_mut::<LineArtist, _>(|l| l.set_projected_data(x, vec![0.0; 2000]));
+        assert_eq!(range(&line), Some(0..1));
+
+        line.set_xdata((500..2500).map(f64::from));
+        assert_eq!(range(&line), Some(499..504));
     }
 
     #[test]

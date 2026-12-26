@@ -1,6 +1,7 @@
 //! Text (`draw_text`, `draw_mathtext`): glyphs shown by name from the
 //! Type 3 font of their subset.
 
+use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 
 use pltrs_core::Point;
@@ -17,6 +18,11 @@ impl PsRenderer {
     fn glyph_names(&mut self, run: &TextRun, glyph: &PlacedGlyph) -> (String, String) {
         let chars = glyph_chars(run, glyph);
         let (subset, _) = self.tracker.track(glyph.font, &chars, glyph.glyph);
+        let key = (glyph.font, subset, glyph.glyph);
+        let entry = match self.glyph_name_cache.entry(key) {
+            Entry::Occupied(entry) => return entry.get().clone(),
+            Entry::Vacant(entry) => entry,
+        };
         let names = self.fonts.get(glyph.font).map(|font| {
             let ps_name: String = font
                 .postscript_name()
@@ -26,7 +32,7 @@ impl PsRenderer {
             (format!("{ps_name}-{subset}"), font.glyph_name(glyph.glyph))
         });
         match self.problems.record(names.map_err(Into::into)) {
-            Some(names) => names,
+            Some(names) => entry.insert(names).clone(),
             None => (format!("UNAVAILABLE-{subset}"), ".notdef".to_owned()),
         }
     }

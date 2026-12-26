@@ -143,8 +143,7 @@ pub(super) struct ResourceIds {
 #[derive(Debug, Default)]
 pub(super) struct Resources {
     alpha_states: Vec<(f64, f64)>,
-    /// The index covers the first `indexed_alphas` registrations.
-    indexed_alphas: usize,
+    /// The first registration of each pair of alphas.
     first_alpha_state: HashMap<(u64, u64), usize>,
     soft_masks: Vec<(u32, String, u32)>,
     hatches: Vec<(HatchStyle, String)>,
@@ -173,26 +172,11 @@ pub(super) fn extents(path: &Path, transform: Affine2D) -> Bbox {
 impl Resources {
     /// `alphaState`: the graphics state setting stroke and fill alpha.
     pub(super) fn alpha_state(&mut self, alphas: (f64, f64)) -> String {
-        let Some(key) = alpha_key(alphas) else {
-            return self.new_alpha_state(alphas);
-        };
-        if let Some(&index) = self.first_alpha_state.get(&key) {
-            return alpha_name(index);
+        let first = alpha_key(alphas).and_then(|key| self.first_alpha_state.get(&key));
+        match first {
+            Some(&index) => alpha_name(index),
+            None => self.new_alpha_state(alphas),
         }
-        // Callers that only request new states need no index. On a lookup,
-        // index each registration once and stop at the first match.
-        for &pair in &self.alpha_states[self.indexed_alphas..] {
-            let index = self.indexed_alphas;
-            self.indexed_alphas += 1;
-            let Some(other) = alpha_key(pair) else {
-                continue;
-            };
-            self.first_alpha_state.entry(other).or_insert(index);
-            if other == key {
-                return alpha_name(index);
-            }
-        }
-        self.new_alpha_state(alphas)
     }
 
     /// A new graphics state setting stroke and fill alpha, though another
@@ -200,6 +184,9 @@ impl Resources {
     pub(super) fn new_alpha_state(&mut self, alphas: (f64, f64)) -> String {
         let index = self.alpha_states.len();
         self.alpha_states.push(alphas);
+        if let Some(key) = alpha_key(alphas) {
+            self.first_alpha_state.entry(key).or_insert(index);
+        }
         alpha_name(index)
     }
 
@@ -642,26 +629,4 @@ fn write_form(
     writer.output(&[Obj::Raw(ops.to_vec())])?;
     writer.output(&[Obj::op(paint)])?;
     writer.end_stream()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Resources;
-
-    #[test]
-    fn alpha_lookup_indexes_only_the_registrations_it_searches() {
-        let mut resources = Resources::default();
-        resources.new_alpha_state((1.0, 0.25));
-        resources.new_alpha_state((1.0, f64::NAN));
-        resources.new_alpha_state((1.0, 0.25));
-        resources.new_alpha_state((1.0, 0.5));
-        assert_eq!(resources.first_alpha_state.capacity(), 0);
-
-        assert_eq!(resources.alpha_state((1.0, 0.25)), "A1");
-        assert_eq!(resources.first_alpha_state.len(), 1);
-        assert_eq!(resources.alpha_state((1.0, 0.5)), "A4");
-        assert_eq!(resources.alpha_state((1.0, 0.25)), "A1");
-        assert_eq!(resources.alpha_state((1.0, 0.75)), "A5");
-        assert_eq!(resources.alpha_state((1.0, 0.75)), "A5");
-    }
 }

@@ -248,14 +248,13 @@ fn one_glyph_can_belong_to_two_subsets() {
 }
 
 #[test]
-fn evicting_cached_names_keeps_subset_assignments() {
+fn glyphs_of_two_subsets_keep_their_names() {
     let mut r = renderer(true);
     let first_subset: String = ('\u{100}'..='\u{1ff}').collect();
     for text in [first_subset.as_str(), "★"].repeat(2) {
         let run = layout(text, "DejaVu Sans");
         r.draw_text(&GraphicsContext::default(), &run, Point::new(0.0, 0.0), 0.0);
     }
-    assert_eq!(r.glyph_name_cache.len(), 256);
     let ps = document(r).text;
     assert_eq!(ps.matches("/DejaVuSans-1 10.000 selectfont").count(), 2);
     assert_eq!(ps.matches("/DejaVuSans-2 10.000 selectfont").count(), 2);

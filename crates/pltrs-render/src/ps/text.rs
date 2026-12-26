@@ -11,10 +11,6 @@ use super::PsRenderer;
 use crate::gc::GraphicsContext;
 use crate::vector::{POINTS_DPI, VectorError, general, glyph_chars, in_points, repr};
 
-// Keep at most one Type 3 subset's worth of names and 64 KiB of string data.
-const MAX_CACHED_GLYPHS: usize = 256;
-const MAX_NAME_PAIR_BYTES: usize = 256;
-
 impl PsRenderer {
     /// The subset font name and glyph name of a glyph of `run`, recording
     /// its use.
@@ -36,15 +32,7 @@ impl PsRenderer {
         let Some(names) = self.problems.record(names.map_err(Into::into)) else {
             return (format!("UNAVAILABLE-{subset}"), ".notdef".to_owned());
         };
-        if names.0.len() + names.1.len() <= MAX_NAME_PAIR_BYTES {
-            // Clearing the whole cache would miss on every pass through 257 glyphs.
-            if self.glyph_name_cache.len() >= MAX_CACHED_GLYPHS
-                && let Some(&old_key) = self.glyph_name_cache.keys().next()
-            {
-                self.glyph_name_cache.remove(&old_key);
-            }
-            self.glyph_name_cache.insert(key, names.clone());
-        }
+        self.glyph_name_cache.insert(key, names.clone());
         names
     }
 

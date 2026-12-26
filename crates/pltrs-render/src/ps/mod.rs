@@ -155,7 +155,8 @@ pub struct PsRenderer {
     path_collection_id: usize,
     tracker: CharacterTracker,
     fonts: FontCache,
-    /// The names for `selectfont` and `glyphshow` in each font subset.
+    /// The names for `selectfont` and `glyphshow` in each font subset. A
+    /// name can take a scan of the font's name table.
     glyph_name_cache: HashMap<(FontId, usize, GlyphId), (String, String)>,
     options: PsOptions,
     /// The `\psfrag` commands of the usetex texts tagged so far.

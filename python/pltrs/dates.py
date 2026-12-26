@@ -328,7 +328,10 @@ def _plain_days(x):
         return False
     if isinstance(x, np.generic) and not isinstance(x, np.float64):
         return False
-    return bool(np.isfinite(values).all())
+    # A Python timedelta can hold more days than a signed 64-bit count
+    # of microseconds. Let Python handle longer or nonfinite durations.
+    max_days = np.iinfo(np.int64).max // MUSECONDS_PER_DAY
+    return bool((np.abs(values, dtype=float) <= max_days).all())
 
 
 def datestr2num(d, default=None):

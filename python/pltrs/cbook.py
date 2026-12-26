@@ -210,6 +210,9 @@ class _UnhashDict:
         for k, v in self._pairs:
             yield k
 
+    def has_value(self, value):
+        return value in self._dict.values() or any(v == value for _, v in self._pairs)
+
 
 class CallbackRegistry:
     """
@@ -346,6 +349,21 @@ class CallbackRegistry:
         if len(self.callbacks[signal]) == 0:  # Clean up empty dicts
             del self.callbacks[signal]
 
+    def _disconnect_candidates(self, cid):
+        # A collection can remove a signal while we search. Copy only the
+        # outer dict and look up the ID in each signal's dict.
+        if type(cid) is int:
+            for signal, by_id in self.callbacks.copy().items():
+                proxy = by_id.get(cid)
+                if proxy is not None:
+                    return [(signal, proxy)]
+            # blocked() can hide the signal. Check for the ID before we
+            # copy and hash every key in the reverse map.
+            if not self._func_cid_map.has_value(cid):
+                return []
+        # An int subclass can change equality or disable hashing.
+        return list(self._func_cid_map)
+
     @_api.rename_parameter("3.11", "cid", "cid_or_func")
     def disconnect(self, cid_or_func, *, signal=None):
         """
@@ -369,11 +387,7 @@ class CallbackRegistry:
             if signal is not None:
                 raise ValueError(
                     "signal cannot be specified when disconnecting by cid")
-            # A copy of the keys, where matplotlib iterates the map itself:
-            # a collection during the loop runs `_remove_proxy` for a dead
-            # method's proxy, which changes the map under the loop
-            # (RuntimeError: dictionary changed size during iteration).
-            for sig, proxy in list(self._func_cid_map):
+            for sig, proxy in self._disconnect_candidates(cid_or_func):
                 try:
                     found = self._func_cid_map[sig, proxy]
                 except KeyError:  # collected since the copy

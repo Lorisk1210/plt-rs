@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use pltrs_font::{Autohinter, Face, FontError, GlyphId, Hinting, KerningMode, Size, face_count};
 
+use crate::binding::new_dict;
 use crate::binding::prelude::*;
 use glyphs::LoadSize;
 
@@ -365,17 +366,19 @@ fn select_charmap(font: Native<Ft2Font>, encoding: u32) -> PyResult<()> {
     Ok(())
 }
 
-/// `get_charmap()`: every character code of the active map with its
-/// glyph.
-fn get_charmap(font: Native<Ft2Font>) -> PyResult<Vec<(u32, u16)>> {
-    let font = font.borrow();
-    Ok(font
-        .face()?
-        .mappings()
-        .into_iter()
-        .filter(|&(_, glyph)| glyph != GlyphId::NOTDEF)
-        .map(|(code, glyph)| (code, glyph.0))
-        .collect())
+/// `get_charmap()`: a dict of every character code of the active map with
+/// its glyph.
+fn get_charmap(font: Native<Ft2Font>) -> PyResult<Owned> {
+    let mappings = font.borrow().face()?.mappings();
+    Python::with_gil(|py| {
+        let dict = new_dict(py)?;
+        for (code, glyph) in mappings {
+            if glyph != GlyphId::NOTDEF {
+                dict.set_item(code, glyph.0)?;
+            }
+        }
+        Ok(dict.unbind())
+    })
 }
 
 /// `get_char_index(codepoint, _fallback=fallback)`: the glyph of a

@@ -362,6 +362,20 @@ def test_subset_charmaps():
     assert scenario_subset_charmaps() == SUBSET_CHARMAPS
 
 
+def test_a_charmap_is_a_new_dict_of_the_selected_map():
+    font = FT2Font(str(cbook._get_data_path("fonts", "ttf", "DejaVuSans.ttf")))
+    charmap = font.get_charmap()
+    assert type(charmap) is dict and list(charmap) == sorted(charmap)
+    assert 0 not in charmap.values()
+    assert all(font.get_char_index(code) == glyph for code, glyph in charmap.items())
+    font.select_charmap(int.from_bytes(b"armn", "big"))
+    roman = font.get_charmap()
+    assert max(roman) < 256 and roman[0xB0] == charmap[ord("\N{INFINITY}")]
+    # Each call makes a dict of its own.
+    roman.clear()
+    assert font.get_charmap()[ord("A")] == charmap[ord("A")]
+
+
 def test_blitting_span():
     assert scenario_blitting_span() == BLITTING_SPAN
 

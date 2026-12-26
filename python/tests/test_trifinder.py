@@ -60,6 +60,25 @@ def test_unmasking_overlapping_triangles_invalidates_the_map():
     assert find(0.25, 0.25) == 0
 
 
+def test_mask_validation_survives_the_last_finder():
+    tri = Triangulation([0, 1, 0, 1], [0, 0, 1, 1], [[0, 1, 2], [0, 1, 3]],
+                        mask=[False, True])
+    ref = weakref.ref(tri.get_trifinder())
+    assert ref() is None
+    with pytest.raises(RuntimeError, match="Triangulation is invalid"):
+        tri.set_mask(None)
+
+
+def test_direct_finder_outlives_the_default_finder(square):
+    default = square.get_trifinder()
+    direct = TrapezoidMapTriFinder(square)
+    del default
+    square.set_mask([True, False])
+    assert direct(0.25, 0.25) == -1
+    square.set_mask(None)
+    assert direct(0.25, 0.25) == 0
+
+
 def test_copy_and_pickle_rebuild_the_map(square):
     find = square.get_trifinder()
     square.set_mask([True, False])
@@ -70,6 +89,18 @@ def test_copy_and_pickle_rebuild_the_map(square):
         restored.set_mask(None)
         assert other(0.25, 0.25) == 0
         assert find(0.25, 0.25) == -1
+
+
+class _NamedFinder(TrapezoidMapTriFinder):
+    __slots__ = ("name",)
+
+
+def test_copy_and_pickle_keep_finder_slots(square):
+    find = _NamedFinder(square)
+    find.name = "square"
+    for other in [copy.deepcopy(find), pickle.loads(pickle.dumps(find))]:
+        assert other.name == find.name
+        assert other(0.25, 0.25) == 0
 
 
 def test_finder_keeps_the_grid_alive_without_a_cycle():

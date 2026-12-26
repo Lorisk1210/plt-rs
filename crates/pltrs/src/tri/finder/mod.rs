@@ -7,7 +7,7 @@
 mod map;
 mod shuffle;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use pltrs_core::Point;
 use pltrs_core::numeric::{CONTRACTION, Contraction};
@@ -16,10 +16,31 @@ use self::map::{Edge, TrapezoidMap, is_right_of};
 use self::shuffle::{Mt19937, shuffle};
 use super::{TriError, Triangulation};
 
-/// The map depends only on the triangulation and its current mask.
-/// A copy of the triangulation starts without a map.
+/// A persistent finder owns the slot. The triangulation can clear it when
+/// the mask changes, but cannot keep a map alive on its own.
 #[derive(Debug, Default)]
-pub(super) struct FinderCache(OnceLock<Result<Box<TrapezoidMap>, map::Invalid>>);
+pub(super) struct FinderCache(Weak<Mutex<Option<Arc<TrapezoidMap>>>>);
+
+impl FinderCache {
+    pub(super) fn clear(&self) {
+        if let Some(slot) = self.0.upgrade() {
+            slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+    }
+}
+
+impl Triangulation {
+    /// Share the map between successive finders while the returned handle
+    /// lives. A mask change discards the map even if a handle is still live.
+    #[must_use]
+    pub fn keep_trifinder_map(&mut self) -> impl Clone + use<> {
+        self.finder.0.upgrade().unwrap_or_else(|| {
+            let slot = Arc::new(Mutex::new(None));
+            self.finder.0 = Arc::downgrade(&slot);
+            slot
+        })
+    }
+}
 
 impl Clone for FinderCache {
     fn clone(&self) -> Self {
@@ -45,23 +66,31 @@ impl PartialEq for FinderCache {
 #[derive(Clone, Debug)]
 pub struct TriFinder<'a> {
     tri: &'a Triangulation,
-    map: &'a TrapezoidMap,
+    map: Arc<TrapezoidMap>,
 }
 
 impl<'a> TriFinder<'a> {
-    /// Builds the trapezoid map on first use. All finders on `tri` share
-    /// it until [`Triangulation::set_mask`] changes the mask.
+    /// Builds the trapezoid map of the unmasked triangles or reuses the
+    /// map held by [`Triangulation::keep_trifinder_map`].
     ///
     /// Fails with [`TriError::InvalidTriangulation`] where matplotlib's
     /// does ("Triangulation is invalid"): an edge the map cannot place,
     /// as those of duplicate or overlapping triangles.
     pub fn new(tri: &'a Triangulation) -> Result<Self, TriError> {
-        let map = tri
-            .finder
-            .0
-            .get_or_init(|| TrapezoidMap::build(tri).map(Box::new))
-            .as_deref()
-            .map_err(|_| TriError::InvalidTriangulation)?;
+        let build = || {
+            TrapezoidMap::build(tri)
+                .map(Arc::new)
+                .map_err(|_| TriError::InvalidTriangulation)
+        };
+        let map = if let Some(slot) = tri.finder.0.upgrade() {
+            let mut cached = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*cached {
+                Some(map) => Arc::clone(map),
+                None => Arc::clone(cached.insert(build()?)),
+            }
+        } else {
+            build()?
+        };
         Ok(Self { tri, map })
     }
 
@@ -316,19 +345,41 @@ mod tests {
     #[test]
     fn finders_share_the_map_until_a_valid_mask_change() {
         let mut tri = grid3(None);
-        let map = std::ptr::from_ref(tri.trifinder().unwrap().map);
-        assert!(std::ptr::eq(map, TriFinder::new(&tri).unwrap().map));
+        let _keep = tri.keep_trifinder_map();
+        let map = Arc::downgrade(&tri.trifinder().unwrap().map);
+        assert!(Arc::ptr_eq(
+            &map.upgrade().unwrap(),
+            &TriFinder::new(&tri).unwrap().map
+        ));
         let copy = tri.clone();
         assert_eq!(tri, copy);
-        assert!(copy.finder.0.get().is_none());
+        assert!(copy.finder.0.upgrade().is_none());
 
         assert!(tri.set_mask(Some(vec![true])).is_err());
-        assert!(std::ptr::eq(map, tri.trifinder().unwrap().map));
+        assert!(Arc::ptr_eq(
+            &map.upgrade().unwrap(),
+            &tri.trifinder().unwrap().map
+        ));
         tri.set_mask(Some(vec![true; tri.ntri()])).unwrap();
-        assert!(tri.finder.0.get().is_none());
+        assert!(map.upgrade().is_none());
         assert_eq!(tri.trifinder().unwrap().find(0.3, 0.1), None);
         tri.set_mask(None).unwrap();
         assert_eq!(tri.trifinder().unwrap().find(0.3, 0.1), Some(0));
+    }
+
+    #[test]
+    fn the_grid_does_not_keep_an_unused_map_alive() {
+        let mut tri = grid3(None);
+        let map = Arc::downgrade(&tri.trifinder().unwrap().map);
+        assert!(map.upgrade().is_none());
+
+        let first = tri.keep_trifinder_map();
+        let second = tri.keep_trifinder_map();
+        let map = Arc::downgrade(&tri.trifinder().unwrap().map);
+        drop(first);
+        assert!(map.upgrade().is_some());
+        drop(second);
+        assert!(map.upgrade().is_none());
     }
 
     #[test]

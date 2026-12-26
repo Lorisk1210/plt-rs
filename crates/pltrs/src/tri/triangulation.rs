@@ -129,7 +129,7 @@ impl Triangulation {
                 actual: mask.len(),
             });
         }
-        self.finder = FinderCache::default();
+        self.finder.clear();
         self.mask = mask;
         self.neighbors = self.compute_neighbors();
         Ok(self)

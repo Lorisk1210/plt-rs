@@ -204,9 +204,10 @@ fn plane_coefficients(tri: Native<Triangulation>, z: NdArray) -> PyResult<NdArra
 }
 
 /// Build the map now so invalid triangles fail when Python creates the finder.
-fn initialize_finder(tri: Native<Triangulation>) -> PyResult<()> {
+fn initialize_finder(tri: Native<Triangulation>) -> PyResult<Owned> {
+    let cache = tri.borrow_mut().keep_trifinder_map();
     tri.borrow().trifinder()?;
-    Ok(())
+    Python::with_gil(|py| Ok(crate::binding::wrap_native(py, cache)?.unbind()))
 }
 
 fn triangle_index(finder: &TriFinder<'_>, x: f64, y: f64) -> i64 {

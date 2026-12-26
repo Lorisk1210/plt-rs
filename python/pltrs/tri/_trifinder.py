@@ -42,9 +42,20 @@ class TrapezoidMapTriFinder(TriFinder):
     this should not be relied upon.
     """
 
+    _map = None
+
     def __init__(self, triangulation):
         super().__init__(triangulation)
         self._initialize()
+
+    def __getstate__(self):
+        # The triangulation and finder can unpickle in either order. The
+        # first query restores the map after both objects are ready.
+        state = super().__getstate__()
+        if isinstance(state, tuple):  # A subclass also has slots.
+            attrs, slots = state
+            return {**attrs, "_map": None}, slots
+        return {**state, "_map": None}
 
     def __call__(self, x, y):
         """
@@ -57,6 +68,8 @@ class TrapezoidMapTriFinder(TriFinder):
 
         Returns integer array with the same shape and *x* and *y*.
         """
+        if self._map is None:
+            self._initialize()
         # Cursor coordinates are already doubles. Let numpy convert subclasses.
         if ((type(x) is float or type(x) is np.float64)
                 and (type(y) is float or type(y) is np.float64)):
@@ -74,4 +87,4 @@ class TrapezoidMapTriFinder(TriFinder):
         Initialize the underlying C++ object.  Can be called multiple times if,
         for example, the triangulation is modified.
         """
-        _tri.initialize_finder(self._triangulation._native)
+        self._map = _tri.initialize_finder(self._triangulation._native)

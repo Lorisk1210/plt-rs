@@ -166,6 +166,44 @@ def test_unitdata_of_bytes():
     assert dict(ax.xaxis.get_units()._mapping) == {b"b": 0, b"a": 1}
 
 
+@pytest.mark.parametrize("names, positions", [
+    (np.array("west"), 1.),
+    (np.array([], dtype=str), []),
+    (np.array(["東", "west", "北", "west"], dtype=">U4")[::-1], [1., 2., 1., 3.]),
+    (np.array([b"south", b"north", b"south"]), [2., 3., 2.]),
+    (np.array(["east", b"north"], dtype=object), [0., 2.]),
+    (np.ma.array(["west", "north"], mask=[False, True]), [1., 2.]),
+])
+def test_category_array_positions(names, positions):
+    _, ax = plt.subplots()
+    ax.xaxis.update_units(np.array(["east", "west"]))
+    result = ax.xaxis.convert_units(names)
+    assert result.dtype == np.float64
+    assert result.shape == names.shape
+    np.testing.assert_array_equal(result, positions)
+
+
+def test_category_array_follows_shared_units():
+    _, (a, b) = plt.subplots(1, 2, sharex=True)
+    a.xaxis.update_units(np.array(["a", "b", "a"]))
+    units = a.xaxis.get_units()
+    assert b.xaxis.get_units() is units
+    units.update(["c"])
+    b.xaxis.update_units(np.array(["d", "a"]))
+    names = np.array(["d", "c", "b", "a"])
+    np.testing.assert_array_equal(a.xaxis.convert_units(names), [3, 2, 1, 0])
+    a.xaxis.set_units(category.UnitData(["d", "b", "a"]))
+    np.testing.assert_array_equal(b.xaxis.convert_units(names), [0, 3, 1, 2])
+
+
+def test_category_array_rejects_mixed_numbers():
+    _, ax = plt.subplots()
+    ax.xaxis.update_units(np.array(["east", "west"]))
+    with pytest.raises(munits.ConversionError) as error:
+        ax.xaxis.convert_units(np.array(["east", 1], dtype=object))
+    assert isinstance(error.value.__cause__, TypeError)
+
+
 def test_masked_dates_plot_and_date2num():
     masked = np.ma.masked_array([datetime.datetime(2024, 1, k) for k in (1, 2, 3)],
                                 mask=[0, 1, 0])

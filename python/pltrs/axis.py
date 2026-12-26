@@ -2824,10 +2824,11 @@ class Axis(DrawnWith, Artist):
     def _update_native_units(self, data):
         """Have pltrs (Rust), which converts dates and category names,
         take the units of *data*; whether *data* has units."""
-        from .axes._plotting._helpers import axis_values
+        from .axes._plotting._helpers import _is_unicode_array, axis_values
         values = axis_values(data)
         if isinstance(values, list):
-            self._kept_category_names(data)
+            if not _is_unicode_array(data):
+                self._kept_category_names(data)
             if self._category_units is not None:
                 self._follow_category_units(self._category_units)
         return _axis.update_units(*self._args(), values)
@@ -2917,14 +2918,15 @@ class Axis(DrawnWith, Artist):
             # gives the axis: matplotlib's converter, set without them,
             # refuses them, whenever it is asked.
             return self._converted(self.get_converter(), x)
-        from .axes._plotting._helpers import _is_dates, axis_values, convert_units
+        from .axes._plotting._helpers import (
+            _is_dates, _is_unicode_array, axis_values, convert_units)
         if kind == "dates" and not _is_dates(np.asarray(x, dtype=object)):
             # The axis' date converter converts what it is given, as
             # matplotlib's does: text parses as dates, not category names,
             # and what is no date (None among numbers) fails.
             return self._converted(self.get_converter(), x)
-        if kind == "category" and (not _category_names(x)
-                                   or isinstance(axis_values(x), tuple)):
+        if kind == "category" and not _is_unicode_array(x) and (
+                not _category_names(x) or isinstance(axis_values(x), tuple)):
             # Nor does the category converter take dates for another
             # converter's, or anything else that is no category names.
             return self._converted(self.get_converter(), x)

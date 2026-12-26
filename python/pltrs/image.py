@@ -23,7 +23,7 @@ import numpy as np
 import PIL.Image
 import PIL.PngImagePlugin
 
-from . import (_api, _artist_clipping, _artist_staleness, _image, _lazy_imports,
+from . import (_api, _artist_clipping, _image, _lazy_imports,
                _live_transforms, _named,
                _own_state, _program_classes, _unusable, _values, cbook,
                colorizer as mcolorizer, colors as mcolors)
@@ -33,7 +33,7 @@ from ._program_classes import takes_any_from_program, takes_from_program
 # the image namespace
 from ._image import *  # noqa: F401, F403
 from ._native import artist as _artist, image as _native_image
-from .transforms import (Affine2D, Bbox, BboxBase, BboxTransformTo,
+from .transforms import (Affine2D, Bbox, BboxBase, BboxTransform, BboxTransformTo,
                          IdentityTransform, TransformedBbox)
 
 _image_magnified = _lazy_imports.module(globals(), "._image_magnified")
@@ -98,6 +98,8 @@ def _native_data(A):
         kind = 'boolean'
     elif np.issubdtype(values.dtype, np.integer):
         kind = 'integer'
+    elif values.dtype.itemsize == 2:
+        kind = 'half'
     elif values.dtype.itemsize <= 4:
         kind = 'single'
     elif values.dtype.itemsize <= 8:
@@ -191,13 +193,6 @@ def _array_size(array):
     return array.size
 
 
-@_program_classes.class_cache
-def _answers_extent_itself(cls):
-    """Whether the image class *cls* answers ``get_extent`` by a method of
-    the program's."""
-    return takes_from_program(cls, "get_extent")
-
-
 #: The extent of an image as the list matplotlib keeps (``_extent``), which
 #: the image keeps as its own once it is handed out (`._own_state`).
 _EXTENT = _own_state.State(
@@ -282,6 +277,8 @@ class _ImageBase(mcolorizer.ColorizingArtist):
         """Take the image array *A* (None for none yet, which matplotlib's
         image fails on when it draws: ``get_array().size``, see
         `._unusable`)."""
+        if A is not self._mapped:
+            _own_state.drop(self, "array")
         self._mapped = A
         if A is None:
             _unusable.keep(self, "array", A, _array_size, measured=False)
@@ -296,17 +293,12 @@ class _ImageBase(mcolorizer.ColorizingArtist):
         """
         Call this whenever the mappable is changed so observers can update.
         """
-        replaced = self._handing_norm()
-
-        def hand(image):
-            _native_image.set_mapping(image._native, image.cmap, image._colorizer.norm, replaced)
-
-        if _artist_staleness.reporting:
-            # Staled once, below, as matplotlib's image is.
-            _artist.unreported(hand, self)
-        else:
-            hand(self)
         super().changed()
+
+    def _mapping_changed(self):
+        # docstring inherited
+        replaced = self._handing_norm()
+        _native_image.set_mapping(self._native, self.cmap, self._colorizer.norm, replaced)
 
     def _drawn_clim(self):
         # docstring inherited
@@ -420,8 +412,14 @@ class _ImageBase(mcolorizer.ColorizingArtist):
         """
         if isinstance(A, PIL.Image.Image):
             A = pil_to_array(A)  # Needed e.g. to apply png palette.
-        self._keep_data(self._normalize_image_array(A))
+        A = self._normalize_image_array(A)
+        # A weakref callback on the old array can read a pixel. Keep the
+        # array alive until the native image also has the new shape.
+        previous = _own_state.kept(self, "array")
+        self._keep_data(A)
         _native_image.set_data(self._native, _native_data(self._mapped))
+        del previous
+        self.stale = True
 
     def _array_set(self):
         # docstring inherited: the data handed out (`get_array`) that the
@@ -881,6 +879,9 @@ class AxesImage(_ImageBase):
                                measured=False)
             else:
                 _values.remember(self, "extent", extent)
+                if type(extent) is list and not isinstance(self, NonUniformImage):
+                    # The caller can edit this list before the first get_extent().
+                    _own_state.keep(self, _EXTENT, extent)
 
     def _new_native(self, colorizer, spec):
         extent = self._extent_given
@@ -907,12 +908,12 @@ class AxesImage(_ImageBase):
     def _extent(self, extent):
         # Assigned as matplotlib's field is (mpl-scatter-density): drawn
         # from the next draw, the data limits left as they are.
+        _native_image.assign_extent(
+            self._native, None if extent is None else tuple(map(float, extent)))
         if extent is None:
             self.__dict__.get("_given_values", {}).pop("extent", None)
         else:
             _values.remember(self, "extent", extent)
-        _native_image.assign_extent(
-            self._native, None if extent is None else tuple(map(float, extent)))
         _own_state.drop(self, "extent")
         if isinstance(extent, list):
             # The program's own list, as matplotlib keeps what it is assigned.
@@ -931,15 +932,20 @@ class AxesImage(_ImageBase):
         """The extent as `get_extent` of this class answers it (a class of
         the program's may answer with ``_extent``, which reads this)."""
         extent = self._read_extent()
-        if type(extent) is not list:
+        # Grid images draw their cells at the grid coordinates. Only a
+        # regular AxesImage uses the list to place its pixels in Rust.
+        if type(extent) is not list or isinstance(self, (NonUniformImage, PcolorImage)):
             return extent
-        return _own_state.hand_out(self, _EXTENT)
+        return _own_state.hand_out_kept(self, _EXTENT, extent)
 
     def _read_extent(self):
-        """The extent as given, while pltrs (Rust) holds it, else as pltrs
-        (Rust) holds it."""
-        if ("_mapped" in self.__dict__ and self._mapped is None
-                and "extent" not in self.__dict__.get("_given_values", {})):
+        """Return the fixed extent or ask pltrs (Rust) for the current pixel bounds."""
+        extent = self.__dict__.get("_given_values", {}).get("extent")
+        if type(extent) in (list, tuple):
+            # Only Python changes a fixed extent. A native read would also
+            # compare every pixel and mask entry after get_array().
+            return extent
+        if extent is None and "_mapped" in self.__dict__ and self._mapped is None:
             # matplotlib sizes an extent it was not given from the data.
             self.get_size()
         return _values.given(self, "extent", _native_image.get_extent(self._native))
@@ -949,7 +955,7 @@ class AxesImage(_ImageBase):
         ``get_extent()``: not handed out (what `get_extent` hands a program
         is the image's own from then on, `._own_state`), or what the method
         of a class of the program's answers."""
-        if _answers_extent_itself(type(self)):
+        if type(self).get_extent is not AxesImage.get_extent:
             return self.get_extent()
         return self._read_extent()
 
@@ -996,11 +1002,31 @@ class AxesImage(_ImageBase):
         --------
         matplotlib.artist.Artist.get_cursor_data
         """
-        if self._figure is None or event.x is None or event.y is None:
+        if event.x is None or event.y is None:
             return None
-        element = _native_image.cursor_element(
-            self._native, float(event.x), float(event.y))
-        return None if element is None else mcolorizer._array_of(self)[element]
+        if self._figure is not None and not takes_any_from_program(
+                type(self), ("get_extent", "get_transform", "get_array")):
+            element = _native_image.cursor_element(
+                self._native, float(event.x), float(event.y))
+            return None if element is None else mcolorizer._array_of(self)[element]
+
+        # A detached image or a subclass can have different bounds from
+        # the native image. Map the display point through its own transform.
+        left, right, bottom, top = self._extent_now()
+        if self.origin == "upper":
+            bottom, top = top, bottom
+        array = mcolorizer._array_of(self)
+        rows, cols = array.shape[:2]
+        to_array = BboxTransform(Bbox([[left, bottom], [right, top]]),
+                                 Bbox([[0, 0], [cols, rows]]))
+        trans = self.get_transform().inverted() + to_array
+        point = trans.transform([event.x, event.y])
+        if np.isnan(point).any():
+            return None
+        col, row = point.astype(int)
+        if 0 <= row < rows and 0 <= col < cols:
+            return array[row, col]
+        return None
 
     def set_extent(self, extent, **kwargs):
         """
@@ -1028,10 +1054,12 @@ class AxesImage(_ImageBase):
             raise _api.kwarg_error("set_extent", kwargs)
         extent = tuple(map(float, values))
         _warn_identical_limits(self.axes, extent)
-        _native_image.set_extent(self._native, extent)
+        # Limit callbacks run inside set_extent. They can read, edit or
+        # replace the new list before the native call returns.
         _values.remember(self, "extent", values)
         if "_own_state" in self.__dict__:
             _own_state.drop(self, "extent")
+        _native_image.set_extent(self._native, extent)
 
     def make_image(self, renderer, magnification=1.0, unsampled=False):
         x1, x2, y1, y2 = self._extent_now()
@@ -1203,6 +1231,10 @@ def imsave(fname, arr, vmin=None, vmax=None, cmap=None, format=None,
         if pil_kwargs is not None:
             raise ValueError(
                 f"Cannot use 'pil_kwargs' when saving to {format}")
+        # Figure.figimage uses the first two dimensions to size the figure.
+        if arr.ndim < 2:
+            raise IndexError("tuple index out of range")
+        arr = _ImageBase._normalize_image_array(arr)
     # Don't bother creating an image; this avoids rounding errors on the
     # size when dividing and then multiplying by dpi.
     origin = _val_or_rc(origin, "image.origin")
@@ -1223,14 +1255,12 @@ def imsave(fname, arr, vmin=None, vmax=None, cmap=None, format=None,
     if vector:
         # matplotlib draws the image with figimage on a frameless,
         # transparent figure of its size; so does pltrs (Rust).
+        from . import _print_targets
+        _print_targets.check(format, fname)
         document = _native_image.imsave_vector(
             np.asarray(rgba, dtype=np.uint8), format, float(dpi),
             _vector_metadata(fname, format, metadata))
-        if hasattr(fname, "write"):
-            fname.write(document)
-        else:
-            with open(fname, "wb") as file:
-                file.write(document)
+        _print_targets.write(document, fname, format)
         return
     if pil_kwargs is None:
         pil_kwargs = {}
@@ -1559,7 +1589,11 @@ class PcolorImage(AxesImage):
             raise ValueError(
                 "Axes don't match array shape. Got %s, expected %s." %
                 (A.shape[:2], (y.size - 1, x.size - 1)))
-        # For efficient cursor readout, ensure x and y are increasing.
+        self._keep_grid(x, y, A)
+        self._array_set()
+
+    def _keep_grid(self, x, y, A):
+        """Keep the same increasing grid as the native image for cursor lookup."""
         if x[-1] < x[0]:
             x = x[::-1]
             A = A[:, ::-1]
@@ -1569,7 +1603,6 @@ class PcolorImage(AxesImage):
         self._keep_data(A)
         self._Ax = x
         self._Ay = y
-        self._array_set()
 
     def _array_set(self):
         # docstring inherited: the data on its grid.
@@ -2035,5 +2068,4 @@ def thumbnail(infile, thumbfile, scale=0.1, interpolation='bilinear',
 # import from it.
 import warnings  # noqa: E402, F401
 from .backend_bases import FigureCanvasBase  # noqa: E402, F401
-from .transforms import BboxTransform  # noqa: E402, F401
 mpl = __import__(__name__.partition('.')[0])  # matplotlib's ``mpl``: the package

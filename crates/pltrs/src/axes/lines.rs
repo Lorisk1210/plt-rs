@@ -3,7 +3,7 @@
 use super::children::DataUpdate;
 use super::prop_cycles::CycleState;
 use super::{Axes, AxesState, PlotError, PropCycle};
-use crate::artist::{Artist, ArtistHandle};
+use crate::artist::{Artist, ArtistHandle, ArtistId, ArtistLookup};
 use crate::colors::Color;
 use crate::lines::{Line2D, LineArtist, LineProps};
 use crate::numeric::{Number, to_f64s};
@@ -11,6 +11,17 @@ use crate::rc::{CycleValue, Cycler};
 use crate::scale::LogScale;
 use crate::ticker::{AxisName, LogBase};
 use crate::units::{AxisValues, UnitHandle, UnitSources};
+
+impl AxesState {
+    /// No spine, program axis or contour band is a line, so the type
+    /// alone identifies the lines among the children.
+    fn line_ids(&self, artists: &impl ArtistLookup) -> impl DoubleEndedIterator<Item = ArtistId> {
+        self.children
+            .iter()
+            .copied()
+            .filter(move |&id| artists.artist_as::<LineArtist>(id).is_some())
+    }
+}
 
 impl Axes {
     /// Plots `y` against `x` as a line using the next property-cycle style
@@ -279,10 +290,34 @@ impl Axes {
     /// The lines of the axes in the order they were added (matplotlib's
     /// `ax.lines`).
     pub fn lines(&self) -> Vec<Line2D> {
-        self.children_of::<LineArtist>()
-            .into_iter()
-            .map(Line2D::from_raw)
-            .collect()
+        let state = self.raw().figure_state().borrow();
+        self.raw().with::<AxesState, _>(|axes| {
+            axes.line_ids(&*state)
+                .map(|id| Line2D::from_raw(self.raw().sibling(id)))
+                .collect()
+        })
+    }
+
+    /// The number of lines in [`Self::lines`], without making their handles.
+    pub fn line_count(&self) -> usize {
+        let state = self.raw().figure_state().borrow();
+        self.raw()
+            .with::<AxesState, _>(|axes| axes.line_ids(&*state).count())
+    }
+
+    /// One line of [`Self::lines`], or `None` if the index is out of range.
+    /// Negative indices count from the end, with `-1` for the last line.
+    pub fn line_at(&self, index: isize) -> Option<Line2D> {
+        let state = self.raw().figure_state().borrow();
+        let id = self.raw().with::<AxesState, _>(|axes| {
+            let mut lines = axes.line_ids(&*state);
+            if index < 0 {
+                lines.nth_back(index.unsigned_abs() - 1)
+            } else {
+                lines.nth(index as usize)
+            }
+        })?;
+        Some(Line2D::from_raw(self.raw().sibling(id)))
     }
 
     /// Adds a line, in data coordinates unless it has a transform, and
@@ -353,6 +388,24 @@ mod tests {
     use crate::axes::PlotError;
     use crate::figure::Figure;
     use crate::lines::{LineProps, LineStyle};
+
+    #[test]
+    fn line_indices_count_only_the_current_lines() {
+        let ax = Figure::new().subplot();
+        let first = ax.plot_y([1.0, 2.0]);
+        ax.text(0.5, 0.5, "middle");
+        let last = ax.plot_y([2.0, 1.0]);
+        assert_eq!(ax.line_count(), 2);
+        assert_eq!(ax.line_at(-2), Some(first.clone()));
+        assert_eq!(ax.line_at(1), Some(last.clone()));
+        assert_eq!(ax.line_at(isize::MIN), None);
+        assert_eq!(ax.line_at(isize::MAX), None);
+        first.remove();
+        ax.remove();
+        assert_eq!(ax.line_count(), 1);
+        assert_eq!(ax.line_at(0), Some(last));
+        assert_eq!(ax.line_at(-2), None);
+    }
 
     #[test]
     fn columns_share_one_label_or_take_one_each() {

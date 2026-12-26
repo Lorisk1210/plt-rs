@@ -1,4 +1,4 @@
-//! Assigning samples to bins, reproducing numpy's two code paths.
+//! Assign samples to bins with numpy's edge rules.
 
 use super::{BinSample, Uniform};
 use crate::stats::summary::pairwise_sum;
@@ -50,17 +50,34 @@ pub(super) fn uniform<T: BinSample>(
     }
 }
 
-/// Arbitrary edges: numpy sorts the samples and counts with binary
-/// searches (left-closed bins, the last bin also right-closed); weighted
-/// counts are differences of the cumulative weight sum.
+/// Each bin includes its left edge. Only the last bin includes its right edge.
 pub(super) fn by_edges<T: BinSample>(
     data: &[T],
     weights: Option<&[f64]>,
     edges: &[f64],
 ) -> Vec<f64> {
-    let Some((&last_edge, inner_edges)) = edges.split_last() else {
+    let Some((&last_edge, lower_edges)) = edges.split_last() else {
         return Vec::new();
     };
+    let Some((&first_edge, interior)) = lower_edges.split_first() else {
+        return Vec::new();
+    };
+    // For ordered data, one search per edge can cost less than one per sample.
+    if weights.is_none()
+        && edges.iter().all(|edge| edge.is_finite())
+        && !data.is_sorted_by_key(|v| v.to_f64())
+        && !data.is_sorted_by_key(|v| -v.to_f64())
+    {
+        let mut counts = vec![0_u64; lower_edges.len()];
+        for x in data.iter().map(|v| v.to_f64()) {
+            if x >= first_edge && x <= last_edge {
+                counts[interior.partition_point(|&edge| edge <= x)] += 1;
+            }
+        }
+        return counts.into_iter().map(|n| n as f64).collect();
+    }
+
+    // Keep numpy's sum order for weights. A NaN can leave the edges out of order.
     let mut order: Vec<(f64, f64)> = data
         .iter()
         .enumerate()
@@ -76,9 +93,17 @@ pub(super) fn by_edges<T: BinSample>(
         cumulative.push(running);
     }
     let boundary = |edge: f64, inclusive: bool| {
+        if edge.is_nan() {
+            // numpy sorts NaN after all numbers and includes it at the last edge.
+            return if inclusive {
+                order.len()
+            } else {
+                order.partition_point(|&(v, _)| !v.is_nan())
+            };
+        }
         order.partition_point(|&(v, _)| if inclusive { v <= edge } else { v < edge })
     };
-    let positions: Vec<f64> = inner_edges
+    let positions: Vec<f64> = lower_edges
         .iter()
         .map(|&edge| cumulative[boundary(edge, false)])
         .chain(std::iter::once(cumulative[boundary(last_edge, true)]))
@@ -123,6 +148,48 @@ mod tests {
         assert_eq!(counts, vec![2.0, 0.0, 3.0]);
         assert_eq!(by_edges(&[1.0], None, &[5.0]), Vec::<f64>::new());
         assert_eq!(by_edges(&[1.0], None, &[]), Vec::<f64>::new());
+    }
+
+    #[test]
+    fn nan_edges_sort_after_numbers() {
+        let values = [0.0, 0.5, 1.0, 1.5, 2.0, f64::NAN];
+        let bins = by_edges(&values, None, &[0.0, 1.0, f64::NAN]);
+        assert_eq!(bins, [2.0, 4.0]);
+        let bins = by_edges(&values, None, &[0.0, f64::NAN, f64::NAN]);
+        assert_eq!(bins, [5.0, 1.0]);
+    }
+
+    #[test]
+    fn repeated_edges_assign_ties_to_the_rightmost_bin() {
+        let edges = [0.0, 0.0, 1.0, 1.0, 3.0, 3.0];
+        let data = [1.0, -0.0, 3.0, 0.5, 1.0, 3.0, 0.0, 2.0];
+        let counts = by_edges(&data, None, &edges);
+        assert_eq!(counts, [0.0, 3.0, 0.0, 3.0, 2.0]);
+        assert_eq!(by_edges(&data, None, &[1.0, 1.0]), [2.0]);
+        let d = density(&counts, &edges);
+        assert!(d[0].is_nan() && d[2].is_nan());
+        assert_eq!([d[1], d[3], d[4]], [0.375, 0.1875, f64::INFINITY]);
+    }
+
+    #[test]
+    fn infinite_samples_need_infinite_outer_edges() {
+        let data = [f64::NEG_INFINITY, -1.0, 0.0, 1.0, f64::INFINITY, f64::NAN];
+        assert_eq!(by_edges(&data, None, &[-1.0, 0.0, 1.0]), [1.0, 2.0]);
+        let edges = [f64::NEG_INFINITY, 0.0, f64::INFINITY];
+        assert_eq!(by_edges(&data, None, &edges), [2.0, 3.0]);
+    }
+
+    #[test]
+    fn integer_samples_on_many_unequal_edges() {
+        let mut data: Vec<_> = (0..=1024).map(|i| i * i).collect();
+        let edges: Vec<_> = data.iter().copied().map(f64::from).collect();
+        let mut expected = vec![1.0; 1024];
+        expected[1023] = 2.0;
+        assert_eq!(by_edges(&data, None, &edges), expected);
+        data.reverse();
+        assert_eq!(by_edges(&data, None, &edges), expected);
+        data.swap(0, 512);
+        assert_eq!(by_edges(&data, None, &edges), expected);
     }
 
     #[test]

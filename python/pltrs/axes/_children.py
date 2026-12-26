@@ -49,8 +49,13 @@ class ChildrenMixin:
 
     @property
     def lines(self):
-        return ArtistList._of("lines", lambda: _handles.wrap_all(
-            _axes.get_lines(self._native), Line2D, self._figure))
+        return ArtistList._of(
+            "lines",
+            lambda: _handles.wrap_all(
+                _axes.get_lines(self._native), Line2D, self._figure),
+            count=lambda: _axes.line_count(self._native),
+            item=lambda i: _handles.wrap(
+                _axes.line_at(self._native, i), Line2D, self._figure))
 
     @property
     def patches(self):

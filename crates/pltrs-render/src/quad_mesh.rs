@@ -72,7 +72,7 @@ impl QuadMesh<'_> {
 
     /// Number of cells.
     pub(crate) fn cell_count(&self) -> usize {
-        let stride = self.columns + 1;
+        let stride = self.columns.saturating_add(1);
         let rows = (self.coordinates.len() / stride).saturating_sub(1);
         rows * self.columns
     }
@@ -177,6 +177,11 @@ mod tests {
             ..mesh
         };
         assert_eq!(empty.cell_paths(), Vec::<Path>::new());
+        let oversized = QuadMesh {
+            columns: usize::MAX,
+            ..mesh
+        };
+        assert_eq!(oversized.cell_count(), 0);
         let owned = QuadMeshData {
             columns: 2,
             coordinates: coordinates.clone(),

@@ -1,6 +1,5 @@
 //! Gaussian kernel density estimation (`matplotlib.mlab.GaussianKDE`).
 
-use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use super::StatsError;
@@ -140,31 +139,42 @@ impl GaussianKde {
         if dim == 1 {
             return Ok(self.evaluate_1d(points.row(0)));
         }
-        let kernel = |sample: usize, point: usize| {
-            let diff = |r: usize| self.dataset[(r, sample)] - points[(r, point)];
-            let energy = (0..dim).fold(0.0, |acc, r| {
-                let t = (0..dim).fold(0.0, |s, c| s + self.inv_cov[(r, c)] * diff(c));
-                acc + diff(r) * t
-            }) / 2.0;
-            (-energy).exp()
+        // Each step runs over all the samples, as matplotlib's arrays do.
+        let mut diffs = vec![vec![0.0; n]; dim];
+        let mut scaled = vec![0.0; n];
+        let mut kernels = vec![0.0; n];
+        let mut density = |point: usize| {
+            for (r, diff) in diffs.iter_mut().enumerate() {
+                let at = points[(r, point)];
+                for (d, sample) in diff.iter_mut().zip(self.dataset.row(r)) {
+                    *d = sample - at;
+                }
+            }
+            kernels.fill(0.0);
+            for (r, diff) in diffs.iter().enumerate() {
+                scaled.fill(0.0);
+                for (inv, diff) in self.inv_cov.row(r).iter().zip(&diffs) {
+                    for (t, d) in scaled.iter_mut().zip(diff) {
+                        *t += inv * d;
+                    }
+                }
+                for ((energy, d), t) in kernels.iter_mut().zip(diff).zip(&scaled) {
+                    *energy += d * t;
+                }
+            }
+            for k in &mut kernels {
+                *k = (-(*k / 2.0)).exp();
+            }
+            // matplotlib loops over whichever of samples and points is
+            // fewer, which fixes the summation order.
+            let sum = if m >= n {
+                kernels.iter().fold(0.0, |acc, k| acc + k)
+            } else {
+                pairwise_sum(&kernels)
+            };
+            sum / self.norm_factor
         };
-        let repeated = repeated_samples(&self.dataset, m);
-        let mut values = Vec::new();
-        let mut kernels = Vec::new();
-        Ok((0..m)
-            .map(|j| {
-                let sum = if let Some((columns, order)) = &repeated {
-                    values.clear();
-                    values.extend(columns.iter().map(|&i| kernel(i, j)));
-                    // A count times a kernel can round differently from repeated additions.
-                    let ordered = order.iter().map(|&i| values[usize::from(i)]);
-                    sum_kernels(ordered, m, &mut kernels)
-                } else {
-                    sum_kernels((0..n).map(|i| kernel(i, j)), m, &mut kernels)
-                };
-                sum / self.norm_factor
-            })
-            .collect())
+        Ok((0..m).map(&mut density).collect())
     }
 
     /// [`Self::evaluate_grid`] of a one-dimensional estimate: the same
@@ -197,55 +207,6 @@ impl GaussianKde {
                 })
                 .collect()
         }
-    }
-}
-
-// Bound the number of keys on continuous data and keep the kernel values within 32 KiB.
-const MAX_INDEXED_KERNELS: usize = 4096;
-
-/// The first column for each distinct sample and its slot for every input column.
-fn repeated_samples(dataset: &Grid<f64>, points: usize) -> Option<(Vec<usize>, Vec<u16>)> {
-    let n = dataset.cols();
-    // On small grids the index costs more than the kernels it saves.
-    if points.min(n) < 16 {
-        return None;
-    }
-    // Each kernel must have at least four uses on average.
-    let limit = (n / 4).min(MAX_INDEXED_KERNELS);
-    let mut seen = HashMap::new();
-    let mut key = Vec::with_capacity(dataset.rows());
-    let mut columns = Vec::new();
-    let mut order = Vec::with_capacity(limit);
-    for i in 0..n {
-        key.clear();
-        key.extend(dataset.iter_rows().map(|row| row[i].to_bits()));
-        if let Some(&slot) = seen.get(&key) {
-            order.push(slot);
-        } else {
-            if columns.len() == limit {
-                return None;
-            }
-            let slot = u16::try_from(columns.len()).ok()?;
-            seen.insert(key.clone(), slot);
-            order.push(slot);
-            columns.push(i);
-        }
-    }
-    Some((columns, order))
-}
-
-/// matplotlib chooses the summation order from the original sample count.
-fn sum_kernels(
-    kernels: impl ExactSizeIterator<Item = f64>,
-    points: usize,
-    scratch: &mut Vec<f64>,
-) -> f64 {
-    if points >= kernels.len() {
-        kernels.fold(0.0, |acc, k| acc + k)
-    } else {
-        scratch.clear();
-        scratch.extend(kernels);
-        pairwise_sum(scratch)
     }
 }
 
@@ -366,51 +327,32 @@ mod tests {
     }
 
     #[test]
-    fn repeated_columns_keep_the_original_summation_order() {
-        let n = 257;
-        let data = Grid::from_fn(2, n, |r, i| (i % [3, 5][r]) as f64);
-        let kde = GaussianKde::from_grid(data, BandwidthMethod::Scott).unwrap();
+    fn several_dimensions_sum_the_kernels_of_the_samples_in_order() {
+        let samples = Grid::from_fn(2, 200, |r, i| ((i * 37 + r * i * i) % 101) as f64 / 7.0);
+        let kde = GaussianKde::from_grid(samples.clone(), BandwidthMethod::Scott).unwrap();
         let inv = kde.inv_cov();
-        // Even the shorter grid has more points than distinct samples.
-        for m in [17, n, n + 1] {
-            let points = Grid::from_fn(2, m, |r, j| (j + r) as f64 / m as f64);
-            let density = kde.evaluate_grid(&points).unwrap();
-            for (j, value) in density.into_iter().enumerate() {
-                let kernels: Vec<_> = (0..n)
-                    .map(|i| {
-                        let x = kde.dataset[(0, i)] - points[(0, j)];
-                        let y = kde.dataset[(1, i)] - points[(1, j)];
-                        let dx = inv[(0, 0)] * x + inv[(0, 1)] * y;
-                        let dy = inv[(1, 0)] * x + inv[(1, 1)] * y;
-                        (-(x * dx + y * dy) / 2.0).exp()
-                    })
-                    .collect();
-                let sum = if m < n {
-                    pairwise_sum(&kernels)
-                } else {
-                    kernels.iter().fold(0.0, |acc, k| acc + k)
-                };
-                assert_eq!(value, sum / kde.norm_factor());
-            }
+        // Fewer points than samples (pairwise sums) and more (in order).
+        for m in [3, 201] {
+            let points = Grid::from_fn(2, m, |r, j| (j * 5 % 17 + r) as f64);
+            let expected: Vec<f64> = (0..m)
+                .map(|j| {
+                    let kernels: Vec<f64> = (0..200)
+                        .map(|i| {
+                            let [x, y] = [0, 1].map(|r| samples[(r, i)] - points[(r, j)]);
+                            let along = |r| inv[(r, 0)] * x + inv[(r, 1)] * y;
+                            let energy = x * along(0) + y * along(1);
+                            (-(energy / 2.0)).exp()
+                        })
+                        .collect();
+                    let sum = if m >= 200 {
+                        kernels.iter().fold(0.0, |acc, k| acc + k)
+                    } else {
+                        pairwise_sum(&kernels)
+                    };
+                    sum / kde.norm_factor()
+                })
+                .collect();
+            assert_eq!(kde.evaluate_grid(&points).unwrap(), expected);
         }
-    }
-
-    #[test]
-    fn continuous_samples_need_no_index() {
-        let data = Grid::from_fn(2, 128, |r, i| {
-            let x = i as f64 / 128.0;
-            if r == 0 { x } else { x * x }
-        });
-        assert!(repeated_samples(&data, 64).is_none());
-    }
-
-    #[test]
-    fn a_late_distinct_sample_can_exceed_the_index_limit() {
-        let n = 8 * MAX_INDEXED_KERNELS;
-        let mut data = Grid::from_fn(2, n, |r, i| (i % MAX_INDEXED_KERNELS / (r + 1)) as f64);
-        let (columns, order) = repeated_samples(&data, 16).unwrap();
-        assert_eq!(columns[usize::from(order[n - 1])], MAX_INDEXED_KERNELS - 1);
-        data[(1, n - 1)] = -1.0;
-        assert!(repeated_samples(&data, 16).is_none());
     }
 }

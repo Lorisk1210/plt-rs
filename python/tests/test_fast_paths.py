@@ -17,7 +17,7 @@ import pytest
 
 import pltrs
 import pltrs.pyplot as plt
-from pltrs import projections, tri
+from pltrs import cbook, projections, tri
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
@@ -138,6 +138,30 @@ def test_prints_tell_the_draw_event_listeners_there_are():
     fig.canvas.mpl_disconnect(cid)
     fig.savefig(io.BytesIO(), format="png")
     assert calls == ["draw_event", "draw_event"]
+
+
+def test_histogram_with_numeric_lists_and_tuples(axes):
+    _, ax = axes
+    counts, edges, _ = ax.hist([0, 0.5, 1, 1.5, np.nan, 2], bins=[0, 1, 2],
+                               weights=(1, 2, 4, 8, 16, 32))
+    np.testing.assert_array_equal(counts, [3, 44])
+    np.testing.assert_array_equal(edges, [0, 1, 2])
+
+
+def test_reshape_keeps_large_integers_exact():
+    values = (2**53, 2**53 + 1)
+    column, = cbook._reshape_2D(values, "x")
+    assert column.dtype == np.asarray(values).dtype
+    assert column.tolist() == list(values)
+
+
+def test_reshape_keeps_iterable_numbers_in_separate_datasets():
+    class IterableFloat(float):
+        def __iter__(self):
+            yield float(self)
+
+    data = cbook._reshape_2D([1.0, 2.0, IterableFloat(3.0)], "x")
+    np.testing.assert_array_equal(data, [[1.0], [2.0], [3.0]])
 
 
 @pytest.mark.skipif(int(np.__version__.split(".")[0]) < 2,

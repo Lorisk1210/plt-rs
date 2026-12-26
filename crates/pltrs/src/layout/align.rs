@@ -5,11 +5,10 @@
 //! starting on the same row clear the decorations of the whole row. Either
 //! way they line up.
 
-use std::ops::Range;
-
 use crate::artist::{ArtistHandle, ArtistId};
 use crate::axes::{Axes, AxesState, Grouper};
 use crate::figure::Figure;
+use crate::spines::SpineSide;
 use crate::ticker::AxisName;
 
 /// What a figure lines up across its subplots (the keys of matplotlib's
@@ -30,6 +29,22 @@ impl Aligned {
             Self::Labels(AxisName::Y) => 1,
             Self::Titles => 2,
         }
+    }
+
+    /// The side and grid line where the title or label sits.
+    fn edge(self, axes: &AxesState) -> Option<(SpineSide, usize)> {
+        let spec = axes.subplot_spec.as_ref()?;
+        let side = match self {
+            Self::Titles => SpineSide::Top,
+            Self::Labels(name) => axes.axis(name).label.side,
+        };
+        let line = match side {
+            SpineSide::Top => spec.rows().start,
+            SpineSide::Bottom => spec.rows().end,
+            SpineSide::Left => spec.cols().start,
+            SpineSide::Right => spec.cols().end,
+        };
+        Some((side, line))
     }
 }
 
@@ -97,7 +112,7 @@ impl Figure {
     /// # Ok::<(), pltrs::gridspec::GridSpecError>(())
     /// ```
     pub fn align_xlabels(&self, axes: Option<&[Axes]>) -> &Self {
-        self.align(AxisName::X, axes)
+        self.align(Aligned::Labels(AxisName::X), axes)
     }
 
     /// Aligns the y labels of subplots whose labels are on the same side
@@ -105,7 +120,7 @@ impl Figure {
     /// (right labels), for every later draw (matplotlib's
     /// `align_ylabels`). Axes outside grids are left alone.
     pub fn align_ylabels(&self, axes: Option<&[Axes]>) -> &Self {
-        self.align(AxisName::Y, axes)
+        self.align(Aligned::Labels(AxisName::Y), axes)
     }
 
     /// Aligns the titles of subplots that start on the same grid row, for
@@ -128,28 +143,7 @@ impl Figure {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn align_titles(&self, axes: Option<&[Axes]>) -> &Self {
-        let ids = self.axes_ids(axes);
-        let frame = self.raw().id();
-        let mut state = self.raw().figure_state().borrow_mut();
-        let rows: Vec<(ArtistId, usize)> = ids
-            .into_iter()
-            .filter_map(|id| {
-                let spec = state.store.get_as::<AxesState>(id)?.subplot_spec.as_ref()?;
-                Some((id, spec.rows().start))
-            })
-            .collect();
-        for (id, row) in &rows {
-            for (other, other_row) in &rows {
-                if row == other_row {
-                    state
-                        .layout
-                        .label_groups
-                        .join(frame, Aligned::Titles, *id, *other);
-                }
-            }
-        }
-        state.stale = true;
-        self
+        self.align(Aligned::Titles, axes)
     }
 
     /// Aligns the `aligned` texts of `a` and `b`, and of every axes
@@ -197,41 +191,35 @@ impl Figure {
     fn axes_ids(&self, axes: Option<&[Axes]>) -> Vec<ArtistId> {
         match axes {
             Some(axes) => axes.iter().map(ArtistHandle::id).collect(),
-            None => self.axes().iter().map(ArtistHandle::id).collect(),
+            None => self.scoped::<AxesState>(),
         }
     }
 
-    fn align(&self, name: AxisName, axes: Option<&[Axes]>) -> &Self {
+    fn align(&self, aligned: Aligned, axes: Option<&[Axes]>) -> &Self {
         let ids = self.axes_ids(axes);
         let frame = self.raw().id();
         let mut state = self.raw().figure_state().borrow_mut();
-        let placed: Vec<(ArtistId, bool, Range<usize>)> = ids
-            .into_iter()
-            .filter_map(|id| {
-                let axes = state.store.get_as::<AxesState>(id)?;
-                let spec = axes.subplot_spec.as_ref()?;
-                let high = axes.axis(name).label.side.is_high();
-                let span = match name {
-                    AxisName::X => spec.rows(),
-                    AxisName::Y => spec.cols(),
-                };
-                Some((id, high, span))
-            })
-            .collect();
-        for (id, high, span) in &placed {
-            for (other, other_high, other_span) in &placed {
-                // Top and left labels align on the first row or column
-                // of their span, bottom and right ones on the last.
-                let aligned = match (name, high) {
-                    (AxisName::X, true) | (AxisName::Y, false) => span.start == other_span.start,
-                    (AxisName::X, false) | (AxisName::Y, true) => span.end == other_span.end,
-                };
-                if high == other_high && aligned {
-                    state
-                        .layout
-                        .label_groups
-                        .join(frame, Aligned::Labels(name), *id, *other);
+        let mut placed = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(axes) = state.store.get_as::<AxesState>(id)
+                && let Some((side, line)) = aligned.edge(axes)
+            {
+                placed.push((id, side, line));
+            }
+        }
+
+        // The first axes on an edge joins the whole group in input order.
+        // A join also moves the group to the end. Keep the last move so
+        // later merges preserve the order of interleaved groups.
+        let groups = &mut state.layout.label_groups;
+        for (i, &(id, side, line)) in placed.iter().enumerate() {
+            let on_edge = |&(_, other_side, other_line)| side == other_side && line == other_line;
+            if !placed[..i].iter().any(on_edge) {
+                for &(other, ..) in placed[i..].iter().filter(|item| on_edge(item)) {
+                    groups.join(frame, aligned, id, other);
                 }
+            } else if !placed[i + 1..].iter().any(on_edge) {
+                groups.join(frame, aligned, id, id);
             }
         }
         state.stale = true;
@@ -243,6 +231,7 @@ impl Figure {
 mod tests {
     use super::*;
     use crate::artist::LayoutContext;
+    use crate::figure::SubfigureOptions;
     use crate::layout::TightLayout;
     use pltrs_core::Bbox;
 
@@ -289,6 +278,68 @@ mod tests {
             sorted(layout.label_siblings(ids[0], AxisName::Y)),
             vec![ids[0], ids[2]]
         );
+    }
+
+    #[test]
+    fn interleaved_rows_keep_the_order_of_overlapping_groups() {
+        let fig = Figure::new();
+        let grid = fig.subplots(3, 2).unwrap();
+        let axes = grid.as_slice();
+        let select =
+            |indices: &[usize]| indices.iter().map(|&i| axes[i].clone()).collect::<Vec<_>>();
+        let titles = Aligned::Titles;
+        fig.join_aligned(titles, &axes[1], &axes[3]);
+        fig.align_titles(Some(&select(&[0, 2, 4, 3, 5, 1])));
+        assert_eq!(fig.aligned_with(titles, &axes[0]), select(&[1, 3, 0, 2]));
+
+        // The last axes in the input belongs to the first row. Its group
+        // follows the third row when a later join merges the two.
+        fig.join_aligned(titles, &axes[0], &axes[4]);
+        assert_eq!(
+            fig.aligned_with(titles, &axes[4]),
+            select(&[4, 5, 1, 3, 0, 2])
+        );
+    }
+
+    #[test]
+    fn a_spanning_subplot_aligns_on_the_side_of_each_label() {
+        let fig = Figure::new();
+        let wide = fig.add_subplot_span(3, 3, 1, 5).unwrap();
+        let upper = fig.add_subplot(3, 3, 3).unwrap();
+        let lower = fig.add_subplot(3, 3, 6).unwrap();
+        let below = fig.add_subplot(3, 3, 8).unwrap();
+        for ax in [&wide, &below] {
+            ax.yaxis().set_label_position(SpineSide::Right).unwrap();
+        }
+        below.xaxis().set_label_position(SpineSide::Top).unwrap();
+        fig.align_titles(None).align_labels(None);
+        assert_eq!(
+            fig.aligned_with(Aligned::Titles, &wide),
+            [wide.clone(), upper]
+        );
+        assert_eq!(
+            fig.aligned_with(Aligned::Labels(AxisName::X), &wide),
+            [wide.clone(), lower]
+        );
+        assert_eq!(
+            fig.aligned_with(Aligned::Labels(AxisName::Y), &wide),
+            [wide, below]
+        );
+    }
+
+    #[test]
+    fn a_subfigure_aligns_only_its_own_subplots() {
+        let fig = Figure::new();
+        let frames = fig.subfigures(1, 2, SubfigureOptions::default()).unwrap();
+        let left = &frames[(0, 0)];
+        let axes = left.subplots(1, 2).unwrap();
+        let other = frames[(0, 1)].subplot();
+        left.add_axes([0.0, 0.0, 0.1, 0.1]).unwrap();
+        let first = &axes[(0, 0)];
+        fig.align_titles(None);
+        left.align_titles(None);
+        assert_eq!(left.aligned_with(Aligned::Titles, first), axes.as_slice());
+        assert_eq!(fig.aligned_with(Aligned::Titles, &other).len(), 3);
     }
 
     /// A figure of two rows whose upper y label aligns with the wide tick

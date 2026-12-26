@@ -98,6 +98,20 @@ impl PdfState {
     /// The state a drawing call with `gc` and fill colour `fill` needs
     /// (`check_gc`), with clips tagged by `generation`.
     pub(super) fn from_gc(gc: &GraphicsContext, fill: Option<Rgba>, generation: u64) -> Self {
+        Self {
+            clip_rect: gc.clip_rect.map(|value| Clip { value, generation }),
+            clip_path: gc
+                .clip_path
+                .as_ref()
+                .filter(|clip| clip.path.vertices().iter().all(|p| p.is_finite()))
+                .cloned()
+                .map(|value| Clip { value, generation }),
+            ..Self::paint(gc, fill)
+        }
+    }
+
+    /// The paint properties for a drawing call that keeps the current clip.
+    pub(super) fn paint(gc: &GraphicsContext, fill: Option<Rgba>) -> Self {
         let rgb = gc.stroke_color();
         let effective_alphas = match (gc.alpha, fill) {
             (Some(alpha), _) => (alpha, alpha),
@@ -105,12 +119,8 @@ impl PdfState {
             (None, Some(face)) => (rgb.a, face.a),
         };
         Self {
-            clip_rect: gc.clip_rect.map(|value| Clip { value, generation }),
-            clip_path: gc
-                .clip_path
-                .clone()
-                .filter(|clip| clip.path.vertices().iter().all(|p| p.is_finite()))
-                .map(|value| Clip { value, generation }),
+            clip_rect: None,
+            clip_path: None,
             alpha: gc.alpha.unwrap_or(1.0),
             forced_alpha: gc.alpha.is_some(),
             effective_alphas,
@@ -267,6 +277,16 @@ impl StateStack {
             self.current.clip_rect.clone_from(&target.clip_rect);
             self.current.clip_path.clone_from(&target.clip_path);
         }
+        self.paint_delta(target, resources, cmds)
+    }
+
+    /// Append the paint changes after any clip operators.
+    pub(super) fn paint_delta(
+        &mut self,
+        target: &PdfState,
+        resources: &mut Resources,
+        mut cmds: Vec<Obj>,
+    ) -> Vec<Obj> {
         let s = &self.current;
         if s.alpha != target.alpha
             || s.forced_alpha != target.forced_alpha

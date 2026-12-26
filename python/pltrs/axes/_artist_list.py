@@ -44,7 +44,7 @@ class ArtistList(Sequence):
         """
         self._axes = axes
         self._prop_name = prop_name
-        self._count = self._item = None
+        self.__count = self.__item = None
 
         def type_check(artist):
             return ((not valid_types or isinstance(artist, valid_types)) and
@@ -64,16 +64,16 @@ class ArtistList(Sequence):
         sublist = cls.__new__(cls)
         sublist._prop_name = prop_name
         sublist._artists = artists
-        sublist._count = count
-        sublist._item = item
+        sublist.__count = count
+        sublist.__item = item
         return sublist
 
     def __repr__(self):
         return f'<Axes.ArtistList of {len(self)} {self._prop_name}>'
 
     def __len__(self):
-        if self._count is not None:
-            return self._count()
+        if self.__count is not None:
+            return self.__count()
         return len(self._artists())
 
     def __iter__(self):
@@ -82,9 +82,9 @@ class ArtistList(Sequence):
     def __getitem__(self, key):
         # A custom __index__ can change the Axes. Take the snapshot first
         # for such keys, and let list handle slices and oversized integers.
-        if (self._item is not None and type(key) is int
+        if (self.__item is not None and type(key) is int
                 and -sys.maxsize - 1 <= key <= sys.maxsize):
-            return self._item(key)
+            return self.__item(key)
         return self._artists()[key]
 
     def __add__(self, other):

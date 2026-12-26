@@ -128,6 +128,25 @@ def test_line_list_uses_list_index_rules():
     assert len(ax.lines) == 0
 
 
+def test_artist_list_leaves_selection_state_to_the_subclass():
+    _, ax = plt.subplots()
+    first, second = ax.plot([1, 2], [2, 1], [1, 2], [1, 2])
+
+    class SelectableLines(ax.ArtistList):
+        def __init__(self, ax):
+            super().__init__(ax, 'lines', valid_types=lines.Line2D)
+            self._count = 0
+
+        def select(self, index):
+            self._item = self[index]
+            self._count += 1
+
+    view = SelectableLines(ax)
+    view.select(0)
+    assert len(view) == 2 and view[-1] is second
+    assert view._count == 1 and view._item is first
+
+
 def test_figures_check_and_keep_what_matplotlib_does():
     fig = plt.figure()
     with pytest.raises(ValueError, match=r"figure size must be positive finite not \[nan"):

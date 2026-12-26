@@ -416,10 +416,9 @@ class FillsMixin:
 
     stackplot = _preprocess_data()(_make_axes_method(mstack.stackplot))
 
-    def _stackplot(axes, x, *args, labels=(), colors=None, baseline='zero',
+    def _stackplot(axes, x, y, *, labels=(), colors=None, baseline='zero',
                    **kwargs):
         """`.stackplot.stackplot`, which pltrs (Rust) stacks."""
-        y = np.vstack(args)
         labels = iter(labels)
         try:
             prepared = _prepared_stack(axes, x, y, colors, baseline, kwargs)
@@ -439,6 +438,7 @@ class FillsMixin:
             _axes_base.set_cycle_position(axes._native, "lines", position)
         collections = wrap_all(axes, natives, mcoll.FillBetweenPolyCollection)
         for collection in collections:
+            collection.t_direction = "x"
             style = next(style_gen)
             collection._made_with({**kwargs, **style})
             label = next(labels, None)

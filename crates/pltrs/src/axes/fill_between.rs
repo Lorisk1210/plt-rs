@@ -4,14 +4,13 @@
 use pltrs_core::{Path, Point};
 
 use super::broadcast::{broadcast, common_length};
-use super::children::DataUpdate;
 use super::{Axes, DataLimits, PlotError};
 use crate::artist::{Artist, ArtistHandle};
 use crate::collections::{
     Collection, CollectionArtist, CollectionKind, CollectionProps, CollectionSpec,
 };
 use crate::lines::{DrawStyle, StepWhere};
-use crate::numeric::{argsort, contiguous_regions};
+use crate::numeric::{contiguous_regions, interp};
 use crate::orientation::Orientation;
 use crate::units::AxisValues;
 
@@ -110,17 +109,11 @@ impl Axes {
         let geometry = FillGeometry::new(orientation, (options.step, options.interpolate), curves);
         let mut collection = geometry.collection(curves);
         props.apply(&mut collection);
-        let transform = collection
+        collection
             .base_mut()
             .transform
             .get_or_insert_with(|| self.trans_data());
-        // Only the directions that are data values extend the data limits
-        // (matplotlib's `_update_collection_limits`).
-        let update = DataUpdate {
-            update: transform.data_directions(self.id()),
-            ..DataUpdate::limits(geometry.filled)
-        };
-        Collection::from_raw(self.adopt_collection(collection, &update))
+        Collection::from_raw(self.adopt_measured_collection(collection))
     }
 }
 
@@ -390,8 +383,9 @@ impl Curves {
     fn crossing(&self, idx: usize) -> (f64, f64) {
         let before = idx.saturating_sub(1);
         let end = (idx + 1).min(self.t.len());
-        let valid =
-            |i: usize| self.t[i].is_finite() && self.f1[i].is_finite() && self.f2[i].is_finite();
+        // Only a masked difference selects the other endpoint. A
+        // missing coordinate still participates in the interpolation.
+        let valid = |i: usize| self.f1[i].is_finite() && self.f2[i].is_finite();
         if end - before == 2 {
             if !valid(idx) {
                 return (self.t[before], self.f1[before]);
@@ -407,40 +401,14 @@ impl Curves {
     }
 }
 
-/// numpy's `interp(x, xp[order], fp[order])` with `order = xp.argsort()`
-/// for the one or two points of a crossing.
-#[expect(
-    clippy::float_cmp,
-    reason = "numpy returns the sample itself when x hits it exactly"
-)]
+/// Sort the two samples of a crossing as a masked array would, with
+/// missing coordinates last. `NumPy` uses the last of two equal samples.
 fn interp_sorted(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
-    let (xs, fs): (Vec<f64>, Vec<f64>) = argsort(xp).into_iter().map(|i| (xp[i], fp[i])).unzip();
-    let (Some(&first), Some(&last)) = (xs.first(), xs.last()) else {
-        return f64::NAN;
-    };
-    if x.is_nan() {
-        return f64::NAN;
-    }
-    if x <= first {
-        return fs[0];
-    }
-    if x >= last {
-        return fs[fs.len() - 1];
-    }
-    let j = xs.partition_point(|&v| v <= x) - 1;
-    if xs[j] == x {
-        return fs[j];
-    }
-    let slope = (fs[j + 1] - fs[j]) / (xs[j + 1] - xs[j]);
-    let value = slope * (x - xs[j]) + fs[j];
-    if !value.is_nan() {
-        return value;
-    }
-    let other = slope * (x - xs[j + 1]) + fs[j + 1];
-    if other.is_nan() && fs[j] == fs[j + 1] {
-        fs[j]
-    } else {
-        other
+    match (xp, fp) {
+        ([a, b], [fa, fb]) if !a.is_finite() || (b.is_finite() && a > b) => {
+            interp(x, &[*b, *a], &[*fb, *fa], None)
+        }
+        _ => interp(x, xp, fp, None),
     }
 }
 
@@ -478,6 +446,32 @@ mod tests {
     }
 
     #[test]
+    fn fill_limits_follow_the_transform_before_data_coordinates() {
+        use crate::figure::Figure;
+        use crate::transforms::{Affine2D, Transform};
+
+        let ax = Figure::new().subplot();
+        let affine = Affine2D::scaling(1.25, 2.0).translate(3.0, 4.0);
+        let transform = Transform::Affine(affine).then(ax.trans_data());
+        let options = FillBetweenOptions {
+            props: CollectionProps::default().transform(transform),
+            ..FillBetweenOptions::default()
+        };
+        let fill = ax
+            .fill_between([1.0, 2.0], [3.0, 5.0], [0.0], options)
+            .unwrap();
+        let limits = ax.data_lim();
+        assert_eq!(limits.bbox.p0, Point::new(4.25, 4.0));
+        assert_eq!(limits.bbox.p1, Point::new(5.5, 14.0));
+        assert_eq!(
+            fill.fill_between_limits().unwrap().bbox.p0,
+            Point::new(1.0, 0.0)
+        );
+        ax.relim(false);
+        assert_eq!(ax.data_lim(), limits);
+    }
+
+    #[test]
     fn only_data_directions_extend_the_data_limits() {
         use crate::figure::Figure;
 
@@ -492,6 +486,29 @@ mod tests {
         let limits = ax.data_lim().bbox;
         assert_eq!((limits.x0(), limits.x1()), (1.0, 2.0), "the filled x");
         assert!(limits.y0().is_infinite(), "the heights are axes fractions");
+    }
+
+    #[test]
+    fn crossings_use_the_last_value_at_repeated_coordinates() {
+        let curves = Curves::new(
+            Orientation::Vertical,
+            &[0.0, 1.0, 1.0, 2.0],
+            &[1.0, 2.0, -3.0, -4.0],
+            &[0.0],
+            None,
+        )
+        .unwrap();
+        assert_eq!(curves.crossing(2), (1.0, -3.0));
+        let gap = Curves::new(
+            Orientation::Vertical,
+            &[0.0, 1.0, f64::NAN, 3.0],
+            &[1.0, 2.0, -3.0, -4.0],
+            &[0.0],
+            None,
+        )
+        .unwrap();
+        let (x, y) = gap.crossing(2);
+        assert!(x.is_nan() && y.is_nan());
     }
 
     #[test]

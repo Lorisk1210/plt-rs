@@ -13,7 +13,7 @@ use pltrs_render::RgbaImage;
 
 use super::any::{ImageSettings, default_settings};
 use super::artist::fit_axes_to;
-use super::make::{RenderedImage, autoscale_unset, mapping_copy};
+use super::make::{RenderedImage, mapping_copy};
 use super::pcolor_image::cell_colors;
 use super::resample::Resampling;
 use super::shared::{
@@ -510,7 +510,6 @@ impl NonUniformImage {
         let data = data.into().normalized();
         let (x, y) = centres(&data, x, y)?;
         self.raw.with_mut::<NonUniformImageArtist, _>(|image| {
-            autoscale_unset(image.mappable.get_mut(), &data);
             (image.data, image.x, image.y) = (data, x, y);
         });
         Ok(self)

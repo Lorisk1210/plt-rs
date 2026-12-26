@@ -42,8 +42,10 @@ datetime objects::
 Kept from matplotlib 3.11.2, under the Matplotlib License.
 """
 
+import sys as _sys
 from decimal import Decimal
 from numbers import Number
+from types import ModuleType as _ModuleType
 
 import numpy as np
 from numpy import ma
@@ -52,6 +54,7 @@ from . import cbook
 
 #: The number types `_is_natively_supported` answers for at once (pltrs).
 _PLAIN_NUMBERS = frozenset({float, int, bool, np.float64, np.int64})
+_PLAIN_SEQUENCES = frozenset({list, tuple, np.ndarray})
 
 
 class ConversionError(TypeError):
@@ -69,6 +72,16 @@ def _is_natively_supported(x):
         # and the abstract base class checks, as they would answer it.)
         return True
     if np.iterable(x):
+        # pandas builds a whole block of timestamps for the first item.
+        # Its datetime64 indexes and series cannot contain numbers.
+        # Check only classes that pandas already loaded. A lazy module
+        # can import pandas on the first attribute lookup.
+        pd = None if type(x) in _PLAIN_SEQUENCES else _sys.modules.get("pandas")
+        if (type(pd) is _ModuleType
+                and (type(x) is pd.__dict__.get("DatetimeIndex")
+                     or type(x) is pd.__dict__.get("Series"))
+                and isinstance(x.dtype, np.dtypes.DateTime64DType)):
+            return False if len(x) else None
         # Assume lists are homogeneous as other functions in unit system.
         for thisx in x:
             if thisx is ma.masked:
@@ -188,6 +201,10 @@ class Registry(dict):
                 return self[cls]
             except KeyError:
                 pass
+        # A float array has one scalar type, even when it starts with NaNs.
+        # A Registry subclass can also use the value to choose a converter.
+        if type(x) is np.ndarray and x.dtype.kind == "f" and type(self) is Registry:
+            return self.get_converter(x[0])
         try:  # If cache lookup fails, look up based on first element...
             first = cbook._safe_first_finite(x)
         except (TypeError, StopIteration):

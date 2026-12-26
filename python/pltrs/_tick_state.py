@@ -63,6 +63,48 @@ class ticked:
             raise AttributeError(self._name) from None
 
 
+class editable(ticked):
+    """Use a date helper's Python settings once the program can edit them.
+
+    A list or dictionary can change in place after its first read.
+    """
+
+    def __init__(self, *, mutable=False):
+        super().__init__()
+        self._mutable = mutable
+
+    def _expose(self, helper):
+        followed = helper.__dict__.get("_ticked_on")
+        if not followed or catching_up(helper) or helper._drawn_axis is not None:
+            return
+        from . import _tick_helpers
+        axis, helper_id = followed
+        # A copy of the helper keeps `_ticked_on`, but the axis does not use it.
+        entry = _tick_helpers._axis_registry(axis).get(helper_id)
+        if entry is None or entry[1] is not helper:
+            return
+        kind = "locator" if _tick_helpers._is_locator(helper) else "formatter"
+        # Shared axes can have separate native defaults for one Python helper.
+        defaults = {}
+        for peer in axis._get_shared_axis():
+            if peer.major is axis.major:
+                identity, token = _axis.helper(*peer._args(), kind, False)
+                defaults[identity] = (peer, token)
+        if helper_id in defaults:
+            catch_up(helper)
+            for peer, token in defaults.values():
+                _tick_helpers._install(peer, kind, False, helper, token)
+
+    def __get__(self, helper, owner=None):
+        if helper is not None and self._mutable:
+            self._expose(helper)
+        return super().__get__(helper, owner)
+
+    def __set__(self, helper, value):
+        self._expose(helper)
+        super().__set__(helper, value)
+
+
 def follow(helper, axis, helper_id):
     """Have *helper*, the object of the helper of identity *helper_id* that
     pltrs (Rust) ticks *axis* with natively, catch up with its ticks."""

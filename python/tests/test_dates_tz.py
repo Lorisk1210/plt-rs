@@ -228,12 +228,67 @@ def test_dateutil_offsets_without_names():
                            18262.958333333332, 18263.208333333332]
 
 
+@pytest.mark.parametrize("value", [
+    datetime.date.min,
+    datetime.datetime.max,
+    datetime.datetime(1969, 12, 31, 23, 59, 59, 999999),
+    datetime.datetime(2020, 10, 25, 2, 30, 0, 1, tzinfo=BERLIN, fold=0),
+    datetime.datetime(2020, 10, 25, 2, 30, 0, 1, tzinfo=BERLIN, fold=1),
+])
+def test_date2num_scalar_matches_array(value):
+    number = mdates.date2num(value)
+    assert type(number) is np.float64
+    assert number == mdates.date2num([value])[0]
+
+
+def test_date2num_scalar_locks_the_epoch_after_conversion():
+    mdates._reset_epoch_test_example()
+    try:
+        east = datetime.timezone(datetime.timedelta(hours=1))
+        with pytest.raises(OverflowError):
+            mdates.date2num(datetime.datetime.min.replace(tzinfo=east))
+        pltrs.rcParams["date.epoch"] = "2000-01-01T12:00:00"
+        assert mdates.date2num(datetime.date(2000, 1, 1)) == -0.5
+        with pytest.raises(RuntimeError):
+            mdates.set_epoch("1970-01-01")
+        pltrs.rcParams["date.epoch"] = "1970-01-01"
+        assert mdates.date2num(datetime.datetime(2000, 1, 1, 12)) == 0
+    finally:
+        mdates._reset_epoch_test_example()
+
+
 def test_date2num_reads_the_zone_of_the_first_date():
     with pytest.raises(AttributeError, match="no attribute 'astimezone'"):
         mdates.date2num([datetime.datetime(2020, 1, 1, tzinfo=UTC), datetime.date(2020, 1, 2)])
     assert mdates.date2num(np.array([], dtype=object)).dtype == object
     with pytest.raises(OverflowError, match="conversion factor"):
         mdates.date2num(np.array([1], dtype="datetime64[as]"))
+
+
+@pytest.mark.parametrize("convert, expected", [
+    (mdates.num2date, datetime.datetime(1970, 1, 2, 12, tzinfo=UTC)),
+    (mdates.num2timedelta, datetime.timedelta(days=1, hours=12)),
+])
+def test_masked_day_numbers(convert, expected):
+    days = np.ma.array([[1.5, 2], [3, 1.5]], mask=[[False, True], [True, False]])
+    assert convert(days) == [[expected, None], [None, expected]]
+    assert convert(np.ma.array(1.5, mask=True)) is None
+
+    # matplotlib converts even the masked values before it applies the mask.
+    with pytest.raises(ValueError, match="cannot convert float NaN to integer"):
+        convert(np.ma.array([np.nan], mask=True))
+
+
+def test_date2num_reads_a_masked_scalar_as_a_single_date():
+    day = np.ma.array(np.datetime64("1970-01-03"), mask=True)
+    assert mdates.date2num(day) == 2
+
+
+def test_timedelta_distinguishes_numpy_scalars_in_lists_and_arrays():
+    days = [np.float32(.125)]
+    with pytest.raises(TypeError, match="unsupported type for timedelta days"):
+        mdates.num2timedelta(days)
+    assert mdates.num2timedelta(np.array(days)) == [datetime.timedelta(hours=3)]
 
 
 def test_zones_refused():
@@ -304,6 +359,78 @@ def test_pandas_dates_plot_in_their_zone():
         mdates.date2num(pd.Series([index[0], pd.NaT]))
     for dates in (index, pd.Series(index), list(index.to_pydatetime())):
         assert _drawn(dates) == ("Europe/Berlin", "Europe/Berlin", BERLIN_HOURS)
+
+
+@pytest.mark.filterwarnings("error")
+def test_pandas_dates_drop_submicroseconds_only_with_a_time_zone():
+    pd = pytest.importorskip("pandas")
+    ns = np.array([-1001, -1, 999, 1001], dtype="datetime64[ns]")
+    naive = pd.DatetimeIndex(ns)
+    np.testing.assert_array_equal(mdates.date2num(naive), mdates.date2num(ns))
+    local = naive.tz_localize("UTC").tz_convert("Asia/Kolkata")
+    expected = mdates.date2num(np.array([-2, -1, 0, 1], dtype="datetime64[us]"))
+    for dates in (local, pd.Series(local)):
+        np.testing.assert_array_equal(mdates.date2num(dates), expected)
+
+
+def test_pandas_dates_keep_both_occurrences_of_a_repeated_hour():
+    pd = pytest.importorskip("pandas")
+    utc = pd.date_range("2020-10-25 00:30", periods=2, freq="h", tz="UTC")
+    local = utc.tz_convert("Europe/Berlin")
+    expected = mdates.date2num(utc.tz_localize(None))
+    for dates in (local, pd.Series(local)):
+        np.testing.assert_array_equal(mdates.date2num(dates), expected)
+        assert mdates.date2num(dates[:0]).dtype == object
+
+
+def test_pandas_dates_at_nanosecond_limits():
+    pd = pytest.importorskip("pandas")
+    index = pd.DatetimeIndex([pd.Timestamp.min, pd.Timestamp.max], tz="UTC")
+    np.testing.assert_array_equal(mdates.date2num(index), mdates.date2num(index.to_numpy()))
+
+
+def test_pandas_dates_call_custom_zone_even_in_a_zoneinfo_module():
+    pd = pytest.importorskip("pandas")
+
+    class CustomZone(datetime.tzinfo):
+        __module__ = "zoneinfo.custom"
+        blocked = False
+
+        def utcoffset(self, dt):
+            if self.blocked:
+                raise ValueError("outside calendar")
+            return datetime.timedelta(hours=3)
+
+        def dst(self, dt):
+            return datetime.timedelta(0)
+
+    zone = CustomZone()
+    index = pd.date_range("2020-01-01", periods=2, tz="UTC").tz_convert(zone)
+    zone.blocked = True
+    with pytest.raises(ValueError, match="outside calendar"):
+        mdates.date2num(index)
+
+
+@pytest.mark.parametrize("on_class", [False, True])
+def test_pandas_dates_use_the_given_to_numpy(monkeypatch, on_class):
+    pd = pytest.importorskip("pandas")
+    index = pd.date_range("1970-01-01", periods=3, tz="UTC")
+    values = index[1:].to_numpy()
+    for dates in (index, pd.Series(index)):
+        monkeypatch.setattr(type(dates) if on_class else dates, "to_numpy", lambda *args: values)
+        np.testing.assert_array_equal(mdates.date2num(dates), [1., 2.])
+
+
+def test_date2num_leaves_lazy_pandas_alone(monkeypatch):
+    import sys
+    import types
+
+    class LazyModule(types.ModuleType):
+        def __getattr__(self, name):
+            raise ImportError("pandas unavailable")
+
+    monkeypatch.setitem(sys.modules, "pandas", LazyModule("pandas"))
+    assert mdates.date2num([datetime.date(1970, 1, 1)])[0] == 0
 
 
 def test_axis_units_given_a_zone():

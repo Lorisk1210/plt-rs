@@ -169,6 +169,9 @@ impl FromPy<'_> for PyMarkEvery {
                 step: object.extract()?,
             }));
         }
+        if let Some(every) = array_markevery(object) {
+            return Ok(Self(every));
+        }
         let pair = object.type_name() == "tuple";
         let items: Vec<Bound<'_>> = object.extract().map_err(|_| invalid())?;
         // A pair is a start and a stride only as a tuple; a list of two
@@ -191,6 +194,34 @@ impl FromPy<'_> for PyMarkEvery {
             )));
         }
         Err(invalid())
+    }
+}
+
+/// Read a mask or indices in bulk. Subclasses can change iteration, and
+/// an empty mask counts as an empty list of indices. If an index does not
+/// fit in `i64`, let the item conversion raise Python's overflow error.
+fn array_markevery(object: &Bound<'_>) -> Option<MarkEvery> {
+    if !object.is_plain_ndarray() || object.getattr("ndim").ok()?.extract::<usize>().ok()? != 1 {
+        return None;
+    }
+    // A StringDType array can start with a boolean missing value.
+    // NdArray would then convert each string to its truth value.
+    let dtype = object.getattr("dtype").ok()?;
+    let kind: String = dtype.getattr("kind").ok()?.extract().ok()?;
+    if !matches!(kind.as_str(), "b" | "i" | "u") {
+        return None;
+    }
+    let first = object.try_iter().ok()?.next()?.ok()?;
+    if kind == "b" {
+        Some(MarkEvery::Mask(
+            object.extract::<NdArray<bool>>().ok()?.data,
+        ))
+    } else if is_integer(&first) {
+        Some(MarkEvery::Indices(
+            object.extract::<NdArray<i64>>().ok()?.data,
+        ))
+    } else {
+        None
     }
 }
 
@@ -235,16 +266,16 @@ fn is_integer(object: &Bound<'_>) -> bool {
     name == "int" || (name.starts_with("int") || name.starts_with("uint")) && name != "bool"
 }
 
-/// `markevery` back as matplotlib's values.
-fn markevery_object(py: Python<'_>, every: Option<MarkEvery>) -> PyResult<Bound<'_>> {
-    match every {
-        None => Ok(Bound::none(py)),
-        Some(MarkEvery::Every { start: 0, step }) => step.into_py(py),
-        Some(MarkEvery::Every { start, step }) => (start, step).into_py(py),
-        Some(MarkEvery::Distance { start, step }) => (start, step).into_py(py),
-        Some(MarkEvery::Indices(indices)) => indices.into_py(py),
-        Some(MarkEvery::Mask(mask)) => mask.into_py(py),
-        Some(MarkEvery::Slice { start, stop, step }) => (start, stop, step).into_py(py),
+impl IntoPy for PyMarkEvery {
+    fn into_py(self, py: Python<'_>) -> PyResult<Bound<'_>> {
+        match self.0 {
+            MarkEvery::Every { start: 0, step } => step.into_py(py),
+            MarkEvery::Every { start, step } => (start, step).into_py(py),
+            MarkEvery::Distance { start, step } => (start, step).into_py(py),
+            MarkEvery::Indices(indices) => indices.into_py(py),
+            MarkEvery::Mask(mask) => mask.into_py(py),
+            MarkEvery::Slice { start, stop, step } => (start, stop, step).into_py(py),
+        }
     }
 }
 
@@ -470,7 +501,13 @@ fn get_drawstyle(line: Line2D) -> PyResult<String> {
     Ok(line.drawstyle().to_string())
 }
 
-/// The property `name` of the line, as matplotlib's `get_<name>` returns
+/// A program can change the marker indices or mask in place. The binding
+/// must sync those changes before this getter reads the selection.
+fn get_markevery(line: Line2D) -> PyResult<Option<PyMarkEvery>> {
+    Ok(line.markevery().map(PyMarkEvery))
+}
+
+/// The style property `name` of the line, as matplotlib's `get_<name>` returns
 /// it: colours as given (`markeredgecolor` and `markerfacecolor`
 /// resolved as matplotlib resolves `"auto"`), styles by name.
 fn get(line: Line2D, name: String) -> PyResult<Owned> {
@@ -494,7 +531,6 @@ fn get(line: Line2D, name: String) -> PyResult<Owned> {
             "markerfacecoloralt" => line.markerfacecoloralt().into_py(py)?,
             "markeredgecolor_setting" => color_setting(line.markeredgecolor()).into_py(py)?,
             "markerfacecolor_setting" => color_setting(line.markerfacecolor()).into_py(py)?,
-            "markevery" => markevery_object(py, line.markevery())?,
             "antialiased" => line.antialiased().into_py(py)?,
             "pickradius" => line.pickradius().into_py(py)?,
             "solid_capstyle" => line.solid_capstyle().name().into_py(py)?,
@@ -633,6 +669,7 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("update", update)?;
     module.add("get", get)?;
     module.add("get_drawstyle", get_drawstyle)?;
+    module.add("get_markevery", get_markevery)?;
     module.add("get_path", get_path)?;
     module.add("get_interpolation_steps", get_interpolation_steps)?;
     module.add("set_interpolation_steps", set_interpolation_steps)?;

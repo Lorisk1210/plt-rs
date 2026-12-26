@@ -2898,6 +2898,10 @@ class Axis(DrawnWith, Artist):
         from . import category
         converter = self._given_converter
         kind = None if converter is not None else _axis.converter_kind(*self._args())
+        if kind == "dates" and self._native_converter is not None:
+            # The axis already has a date converter. Use it without making
+            # a Python object for each date to check its type.
+            return self._converted(self._native_converter, x)
         if converter is None and kind is None:
             converter = munits.registry.get_converter(x)
             if converter is None:
@@ -2909,9 +2913,12 @@ class Axis(DrawnWith, Artist):
                     # matplotlib has not asked yet, stays without one.
                     return self._converted(converter, x)
                 self._set_converter(converter)
-            elif (isinstance(converter, category.StrCategoryConverter)
-                  and self.units is None):
-                self._set_converter(converter)
+            elif isinstance(converter, category.StrCategoryConverter):
+                if self.units is None:
+                    self._set_converter(converter)
+            else:
+                # A conversion can select the date converter before update_units.
+                self._native_converter = converter
         if self.units is None and isinstance(self.get_converter(), category.StrCategoryConverter):
             # Category names convert with the categories `update_units`
             # gives the axis: matplotlib's converter, set without them,

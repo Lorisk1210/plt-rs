@@ -42,6 +42,7 @@ datetime objects::
 Kept from matplotlib 3.11.2, under the Matplotlib License.
 """
 
+import sys as _sys
 from decimal import Decimal
 from numbers import Number
 
@@ -69,6 +70,14 @@ def _is_natively_supported(x):
         # and the abstract base class checks, as they would answer it.)
         return True
     if np.iterable(x):
+        # pandas builds a whole block of timestamps for the first item.
+        # Its datetime64 indexes and series cannot contain numbers.
+        pd = _sys.modules.get("pandas")
+        if (pd is not None
+                and (type(x) is getattr(pd, "DatetimeIndex", None)
+                     or type(x) is getattr(pd, "Series", None))
+                and isinstance(x.dtype, np.dtypes.DateTime64DType)):
+            return False if len(x) else None
         # Assume lists are homogeneous as other functions in unit system.
         for thisx in x:
             if thisx is ma.masked:

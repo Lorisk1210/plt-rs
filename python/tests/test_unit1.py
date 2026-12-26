@@ -192,6 +192,47 @@ def test_bar_of_masked_dates_fails_as_matplotlib():
         fig.canvas.draw()
 
 
+def test_date_axis_uses_datetime64_without_an_object_array():
+    class Dates:
+        def to_numpy(self):
+            return np.array(["NaT", "1970-01-02T12:00"], dtype="datetime64[us]")
+
+        def __array__(self, dtype=None, copy=None):
+            raise AssertionError("Use the datetime64 array from to_numpy()")
+
+    _, ax = plt.subplots()
+    ax.xaxis.update_units([D0])
+    np.testing.assert_array_equal(ax.convert_xunits(Dates()), [np.nan, 1.5])
+
+
+def test_date_axis_converts_pandas_dates_and_keeps_numbers():
+    pd = pytest.importorskip("pandas")
+    _, ax = plt.subplots()
+    ax.xaxis.update_units([D0])
+    index = pd.DatetimeIndex([pd.NaT, "1970-01-02 12:00"])
+    for values in (index, pd.Series(index)):
+        np.testing.assert_array_equal(ax.convert_xunits(values), [np.nan, 1.5])
+        assert ax.convert_xunits(values[:0]).shape == (0,)
+    numbers = pd.Series([0., 1.5])
+    assert ax.convert_xunits(numbers) is numbers
+
+
+@pytest.mark.parametrize("setup", ["update_units", "convert_units"])
+def test_date_axis_keeps_its_converter_when_the_registry_changes(setup):
+    class Hours(mdates.DateConverter):
+        @staticmethod
+        def convert(value, unit, axis):
+            return 24 * mdates.date2num(value)
+
+    _, ax = plt.subplots()
+    values = np.array(["1970-01-02T12:00"], dtype="datetime64[us]")
+    getattr(ax.xaxis, setup)(values)
+    munits.registry[np.datetime64] = Hours()
+    ax.yaxis.update_units(values)
+    np.testing.assert_array_equal(ax.convert_xunits(values), [1.5])
+    np.testing.assert_array_equal(ax.convert_yunits(values), [36])
+
+
 def test_stairs_take_masked_data():
     edges = np.ma.masked_array([1.0, 2.0, 3.0], mask=[0, 1, 0])
     fig, ax = plt.subplots()

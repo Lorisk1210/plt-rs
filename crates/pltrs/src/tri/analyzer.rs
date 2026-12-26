@@ -55,26 +55,25 @@ impl<'a> TriAnalyzer<'a> {
             .map(|r| r.is_some_and(|r| r < min_circle_ratio))
             .collect();
         let mut mask: Vec<bool> = (0..ntri).map(|t| self.tri.is_masked(t)).collect();
-        let mut neighbors: Vec<[Option<usize>; 3]> = self.tri.neighbors().to_vec();
-        loop {
-            let added: Vec<usize> = (0..ntri)
-                .filter(|&t| !mask[t] && bad[t] && neighbors[t].contains(&None))
-                .collect();
-            if added.is_empty() {
-                return mask;
-            }
-            for &t in &added {
+        let neighbors = self.tri.neighbors();
+        let mut border = Vec::new();
+        for t in 0..ntri {
+            if bad[t] && neighbors[t].contains(&None) {
                 mask[t] = true;
-                neighbors[t] = [None; 3];
+                border.push(t);
             }
-            for row in &mut neighbors {
-                for n in row.iter_mut() {
-                    if n.is_some_and(|n| mask[n]) {
-                        *n = None;
-                    }
+        }
+        // Removing a triangle exposes only its neighbors. Mark each one
+        // when we add it so that two exposed edges cannot add it twice.
+        while let Some(t) = border.pop() {
+            for &n in neighbors[t].iter().flatten() {
+                if bad[n] && !mask[n] {
+                    mask[n] = true;
+                    border.push(n);
                 }
             }
         }
+        mask
     }
 }
 
@@ -126,5 +125,33 @@ mod tests {
         let analyzer = TriAnalyzer::new(&tri);
         assert_eq!(analyzer.circle_ratios(false), [None]);
         assert_eq!(analyzer.flat_tri_mask(0.5, false), [true]);
+    }
+
+    #[test]
+    fn flat_triangles_need_a_path_to_the_border() {
+        // Two flat triangles form a narrow rectangle. A good triangle
+        // shields each side until the mask opens the bottom edge.
+        let mut tri = Triangulation::new(
+            &[0.0, 1.0, 1.0, 0.0, 0.5, 1.001, 0.5, -0.001],
+            &[0.0, 0.0, 0.001, 0.001, -1.0, 0.0, 1.0, 0.0],
+            vec![
+                [0, 1, 2],
+                [0, 2, 3],
+                [1, 0, 4],
+                [2, 1, 5],
+                [3, 2, 6],
+                [0, 3, 7],
+            ],
+        )
+        .unwrap();
+        assert_eq!(TriAnalyzer::new(&tri).flat_tri_mask(0.01, true), [false; 6]);
+        tri.set_mask(Some(vec![false, false, true, false, false, false]))
+            .unwrap();
+        let analyzer = TriAnalyzer::new(&tri);
+        assert_eq!(
+            analyzer.flat_tri_mask(0.01, true),
+            [true, true, true, false, false, false]
+        );
+        assert_eq!(analyzer.flat_tri_mask(0.0, true), tri.mask().unwrap());
     }
 }

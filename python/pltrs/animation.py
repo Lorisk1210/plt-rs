@@ -1499,8 +1499,13 @@ class TimedAnimation(Animation):
         return True
 
 
-def _plain_animation_class(cls):
-    """Check the methods used to initialize a frame without calling descriptors."""
+def _plain_animation_class(cls, checked):
+    """Check that the set and the initial draw only call the default methods."""
+    if type(cls) is not type:
+        return False
+    if cls in checked:
+        return True
+
     from inspect import getattr_static
     from types import FunctionType
     from . import _mirrors
@@ -1508,15 +1513,21 @@ def _plain_animation_class(cls):
     module = vars(cls).get('__module__')
     if (not issubclass(cls, Artist) or type(module) is not str
             or not module.startswith(__package__ + '.')
-            or getattr_static(cls, '__getattribute__') is not object.__getattribute__):
+            or getattr_static(cls, '__getattribute__') is not object.__getattribute__
+            or getattr_static(cls, '__hash__') is not object.__hash__
+            or getattr_static(cls, '__eq__') is not object.__eq__):
         return False
     for name, original in _ANIMATION_METHODS.items():
         method = getattr_static(cls, name, None)
         # A mirror wrapper calls the original method on an ordinary artist.
         if type(method) is FunctionType and method.__globals__ is vars(_mirrors):
+            # Looking up mirrors kept apart calls id(), which runs audit hooks.
+            if _mirrors._apart:
+                return False
             method = getattr(method, '__wrapped__', None)
         if method is not original:
             return False
+    checked.add(cls)
     return True
 
 
@@ -1524,18 +1535,16 @@ _INIT_HOOKS = frozenset(_ANIMATION_METHODS).union(
     {'_callbacks', '_mirror', '_decoupled', '_no_figure'})
 
 
-def _plain_animation_artist(artist, fig, classes):
-    cls = type(artist)
-    if type(cls) is not type:
-        return False
-    if cls not in classes:
-        if not _plain_animation_class(cls):
-            return False
-        classes.add(cls)
+def _plain_animation_artist(artist, fig):
     state = vars(artist)
+    if type(state) is not dict:
+        return False
+    # A program can put keys with their own hash methods in the dictionary.
+    for key in state:
+        if type(key) is not str or key in _INIT_HOOKS:
+            return False
     given = state.get('_given_values', {})
-    return (state.get('_figure') is fig and _INIT_HOOKS.isdisjoint(state)
-            and type(given) is dict
+    return (state.get('_figure') is fig and type(given) is dict
             and type(given.get('visible', True)) is bool
             and type(given.get('animated', False)) is bool)
 
@@ -1546,15 +1555,23 @@ _DEFAULT_FRAME_SEQ = Animation.new_frame_seq
 def _fixed_frames(animation):
     """Whether frame iteration and figure lookups can skip repeated visits."""
     from inspect import getattr_static
+
+    if type(animation) is not ArtistAnimation:
+        return False
+    frames = getattr_static(animation, '_framedata', None)
+    if type(frames) is not list and type(frames) is not tuple:
+        return False
+    # With one artist per frame the checks usually cost more than they save.
+    if not any((type(f) is list or type(f) is tuple) and len(f) > 1 for f in frames):
+        return False
+
     from . import _artist_staleness
     from .figure import Figure
 
-    if (type(animation) is not ArtistAnimation
-            or getattr_static(animation, 'new_frame_seq', None) is not _DEFAULT_FRAME_SEQ):
-        return False
-    frames, fig = animation._framedata, animation._fig
-    return ((type(frames) is list or type(frames) is tuple)
-            and type(animation._blit) is bool and type(fig) is Figure
+    fig = getattr_static(animation, '_fig', None)
+    return (getattr_static(ArtistAnimation, '__getattribute__') is object.__getattribute__
+            and getattr_static(animation, 'new_frame_seq', None) is _DEFAULT_FRAME_SEQ
+            and type(getattr_static(animation, '_blit', None)) is bool and type(fig) is Figure
             and getattr_static(Figure, '__hash__') is object.__hash__
             and getattr_static(Figure, '__eq__') is object.__eq__
             and fig not in _artist_staleness._watched
@@ -1615,10 +1632,12 @@ class ArtistAnimation(TimedAnimation):
                 seen = None
             for artist in f:
                 if seen is not None:
-                    if id(artist) in seen:
+                    if not _plain_animation_class(type(artist), classes):
+                        seen = None
+                    elif artist in seen:
                         continue
-                    if _plain_animation_artist(artist, self._fig, classes):
-                        seen.add(id(artist))
+                    elif _plain_animation_artist(artist, self._fig):
+                        seen.add(artist)
                     else:
                         seen = None
                 artist.set_visible(False)
@@ -1627,7 +1646,8 @@ class ArtistAnimation(TimedAnimation):
                 if artist.get_figure() not in figs:
                     figs.add(artist.get_figure())
 
-        # Flush the needed figures
+        # A draw callback can remove artists and clear the frame list.
+        del seen
         for fig in figs:
             fig.canvas.draw_idle()
 

@@ -2064,13 +2064,18 @@ class FixedLocator(_NativeLocator):
 
             Because the values are fixed, *vmin* and *vmax* are not used.
         """
+        # Return a view of the original array. A round trip through native
+        # doubles can merge distinct integers and loses the array's dtype.
+        locs = self.locs
         if self.nbins is None:
-            return self._locs
-        # A subset of the locations, as matplotlib slices them.
-        ticks = super().tick_values(0.0, 0.0)
-        if self._locs.dtype.kind in "iu":
-            return ticks.astype(self._locs.dtype)
-        return ticks
+            return locs
+        step = max(int(np.ceil(len(locs) / self.nbins)), 1)
+        ticks = locs[::step]
+        for start in range(1, step):
+            candidate = locs[start::step]
+            if np.abs(candidate).min() < np.abs(ticks).min():
+                ticks = candidate
+        return self.raise_if_exceeds(ticks)
 
 
 class NullLocator(Locator):

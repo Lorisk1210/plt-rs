@@ -81,6 +81,8 @@ def _typed_locs(locator, locs, minor, view):
     if isinstance(locator, StrCategoryLocator) and not minor:
         values = list(locator._units.values())
         return values if np.array_equal(np.asarray(values, float), locs) else locs
+    if type(locator) is mticker.FixedLocator and not minor and locator.nbins is not None:
+        return locator()
     if (isinstance(locator, mticker.FixedLocator)
             and np.issubdtype(locator._locs.dtype, np.number)):
         given = locator._locs

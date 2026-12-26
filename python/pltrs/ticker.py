@@ -1684,14 +1684,8 @@ class PercentFormatter(_NativeFormatter):
 
     def __call__(self, x, pos=None):
         """Format the tick as a percentage with the appropriate scaling."""
-        self._axis_or_fail("get_view_interval")
-        if self._as_matplotlib(x):
-            return self._matplotlib_call(x, pos)
-        if not np.iterable(self._locs) or len(self._locs) == 0:
-            labels, _ = _ticker.format_ticks(
-                self._spec(), np.asarray([x], dtype=float), self._axis_info())
-            return labels[0]
-        return super().__call__(x, pos)
+        # A zoom can change the precision even when the tick stays in place.
+        return self._matplotlib_call(x, pos)
 
     def convert_to_pct(self, x):
         return 100.0 * (x / self.xmax)

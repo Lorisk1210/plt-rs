@@ -14,6 +14,12 @@ from ._native import figure as _figure
 from .axes import Axes
 
 
+def _current_axes(figure):
+    """Return the current Axes without creating a subplot."""
+    root = figure.get_figure(root=True)
+    return _handles.wrap(_figure.current_axes(root._native), Axes, root)
+
+
 class InteractionMixin:
     """
     The Axes observers, the current Axes and the hit test of `.Figure` and
@@ -45,11 +51,6 @@ class InteractionMixin:
         self._axes_changed()
         return a
 
-    def _current_axes(self):
-        """Return the current Axes without creating a subplot."""
-        root = self.get_figure(root=True)
-        return _handles.wrap(_figure.current_axes(root._native), Axes, root)
-
     def gca(self):
         """
         Get the current Axes.
@@ -60,7 +61,7 @@ class InteractionMixin:
         whether there is currently a Figure on the pyplot figure stack, check
         whether `.pyplot.get_fignums()` is empty.)
         """
-        ax = self._current_axes()
+        ax = _current_axes(self)
         return ax if ax is not None else self.add_subplot()
 
     def _axes_removed(self, ax):

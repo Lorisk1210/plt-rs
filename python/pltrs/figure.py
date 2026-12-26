@@ -37,7 +37,7 @@ from ._figure_images import FigureImagesMixin
 from ._figure_layout import FigureBaseLayout, FigureLayout
 from ._figure_mosaic import _MosaicMixin
 from ._figure_frame import FrameMixin
-from ._figure_interaction import InteractionMixin, RootFigureMixin
+from ._figure_interaction import InteractionMixin, RootFigureMixin, _current_axes
 from .layout_engine import (ConstrainedLayoutEngine, LayoutEngine,
                             PlaceHolderLayoutEngine, TightLayoutEngine)
 from .lines import Line2D
@@ -189,7 +189,7 @@ class FigureBase(FigureTrees, FigureText, FigureBaseLayout, _MosaicMixin,
         Historically, the only colorable artists were images; hence the name
         ``gci`` (get current image).
         """
-        ax = self._current_axes()
+        ax = _current_axes(self)
         if ax is not None:
             im = ax._gci()
             if im is not None:

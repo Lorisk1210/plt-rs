@@ -236,6 +236,22 @@ def test_gci_asks_the_current_axes_before_listing_the_others(monkeypatch):
     assert plt.gci() is image
 
 
+def test_gca_and_gci_ignore_a_figure_subclass_current_axes_helper():
+    from pltrs.figure import Figure
+
+    class PanelFigure(Figure):
+        def _current_axes(self):
+            return self.axes[0]
+
+    fig = plt.figure(FigureClass=PanelFigure)
+    fig.add_subplot(121)
+    plt.imshow([[1]])
+    right = fig.add_subplot(122)
+    image = plt.imshow([[2]])
+    assert plt.gca() is right
+    assert plt.gci() is image
+
+
 def test_gci_shares_the_current_axes_but_searches_each_subfigure_locally():
     fig = plt.figure()
     left, right = fig.subfigures(1, 2)

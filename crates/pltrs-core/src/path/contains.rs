@@ -6,20 +6,17 @@ use super::outline::{Contour, Outline, Stroke};
 use super::{Path, PathCode};
 use crate::{Affine2D, Point};
 
-/// The crossing-number test of `point_in_path_impl` (after Eric Haines):
-/// every sub-path is tested on its own and the results are OR-ed, so holes
-/// do not exclude points. A sub-path ended by a closure or by the end of
-/// the stream is implicitly closed; one ended by a move is not (its last
-/// edge back to the start is not tested), as in matplotlib. Points with a
-/// non-finite coordinate are never inside.
-fn crossings<I: VertexSource>(points: &[Point], path: &mut I) -> Vec<bool> {
-    let n = points.len();
-    let mut inside = vec![false; n];
-    let mut yflag0 = vec![false; n];
-    let mut subpath = vec![false; n];
-    let finite = |p: &Point| p.is_finite();
+/// The crossing-number test of `point_in_path_impl` (after Eric Haines).
+/// A point is inside if any sub-path contains it. A closure or the end of
+/// the stream closes the sub-path. A move leaves it open.
+/// Points with a non-finite coordinate are never inside.
+fn crossings<I: VertexSource>(points: &[Point], path: &mut I, vertices: usize) -> Vec<bool> {
+    let mut inside = vec![false; points.len()];
+    let mut subpath = vec![false; points.len()];
+    let mut by_y = Vec::new();
+    let mut edges = 0_usize;
     path.rewind();
-    let mut pending_move: Option<Point> = None;
+    let mut pending_move = None;
     loop {
         let start = match pending_move.take() {
             Some(p) => p,
@@ -29,16 +26,10 @@ fn crossings<I: VertexSource>(points: &[Point], path: &mut I) -> Vec<bool> {
                 Some(v) => v.point,
             },
         };
-        let (mut v0, mut v1) = (start, start);
-        for (i, p) in points.iter().enumerate() {
-            if p.y.is_finite() {
-                yflag0[i] = v0.y >= p.y;
-                subpath[i] = false;
-            }
-        }
+        let mut v0 = start;
         let mut stream_ended = false;
         loop {
-            let (next, subpath_ended) = match path.next() {
+            let (v1, close) = match path.next() {
                 None => {
                     stream_ended = true;
                     (start, true)
@@ -56,33 +47,79 @@ fn crossings<I: VertexSource>(points: &[Point], path: &mut I) -> Vec<bool> {
                 }
                 Some(v) => (v.point, false),
             };
-            for (i, p) in points.iter().enumerate().filter(|(_, p)| finite(p)) {
-                let yflag1 = v1.y >= p.y;
-                if yflag0[i] != yflag1 && crosses(v0, v1, *p, yflag1) {
-                    subpath[i] = !subpath[i];
-                }
-                yflag0[i] = yflag1;
+            // A scan costs less than a sort for short paths and small batches.
+            // Delay the sort so a first rectangle can finish the whole query.
+            edges += 1;
+            if edges == 8 && points.len() >= 32 && vertices >= 64 {
+                by_y = sorted_points(points);
+                // Reorder the flags for the edges we already tested.
+                // Keep the result in input order across all sub-paths.
+                subpath = by_y.iter().map(|&(i, _)| subpath[i]).collect();
             }
+            cross_edge(points, &by_y, &mut subpath, v0, v1);
             v0 = v1;
-            v1 = next;
-            if subpath_ended {
+            if close {
                 break;
             }
         }
         let mut all_inside = true;
-        for (i, p) in points.iter().enumerate().filter(|(_, p)| finite(p)) {
-            let yflag1 = v1.y >= p.y;
-            if yflag0[i] != yflag1 && crosses(v0, v1, *p, yflag1) {
-                subpath[i] = !subpath[i];
+        if by_y.is_empty() {
+            for ((p, hit), &flag) in points.iter().zip(&mut inside).zip(&subpath) {
+                *hit |= flag;
+                all_inside &= *hit || !p.is_finite();
             }
-            inside[i] |= subpath[i];
-            all_inside &= inside[i];
+        } else {
+            for (&(i, _), &flag) in by_y.iter().zip(&subpath) {
+                inside[i] |= flag;
+                all_inside &= inside[i];
+            }
         }
-        if all_inside || stream_ended {
+        if stream_ended || all_inside {
             break;
         }
+        subpath.fill(false);
     }
     inside
+}
+
+fn sorted_points(points: &[Point]) -> Vec<(usize, Point)> {
+    let mut by_y = Vec::with_capacity(points.len());
+    by_y.extend(
+        points
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, p)| p.is_finite()),
+    );
+    by_y.sort_unstable_by(|(_, a), (_, b)| a.y.total_cmp(&b.y));
+    by_y
+}
+
+fn cross_edge(
+    points: &[Point],
+    by_y: &[(usize, Point)],
+    subpath: &mut [bool],
+    v0: Point,
+    v1: Point,
+) {
+    if !by_y.is_empty() {
+        // Each endpoint is at or above a prefix of the sorted points.
+        // Only points between the two cuts can cross. Use >= for both
+        // cuts so equal heights, including signed zeros, stay together.
+        let a = by_y.partition_point(|(_, p)| v0.y >= p.y);
+        let b = by_y.partition_point(|(_, p)| v1.y >= p.y);
+        let range = a.min(b)..a.max(b);
+        for (&(_, p), flag) in by_y[range.clone()].iter().zip(&mut subpath[range]) {
+            *flag ^= crosses(v0, v1, p, a < b);
+        }
+        return;
+    }
+    for (&p, flag) in points.iter().zip(subpath) {
+        let yflag1 = v1.y >= p.y;
+        if (v0.y >= p.y) != yflag1 && p.is_finite() {
+            *flag ^= crosses(v0, v1, p, yflag1);
+        }
+    }
 }
 
 /// Whether the edge `v0 → v1` (straddling the horizontal through `t`)
@@ -110,9 +147,9 @@ impl Path {
     /// matplotlib's `Path.contains_points`.
     ///
     /// The path is transformed by `transform`, cleaned of non-finite
-    /// vertices and flattened; every sub-path is treated as closed and
-    /// tested on its own with the crossing-number rule, and the results are
-    /// OR-ed (holes do not exclude points). A non-zero `radius` first
+    /// vertices and flattened. A move leaves the preceding sub-path open.
+    /// A point is inside if any sub-path contains it by the crossing-number
+    /// rule (holes do not exclude points). A non-zero `radius` first
     /// offsets each sub-path by `radius / 2` with Agg's contour generator:
     /// like matplotlib, this grows counter-clockwise sub-paths and shrinks
     /// clockwise ones for positive radii. Paths with fewer than three
@@ -129,9 +166,13 @@ impl Path {
         let stream = self.containment_stream(transform.unwrap_or(&Affine2D::IDENTITY));
         if radius == 0.0 {
             let mut stream = stream;
-            crossings(points, &mut stream)
+            crossings(points, &mut stream, self.len())
         } else {
-            crossings(points, &mut Outline::new(stream, Contour::new(radius)))
+            crossings(
+                points,
+                &mut Outline::new(stream, Contour::new(radius)),
+                self.len(),
+            )
         }
     }
 
@@ -164,6 +205,7 @@ impl Path {
         crossings(
             &[point],
             &mut Outline::new(stream, Stroke::new(radius * 2.0)),
+            self.len(),
         )[0]
     }
 }
@@ -190,6 +232,66 @@ mod tests {
         assert!(
             !Path::polyline(vec![p(0.0, 0.0), p(1.0, 1.0)]).contains_point(p(0.5, 0.5), None, 0.0)
         );
+    }
+
+    #[test]
+    fn adjacent_edges_share_one_crossing_at_each_height() {
+        // A move leaves the vertical line open. Each upward edge includes
+        // its upper endpoint and excludes its lower endpoint.
+        let edge = Path::polyline((-40..=40).map(|i| p(2.0, f64::from(i))).collect());
+        let path = Path::compound([&edge, &Path::unit_rectangle()]);
+        let points = [
+            p(-1.0, 0.0),
+            p(-1.0, -0.0),
+            p(-1.0, -40.0),
+            p(-1.0, (-40.0_f64).next_up()),
+            p(-1.0, 40.0),
+            p(-1.0, 40.0_f64.next_up()),
+            p(3.0, -35.0),
+            p(-1.0, -35.0),
+            p(f64::NEG_INFINITY, 0.0),
+            p(1.0, f64::NAN),
+        ];
+        let expected = [
+            true, true, false, true, true, false, false, true, false, false,
+        ];
+        assert_eq!(
+            path.contains_points(&points.repeat(8), None, 0.0),
+            expected.repeat(8)
+        );
+    }
+
+    #[test]
+    fn stop_when_all_finite_points_are_inside() {
+        let square = Path::unit_rectangle();
+        let path = Path::compound([&square; 20]);
+        let mut stream = path.iter_vertices();
+        let points = [p(0.5, 0.5), p(f64::NAN, 0.5)].repeat(32);
+        assert_eq!(
+            crossings(&points, &mut stream, path.len()),
+            [true, false].repeat(32)
+        );
+        assert_eq!(stream.count(), path.len() - square.len());
+    }
+
+    #[test]
+    fn batch_matches_single_points_after_transform_and_offset() {
+        let zigzag = Path::polygon((0..80).map(|i| p(f64::from(i), f64::from(i % 2))));
+        let path = Path::compound([&Path::unit_circle(), &zigzag]);
+        let transform = Affine2D::scaling(0.5, -2.0).translate(1.0, 1.0);
+        let points: Vec<_> = (0..100)
+            .map(|i| p(f64::from(i) / 3.0, f64::from(i % 7) * 0.5 - 1.5))
+            .collect();
+        for radius in [0.0, -0.2, 0.2] {
+            let expected: Vec<_> = points
+                .iter()
+                .map(|&point| path.contains_point(point, Some(&transform), radius))
+                .collect();
+            assert_eq!(
+                path.contains_points(&points, Some(&transform), radius),
+                expected
+            );
+        }
     }
 
     #[test]

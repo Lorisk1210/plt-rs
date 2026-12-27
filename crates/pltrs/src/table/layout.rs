@@ -68,29 +68,6 @@ struct Sizes {
 }
 
 impl TableArtist {
-    /// Every cell where it is now: where the table places it
-    /// ([`place`](Self::place)) once the table placed its cells, and
-    /// until then where it was made, at the origin with its own size and
-    /// font size, as a cell of matplotlib's measured or drawn alone before
-    /// its table was (`Table._update_positions` runs when the table is
-    /// drawn or measured).
-    pub(crate) fn place_as_is(
-        &self,
-        layout: LayoutContext<'_>,
-        maps: &AxesMaps,
-    ) -> Result<Vec<PlacedCell>, TextDrawError> {
-        if self.positioned.get() {
-            return self.place(layout, maps);
-        }
-        Ok((self.cells.iter())
-            .map(|(_, cell)| PlacedCell {
-                bbox: Bbox::from_bounds(0.0, 0.0, cell.width.get(), cell.height.get()),
-                size: (cell.width.get(), cell.height.get()),
-                fontsize: cell.fontsize(),
-            })
-            .collect())
-    }
-
     /// Every cell with its place and font size for a table in the axes
     /// `maps` give.
     pub(crate) fn place(
@@ -173,8 +150,8 @@ impl TableArtist {
 
     /// Writes what placing the cells as `placed` set into them, as
     /// matplotlib's `_update_positions` does when the table is drawn or
-    /// measured: their sizes (fitted columns, a table stretched over its
-    /// box), and the font size the texts were fitted to, from which they
+    /// measured: their corners, their sizes (fitted columns, a table
+    /// stretched over its box), and the font size the texts were fitted to, from which they
     /// are fitted next (never growing back).
     pub(super) fn remember_placed(&self, placed: &[PlacedCell]) {
         for (((_, column), cell), placed) in self.cells.iter().zip(placed) {
@@ -184,6 +161,7 @@ impl TableArtist {
             if self.bbox.is_some() {
                 cell.height_fitted.set(true);
             }
+            cell.corner.set(placed.bbox.p0);
             cell.width.set(placed.size.0);
             cell.height.set(placed.size.1);
             if self.auto_fontsize {

@@ -4,6 +4,7 @@
 
 use pltrs_core::Point;
 
+use super::TableArtist;
 use super::handle::TableCell;
 use crate::artist::{Artist, ArtistBase, ArtistHandle};
 use crate::patches::{Patch, PatchArtist, PatchProps, Rectangle, RotationPoint};
@@ -70,22 +71,12 @@ impl TableCell {
         rectangle
     }
 
-    /// The corner where the table places the cell in the figure's current
-    /// layout, in the fractions of the table's axes (matplotlib's cell
-    /// `xy` once its table is drawn); `None` for a table in no axes or
-    /// one that cannot be placed.
+    /// The corner where the table placed the cell when it was last drawn or
+    /// measured, in the fractions of the table's axes (matplotlib's cell
+    /// `xy`), the origin before; `None` for a table in no axes.
     pub fn placed_corner(&self) -> Option<Point> {
-        self.placed_box().map(|bbox| bbox.p0)
-    }
-
-    /// The font size the table draws the cell's text at in the figure's
-    /// current layout: the cell's, shrunk until every text fits its cell
-    /// when the table sizes its fonts itself (matplotlib's
-    /// `_auto_set_font_size`, which gives every cell that size when the
-    /// table is drawn); `None` for a table in no axes or one that cannot be
-    /// placed.
-    pub fn placed_fontsize(&self) -> Option<f64> {
-        self.placed().map(|placed| placed.fontsize)
+        let in_axes = (self.table().raw()).with::<TableArtist, _>(|table| table.axes.is_some());
+        in_axes.then(|| self.read(|cell| cell.corner.get()))
     }
 
     /// Takes the look of `rectangle` (one [`TableCell::rectangle`] made):

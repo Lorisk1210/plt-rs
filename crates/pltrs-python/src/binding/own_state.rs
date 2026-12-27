@@ -226,7 +226,8 @@ impl Drop for Asker {
 #[derive(Debug)]
 struct Lists {
     /// A dict whose values are Python lists starting with a list handed
-    /// out and a copy of it as it was last taken.
+    /// out (or the attributes of a cycler) and a copy of it as it was last
+    /// taken.
     records: Owned,
     /// Called without arguments once a list no longer equals its copy.
     changed: Owned,
@@ -267,8 +268,9 @@ unsafe fn a_list_changed(lists: &Lists) -> Option<bool> {
     // when installed), iterated with CPython's cursor, whose values come
     // back borrowed; each is read as a list of at least two items
     // (`PyList_GetItem` gives NULL with an error set for anything else),
-    // which are compared with `==`: lists of numbers and strings, whose
-    // comparison runs no code of the program's and leaves the dict alone.
+    // which are compared with `==`, held meanwhile: the attributes of a
+    // cycler can compare in Python, where another thread may drop them.
+    // The cursor stays in bounds of a dict changed so.
     unsafe {
         while ffi::PyDict_Next(
             lists.records.as_ptr(),
@@ -284,7 +286,12 @@ unsafe fn a_list_changed(lists: &Lists) -> Option<bool> {
             if handed.is_null() || taken.is_null() {
                 return None;
             }
-            match ffi::PyObject_RichCompareBool(handed, taken, ffi::Py_EQ) {
+            ffi::Py_IncRef(handed);
+            ffi::Py_IncRef(taken);
+            let same = ffi::PyObject_RichCompareBool(handed, taken, ffi::Py_EQ);
+            ffi::Py_DecRef(handed);
+            ffi::Py_DecRef(taken);
+            match same {
                 1 => {}
                 0 => return Some(true),
                 _ => return None,

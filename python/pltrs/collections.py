@@ -2294,7 +2294,8 @@ class LineCollection(Collection):
         """
         segments = []
 
-        for path in self.get_paths():
+        # (Not a ``get_paths`` of the program's: matplotlib reads its paths.)
+        for path in Collection.get_paths(self):
             if (type(path) is Path and path.codes is None and len(path)
                     and "iter_segments" not in vars(path) and "cleaned" not in vars(path)
                     and not _program_classes.from_program(Path.iter_segments)
@@ -2451,13 +2452,15 @@ class EventCollection(LineCollection):
                             antialiaseds=antialiased, facecolors='none',
                             zorder=2, **kwargs)
         if np.ma.is_masked(given):
-            self._put_masked_events_last(positions)
+            _collections.set_segments(self._native, self._event_segments(positions))
         if self._program_setters:
             # matplotlib's line collection is made empty, then oriented and
             # placed.
             _program_classes.replay_setters(self, [
                 ("set_colors", (color,)), ("set_segments", ([],)),
                 ("set_orientation", (orientation,)), ("set_positions", (given,))])
+            if "set_positions" not in self._program_setters:
+                self._give_segments(positions)
         if color is not None and "set_colors" not in self._program_setters:
             # matplotlib's constructor sets the colours through
             # ``set_colors`` alone (replayed above for a class giving one).
@@ -2476,19 +2479,27 @@ class EventCollection(LineCollection):
             positions, self.get_lineoffset(), self.get_linelength())
         _collections.set_event_positions(self._native, placed)
         if np.ma.is_masked(positions):
-            self._put_masked_events_last(placed)
+            _collections.set_segments(self._native, self._event_segments(placed))
         _own_state.drop(self, "paths")
+        self._give_segments(placed)
 
-    def _put_masked_events_last(self, positions):
-        """Draw the events in the order of *positions*, which matplotlib
-        sorts with the masked ones last. pltrs (Rust) sorts them all."""
+    def _event_segments(self, positions):
+        """The segments of the events at *positions* in their order, which
+        matplotlib sorts with the masked ones last. pltrs (Rust) sorts them
+        all."""
         lineoffset, linelength = _collections.event_lines(self._native)
         along = 0 if self.is_horizontal() else 1
         segments = np.empty((len(positions), 2, 2))
         segments[:, :, along] = positions[:, None]
         segments[:, 0, 1 - along] = lineoffset + linelength / 2
         segments[:, 1, 1 - along] = lineoffset - linelength / 2
-        _collections.set_segments(self._native, segments)
+        return segments
+
+    def _give_segments(self, positions):
+        """Set the segments of the events at *positions* through a
+        ``set_segments`` of the program's, as matplotlib sets them."""
+        if takes_from_program(type(self), "set_segments"):
+            self.set_segments(self._event_segments(positions))
 
     def add_positions(self, position):
         """Add one or more events at the specified positions."""
@@ -2518,11 +2529,10 @@ class EventCollection(LineCollection):
         """
         # matplotlib flips each segment, failing on one of no vertices (a
         # position of NaN).
-        for segment in self._segments_to_check(1):
-            np.fliplr(segment)
+        segments = self._changed_segments(1, np.fliplr)
         _collections.set_event_orientation(
             self._native, 'vertical' if self.is_horizontal() else 'horizontal')
-        _own_state.drop(self, "paths")
+        self._take_segments(segments)
         self.stale = True
 
     def set_orientation(self, orientation):
@@ -2538,28 +2548,43 @@ class EventCollection(LineCollection):
         if is_horizontal != self.is_horizontal():
             self.switch_orientation()
 
-    def _segments_to_check(self, points):
+    def _changed_segments(self, points, change):
         """
-        The segments that stand for all of them in a change of the first
-        *points* vertices of every segment: matplotlib's change raises the
-        same on these, which pltrs (Rust) finds. A class of the program's
-        may compute its segments.
+        What matplotlib's change of the first *points* vertices of every
+        segment, *change*, gives for the segments that a class of the
+        program's returns from ``get_segments`` or takes in
+        ``set_segments``. None for any other class: pltrs (Rust) changes
+        its lines itself, and *change* gets only the segments that stand
+        for all of them, for what it raises.
         """
         if any(takes_from_program(type(self), name)
-               for name in ("get_segments", "get_paths")):
-            return self.get_segments()
-        return [np.asarray([vertex for vertex, _ in
-                            Path(*line).iter_segments(simplify=False)])
-                for line in _collections.event_lines_to_check(self._native, points)]
+               for name in ("get_segments", "set_segments")):
+            return [change(segment) for segment in self.get_segments()]
+        for line in _collections.event_lines_to_check(self._native, points):
+            change(np.asarray([vertex for vertex, _ in
+                               Path(*line).iter_segments(simplify=False)]))
+        return None
 
-    def _place_lines(self, lineoffset, linelength):
-        """Compute the ends of the event lines at *lineoffset* and of
-        *linelength*, as matplotlib does on each segment: failing as it does
-        on what is no number, or a segment of no two vertices."""
+    def _take_segments(self, segments):
+        """Set *segments* (`_changed_segments`) once pltrs (Rust) changed
+        its lines."""
+        _own_state.drop(self, "paths")
+        if segments is not None:
+            self.set_segments(segments)
+
+    def _placed_lines(self, lineoffset, linelength):
+        """`_changed_segments` with the ends of the event lines at
+        *lineoffset* and of *linelength*, as matplotlib computes them on each
+        segment: failing as it does on what is no number, or a segment of no
+        two vertices."""
         pos = 1 if self.is_horizontal() else 0
-        for segment in self._segments_to_check(2):
+
+        def place(segment):
             segment[0, pos] = lineoffset + linelength / 2.
             segment[1, pos] = lineoffset - linelength / 2.
+            return segment
+
+        return self._changed_segments(2, place)
 
     def get_linelength(self):
         """Return the length of the lines used to mark each event."""
@@ -2570,9 +2595,9 @@ class EventCollection(LineCollection):
         """Set the length of the lines used to mark each event."""
         if linelength == self.get_linelength():
             return
-        self._place_lines(self.get_lineoffset(), linelength)
+        segments = self._placed_lines(self.get_lineoffset(), linelength)
         _collections.set_event_lines(self._native, None, float(linelength))
-        _own_state.drop(self, "paths")
+        self._take_segments(segments)
         _values.remember(self, "linelength", linelength)
 
     def get_lineoffset(self):
@@ -2584,9 +2609,9 @@ class EventCollection(LineCollection):
         """Set the offset of the lines used to mark each event."""
         if lineoffset == self.get_lineoffset():
             return
-        self._place_lines(lineoffset, self.get_linelength())
+        segments = self._placed_lines(lineoffset, self.get_linelength())
         _collections.set_event_lines(self._native, float(lineoffset), None)
-        _own_state.drop(self, "paths")
+        self._take_segments(segments)
         _values.remember(self, "lineoffset", lineoffset)
 
     def get_linewidth(self):

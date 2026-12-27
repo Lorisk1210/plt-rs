@@ -1,6 +1,10 @@
 """The containers of an Axes among the handles of its legend."""
 
 import pltrs.pyplot as plt
+from pltrs.collections import LineCollection
+from pltrs.container import BarContainer, ErrorbarContainer
+from pltrs.lines import Line2D
+from pltrs.patches import Rectangle
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
@@ -61,3 +65,53 @@ def test_a_legend_compares_each_container_once():
         container.__class__ = Counted
     assert handles_are(ax, bars)
     assert len(reads) <= 2 * len(bars)
+
+
+def labels(ax):
+    return [text.get_text() for text in ax.legend().get_texts()]
+
+
+def test_a_legend_follows_the_list_of_containers():
+    _, ax = plt.subplots()
+    first = ax.bar(1, 2, label="first")
+    second = ax.errorbar([3], [2], yerr=0.5, label="second")
+    ax.containers.remove(first)
+    assert labels(ax) == ["second"]
+    ax.containers.append(first)
+    assert labels(ax) == ["second", "first"]
+    ax.containers.reverse()
+    assert labels(ax) == ["first", "second"]
+    ax.containers = [second]
+    assert labels(ax) == ["second"]
+
+
+def test_a_legend_lists_a_container_that_a_program_made():
+    _, ax = plt.subplots()
+    bar = ax.add_patch(Rectangle((0, 0), 1, 1, color="red"))
+    made = ax.add_container(BarContainer([bar], label="made"))
+    ax.add_container(BarContainer([bar], label="_nolegend_"))
+    assert handles_are(ax, [made])
+    [handle] = ax.legend().legend_handles
+    assert handle.get_facecolor() == (1, 0, 0, 1)
+
+
+def test_a_legend_shows_the_containers_of_3d_axes():
+    fig = plt.figure()
+    ax = fig.add_subplot(projection="3d")
+    ax.errorbar([0, 1], [0, 1], [0, 1], 0.1, fmt="none", label="errors")
+    ax.stem([0, 1], [0, 1], [1, 2], label="stems")
+    assert labels(ax) == ["errors", "stems"]
+    errors, stems = ax.get_legend().legend_handles
+    assert isinstance(errors, LineCollection)
+    assert isinstance(stems, Line2D)
+
+
+def test_a_legend_draws_error_bars_that_a_program_made():
+    _, ax = plt.subplots()
+    [line] = ax.plot([0, 1], [0, 1], "ko-")
+    bars = ax.vlines([0, 1], [-1, 0], [1, 2], "red")
+    made = ax.add_container(ErrorbarContainer((line, (), (bars,)), has_yerr=True, label="made"))
+    assert handles_are(ax, [made])
+    [handle] = ax.legend().legend_handles
+    assert isinstance(handle, LineCollection)
+    assert handle.get_colors().tolist() == [[1, 0, 0, 1]]

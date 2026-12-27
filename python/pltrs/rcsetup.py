@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache, reduce
 from numbers import Real
+import math
 import operator
 import os
 import re
@@ -822,12 +823,23 @@ def cycler(*args, **kwargs):
     return reduce(operator.add, (ccycler(k, v) for k, v in validated))
 
 
+class _NoLiteral(float):
+    """A number that Python has no literal for (NaN, the infinities), whose
+    repr is a call that makes it."""
+
+    def __repr__(self):
+        return f"float({float.__repr__(self)!r})"
+
+
 def _python_value(value):
-    """*value* with its numpy arrays and scalars as Python lists and numbers."""
+    """*value* with its numpy arrays and scalars as Python lists and numbers,
+    whose reprs pltrs (Rust) parses."""
     if isinstance(value, np.ndarray):
-        return value.tolist()
+        return _python_value(value.tolist())
     if isinstance(value, np.generic):
-        return value.item()
+        return _python_value(value.item())
+    if isinstance(value, float) and not math.isfinite(value):
+        return _NoLiteral(value)
     if isinstance(value, (list, tuple)):
         return type(value)(map(_python_value, value))
     return value

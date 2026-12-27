@@ -2561,6 +2561,12 @@ None}, default: None
                 self.__getstate__())
 
     def __getstate__(self):
+        # A shallow copy shares the registry of artists, which holds the
+        # figure that they are in: it knows those the program changed in
+        # place.
+        original = self._artists.get(_artist.id(self._native))
+        if original is not self:
+            _own_state.before_measure(original)
         state = super().__getstate__()
 
         # The canvas cannot currently be pickled, but this has the benefit

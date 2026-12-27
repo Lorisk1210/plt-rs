@@ -207,6 +207,14 @@ impl PatchShape for CellShape {
 /// One cell of a table.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Cell {
+    /// The lower left corner where the table last placed the cell, in the
+    /// coordinates it is drawn in: the origin until the table is drawn or
+    /// measured (matplotlib's `_update_positions`).
+    pub(crate) corner: std::cell::Cell<Point>,
+    /// Where the text is anchored in display pixels: the origin until the
+    /// cell is first drawn, then where it was last drawn (matplotlib's
+    /// `Cell._set_text_position`).
+    pub(crate) text_at: std::cell::Cell<Point>,
     /// Width in axes fractions: as given, until the table placing the
     /// cell sets it (matplotlib's `_update_positions`, when the table is
     /// drawn or measured, writes the widths of fitted columns and of a
@@ -261,6 +269,8 @@ pub(crate) struct Cell {
 }
 
 pltrs_core::archive_struct!(Cell {
+    corner,
+    text_at,
     width,
     height,
     width_fitted,
@@ -293,6 +303,8 @@ impl Cell {
         let mut base = ArtistBase::with_zorder(1.0);
         base.clip_on = false;
         Self {
+            corner: std::cell::Cell::new(Point::new(0.0, 0.0)),
+            text_at: std::cell::Cell::new(Point::new(0.0, 0.0)),
             width: std::cell::Cell::new(width),
             height: std::cell::Cell::new(height),
             width_fitted: std::cell::Cell::new(false),
@@ -344,6 +356,17 @@ impl Cell {
     /// Remembers that the table fitted the text to `size` points.
     pub(crate) fn fitted(&self, size: f64) {
         self.fitted_size.set(Some(size));
+    }
+
+    /// The cell where it is now: at the corner, of the size and with the
+    /// font size that it was made with, was given or got from the table.
+    pub(crate) fn as_is(&self) -> PlacedCell {
+        let (corner, width, height) = (self.corner.get(), self.width.get(), self.height.get());
+        PlacedCell {
+            bbox: Bbox::from_bounds(corner.x, corner.y, width, height),
+            size: (width, height),
+            fontsize: self.fontsize(),
+        }
     }
 
     /// The outline of the cell placed at `bbox`, in the coordinates it is
@@ -461,10 +484,11 @@ impl Cell {
         }
         .paint(ctx)
         .map_err(TextDrawError::Box)?;
+        let anchor = self.text_anchor(&self.display_box(&placed.bbox, to_display));
+        self.text_at.set(anchor);
         if self.text.is_empty() {
             return Ok(());
         }
-        let anchor = self.text_anchor(&self.display_box(&placed.bbox, to_display));
         let laid_out = self.laid_out(placed.fontsize, ctx.layout().dpi(), rc)?;
         let gc = GraphicsContext {
             foreground: self.text_color.resolve()?,
@@ -493,21 +517,20 @@ impl Cell {
         Point::new(x, y)
     }
 
-    /// The box of the text of the cell placed at `placed`, in the axes
-    /// fractions `maps` map (`Cell.get_text_bounds`); an empty text has
-    /// the box of no size at its anchor.
+    /// The box of the text where it was last drawn, in the axes fractions
+    /// `maps` map (`Cell.get_text_bounds`); an empty text has the box of no
+    /// size at its anchor.
     pub(crate) fn text_box(
         &self,
-        placed: &PlacedCell,
         maps: &AxesMaps,
         layout: LayoutContext<'_>,
         rc: &RcParams,
     ) -> Result<Bbox, TextDrawError> {
-        let anchor = self.text_anchor(&self.display_box(&placed.bbox, &maps.to_display));
+        let anchor = self.text_at.get();
         let text = if self.text.is_empty() {
             Bbox::from_bounds(anchor.x, anchor.y, 0.0, 0.0)
         } else {
-            self.laid_out(placed.fontsize, layout.dpi(), rc)?
+            self.laid_out(self.fontsize(), layout.dpi(), rc)?
                 .block
                 .bbox
                 .translated(anchor.x, anchor.y)

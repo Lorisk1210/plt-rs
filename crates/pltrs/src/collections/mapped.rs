@@ -306,8 +306,8 @@ impl Mapped {
     }
 
     /// The values the program's norm gave at the last draw, normalised
-    /// now if the collection was never drawn: apart from the norm, whose
-    /// limits only a draw sets.
+    /// now if the collection was never drawn: through a detached copy (see
+    /// [`Norm::detached`]), as a draw sets the limits.
     fn drawn_values(&self) -> Result<Vec<Normalized>, String> {
         if let Some((values, _)) = self.drawn.0.borrow().as_ref() {
             return values.clone();

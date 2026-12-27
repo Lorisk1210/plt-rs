@@ -211,7 +211,7 @@ class PropCycleMixin:
         the cycles the Axes draws from (`set_prop_cycle`)."""
         if cycler is None:
             from .. import rcParams
-            cycler = rcParams['axes.prop_cycle']
+            cycler = rcParams._get("axes.prop_cycle")
         for kind in ("lines", "patches"):
             _owner(self, kind).__dict__.setdefault("_kind_cycles", {})[kind] = cycler
 

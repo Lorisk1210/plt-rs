@@ -355,6 +355,17 @@ impl FigureState {
 }
 
 impl FigureState {
+    /// Has the collection `id` normalise its values now for the coming
+    /// paint, if its draws normalise them.
+    pub(crate) fn collection_mapped_ahead(&mut self, id: ArtistId) {
+        let Some(collection) = self.store.shared_as::<CollectionArtist>(id) else {
+            return;
+        };
+        if let Some(mapped) = (collection.mapping.as_ref()).filter(|mapped| mapped.at_draw()) {
+            self.lend(|_| mapped.normalize_for_paint());
+        }
+    }
+
     /// `Collection.draw` of the collection `id` of `axes`, as far as it
     /// calls the program: its values normalised through a norm of the
     /// program's (`update_scalarmappable`), then the coordinates of a mesh
@@ -367,13 +378,7 @@ impl FigureState {
         if !collection.base().visible {
             return;
         }
-        if let Some(mapped) = collection
-            .mapping
-            .as_ref()
-            .filter(|mapped| mapped.at_draw())
-        {
-            self.lend(|_| mapped.normalize_for_paint());
-        }
+        self.collection_mapped_ahead(id);
         let Some(maps) = self.program_maps(axes) else {
             return;
         };

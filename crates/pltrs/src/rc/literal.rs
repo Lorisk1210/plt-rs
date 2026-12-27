@@ -403,6 +403,13 @@ impl Parser {
                 break;
             }
         }
+        // A number without a literal (`float('nan')`), as the Python package
+        // spells those of a cycler that a program made.
+        if let ("float", [Expr::Str(text)], []) = (name.as_str(), &*args, &*kwargs)
+            && let Ok(number) = text.parse()
+        {
+            return Ok(Expr::Number(number));
+        }
         Ok(Expr::Call { name, args, kwargs })
     }
 }
@@ -415,6 +422,12 @@ mod tests {
     fn literals() {
         assert_eq!(Expr::parse("None"), Ok(Expr::None));
         assert_eq!(Expr::parse("-1.5e-3"), Ok(Expr::Number(-1.5e-3)));
+        let without_literal = Expr::parse("[float('nan'), float('-inf')]").expect("parses");
+        assert!(matches!(
+            without_literal.as_sequence().expect("a list"),
+            [Expr::Number(nan), Expr::Number(f64::NEG_INFINITY)] if nan.is_nan()
+        ));
+        assert!(Expr::parse("nan").is_err(), "no literal of Python's");
         assert_eq!(Expr::parse("'a b'"), Ok(Expr::Str("a b".into())));
         assert_eq!(
             Expr::parse("(0, (3.5, 1))"),

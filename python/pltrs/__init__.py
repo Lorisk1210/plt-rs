@@ -273,6 +273,20 @@ _STYLE_BLACKLIST = {
 #: `Cycler` it changes is the parameter itself, as in matplotlib's dict.
 _REUSED_VALUES = frozenset([bool, int, float, str, type(None), rcsetup.Cycler])
 
+#: The types of parameter values that a program can change in place and
+#: pltrs (Rust) holds: the change is the parameter's (`RcParams._take_list`).
+_CHANGED_IN_PLACE = frozenset([list, rcsetup.Cycler])
+
+
+def _held_now(handed):
+    """A copy of what *handed* holds: a list, or the attributes of a
+    `Cycler`, which binds new ones when it changes but for its set of keys."""
+    if type(handed) is list:
+        return list(handed)
+    return {name: set(value) if type(value) is set else value
+            for name, value in handed.items()}
+
+
 #: matplotlib's defaults, which a new `RcParams` starts from a copy of
 #: (quicker to copy than to make again).
 _MATPLOTLIB_DEFAULTS = _rcsetup.defaults()
@@ -401,7 +415,7 @@ class RcParams(MutableMapping, dict):
             # before any is read; the lists it holds no more are forgotten.
             self._take_changed_lists()
             kept = lists.get(key)
-            if kept is not None:
+            if kept is not None and type(kept[0]) is list:
                 return self._kept_list(key, kept)
         if self._store is not None or (key not in _HELD_NATIVELY and _kept_in_python(key)):
             return self._get_uncached(key)
@@ -452,15 +466,20 @@ class RcParams(MutableMapping, dict):
     # walks all the parameters in their order (``dict(rcParams)``,
     # ``rcParams.items()``, `__repr__`: copies of them all, whose lists are
     # the copy's). A program changing no list in place has none looked at.
+    #
+    # A `Cycler` handed out changes in place too (``cycle += other``). It is
+    # the parameter as long as nothing else is set (`_given`), so only its
+    # attributes are kept, with a copy, to see and take such a change.
 
     #: The keys the last iteration gave and how many of them were read by
     #: item in that order since (a copy by item in progress), or None.
     _walk = None
 
     def _keep_list(self, key, value):
-        """Keep the list *value*, read as *key* and handed to the program,
-        as the parameter itself."""
-        self._lists[key] = [value, list(value), _rcsetup.text(self._store, key)]
+        """Keep *value*, a list or a cycler read as *key* and handed to the
+        program, as the parameter itself."""
+        handed = value if type(value) is list else vars(value)
+        self._lists[key] = [handed, _held_now(handed), _rcsetup.text(self._store, key)]
 
     def _kept_list(self, key, kept):
         """The list handed out as *key*, *kept* with what it held: taken
@@ -478,9 +497,10 @@ class RcParams(MutableMapping, dict):
         content matplotlib's validator refuses stays the list's alone, pltrs
         (Rust) keeping what it had (matplotlib keeps it unchecked, and fails
         where it uses it)."""
-        kept[1] = list(kept[0])
+        kept[1] = _held_now(kept[0])
+        value = list(kept[0]) if type(kept[0]) is list else self._given[key][0]
         try:
-            self._set(key, self.validate[key](list(kept[0])))
+            self._set(key, self.validate[key](value))
         except (TypeError, ValueError):
             pass
         kept[2] = _rcsetup.text(self._store, key)
@@ -520,6 +540,9 @@ class RcParams(MutableMapping, dict):
         if key in {"text.hinting_factor", "text.kerning_factor"} and cval is not None:
             _api.warn_deprecated("3.11", name=key, obj_type="rcParam")
         self._set(key, cval)
+        if type(cval) is rcsetup.Cycler:
+            # The program's own object, as matplotlib's validator gives it.
+            self._keep_list(key, cval)
 
     def __getitem__(self, key):
         # In theory, this should only ever be used after the global rcParams
@@ -538,7 +561,8 @@ class RcParams(MutableMapping, dict):
                 return self._get(key)
             self._walk = None
         value = self._get(key)
-        if type(value) is list and key not in self._lists and not _kept_in_python(key):
+        if (type(value) in _CHANGED_IN_PLACE and key not in self._lists
+                and not _kept_in_python(key)):
             self._keep_list(key, value)
         return value
 
@@ -629,6 +653,10 @@ class RcParams(MutableMapping, dict):
             self._given.pop(key, None)
             if key in other._given:
                 self._given[key] = other._given[key]
+        if "axes.prop_cycle" in native:
+            # The very cycler of *other*, as it is now: a program that holds
+            # it may have changed it in place.
+            self._set("axes.prop_cycle", other._get("axes.prop_cycle"))
         for key in keys:
             if _kept_in_python(key):
                 self._python[key] = other._get(key)
@@ -889,12 +917,16 @@ def rc_context(rc=None, fname=None):
 
     """
     rcParams._take_changed_lists()
+    # A style sheet's cycle is made when it is first read: one read first
+    # in the context is the parameter after it too.
+    rcParams._get("axes.prop_cycle")
     saved = _rcsetup.copy(None)
     given = dict(rcParams._given)
     # The lists handed out are the parameters again once the context ends,
     # with what the program changed in them meanwhile, as matplotlib puts
     # back the very objects.
-    lists = {key: (kept[0], list(kept[1]), kept[2]) for key, kept in rcParams._lists.items()}
+    lists = {key: (kept[0], _held_now(kept[1]), kept[2])
+             for key, kept in rcParams._lists.items()}
     # The parameters kept in Python, programs' own among them, which
     # matplotlib restores too (not the backend, which it leaves as chosen).
     added = {key: value for key, value in rcParams._python.items()

@@ -714,7 +714,13 @@ def path_assigned(path):
     """
     for artist in list(path.__dict__[PATH_OWNERS].values()):
         if "_native" in artist.__dict__:
-            sync(artist)
+            try:
+                sync(artist)
+            except Exception:
+                # matplotlib's assignment never fails. The program may be
+                # between two of them (the vertices of a new shape, then
+                # their codes). Else the draw fails (`sync_figure`).
+                pass
 
 
 def held_path(vertices, codes, steps):

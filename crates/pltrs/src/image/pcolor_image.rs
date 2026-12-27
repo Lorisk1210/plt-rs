@@ -28,8 +28,8 @@ use crate::transforms::TransformContext;
 #[derive(Clone, Debug)]
 pub(crate) struct PcolorImageArtist {
     base: ArtistBase,
-    data: ImageData,
-    mappable: RefCell<ScalarMappable>,
+    pub(super) data: ImageData,
+    pub(super) mappable: RefCell<ScalarMappable>,
     /// Increasing cell edges along x.
     x: Vec<f64>,
     /// Increasing cell edges along y.

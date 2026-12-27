@@ -5,12 +5,19 @@
 //! program's is made there, its norm called among the others, and the
 //! paint draws what was made.
 
+use std::cell::RefCell;
+
 use pltrs_core::Bbox;
 
-use super::ImageError;
 use super::artist::AxesImageArtist;
+use super::bbox_image::BboxImageArtist;
+use super::figure_image::FigureImageArtist;
 use super::make::{Placement, RenderedImage};
+use super::nonuniform_image::NonUniformImageArtist;
+use super::pcolor_image::PcolorImageArtist;
+use super::{ImageData, ImageError};
 use crate::artist::{Artist, ArtistId, LayoutContext};
+use crate::colors::ScalarMappable;
 use crate::figure::FigureState;
 
 /// An image made ahead of its paint, with the boxes it was made for.
@@ -81,6 +88,33 @@ impl FigureState {
                 .made_ahead
                 .replace(Some(MadeAhead::new(&placement, made)));
         }
+    }
+
+    /// `draw` of the image `id` of any kind, as far as it sets the limits
+    /// of its norm still unset, which the artists drawn after it may share.
+    pub(crate) fn image_scaled_ahead(&mut self, id: ArtistId) {
+        self.program_image_drawn(id);
+        if let Some(image) = self.store.shared_as::<FigureImageArtist>(id) {
+            self.scaled_ahead(&image.core.mappable, &image.core.data);
+        } else if let Some(image) = self.store.shared_as::<BboxImageArtist>(id) {
+            self.scaled_ahead(&image.core.mappable, &image.core.data);
+        } else if let Some(image) = self.store.shared_as::<NonUniformImageArtist>(id) {
+            self.scaled_ahead(&image.mappable, &image.data);
+        } else if let Some(image) = self.store.shared_as::<PcolorImageArtist>(id) {
+            self.scaled_ahead(&image.mappable, &image.data);
+        }
+    }
+
+    /// Autoscales a norm that a draw scales to `data`: a copy, whose limits
+    /// the artists sharing the norm read.
+    fn scaled_ahead(&mut self, mappable: &RefCell<ScalarMappable>, data: &ImageData) {
+        let Some(field) = (data.scalars()).filter(|_| mappable.borrow().scales_at_draw()) else {
+            return;
+        };
+        let mut norm = mappable.borrow().norm().clone_box();
+        let (rows, columns) = data.shape();
+        let values = field.masked_values();
+        self.lend(|_| norm.autoscale_none_shaped(&values, &[rows, columns]));
     }
 }
 

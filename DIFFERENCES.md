@@ -314,7 +314,9 @@ because of a bug. pltrs draws or gives an answer.
 * On log axes, `ax.dataLim` of shapes keeps coordinates that the scale
   cannot take. The `get_datalim` of matplotlib drops them. The view is
   mostly the same.
-* Before the first draw, the text extents of a table cell differ.
+* Before the first draw, the text of a table cell that a program makes
+  with a corner, `Cell((x, y), ...)`, is at (0, 0) in pixels. matplotlib
+  puts it at (x, y).
 * The `arrow_patch.get_window_extent()` of an annotation differs before
   the first draw of the annotation. It also differs after a move without
   a new draw. pltrs returns the place where it will draw the arrow.

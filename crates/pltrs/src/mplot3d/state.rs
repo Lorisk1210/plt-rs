@@ -21,7 +21,7 @@ use crate::artist::{
 };
 use crate::axes::{AxesState, collapse_x};
 use crate::collections::CollectionArtist;
-use crate::figure::{FigureState, Painting};
+use crate::figure::{FigureState, Painting, drawn_artists};
 use crate::gridspec::{GridSpecError, SubplotParams, SubplotSpec};
 use crate::patches::PatchPaint;
 use crate::rc::RcParams;
@@ -265,6 +265,14 @@ impl Axes3DState {
             ..
         } in &self.artists
         {
+            if scales_norm(store, *id)
+                && (painting == Painting::Stopped
+                    || !store.get(*id).is_some_and(|a| a.base().visible))
+            {
+                // Its projection maps its values, which sets the limits of
+                // a norm that others may share: only a draw of it does.
+                continue;
+            }
             let animated = store.get(*id).is_some_and(|a| a.base().animated);
             if art.projected_when_drawn()
                 && ((animated && !saving) || painting == Painting::Stopped || stops)
@@ -582,13 +590,60 @@ pub(crate) fn axes3d_fresh_tight_bbox(
 /// `Figure.draw` applies the aspect of every axes, animated ones too,
 /// though it leaves those out of what it draws); between draws an axes
 /// stays where it stands.
+///
+/// Projecting a collection maps its values, which sets the limits of a
+/// norm that has none yet. Artists may share the norm, and the first one
+/// drawn sets them: where a 3-D axes scales a norm so, what the figure
+/// draws before it is mapped first.
 pub(crate) fn prepare_axes3d(figure: &mut FigureState, painting: Option<Painting>) {
-    for id in axes3d_ids(&figure.store) {
-        match painting {
-            Some(painting) => prepare_drawn(figure, id, painting),
-            None => prepare_one(figure, id, None),
+    let mut ids = axes3d_ids(&figure.store);
+    let Some(painting) = painting else {
+        for id in ids {
+            prepare_one(figure, id, None);
+        }
+        return;
+    };
+    if painting == Painting::Painted && ids.iter().any(|&id| scales_norms(figure, id)) {
+        let mut drawn = drawn_artists(figure);
+        let last = drawn.iter().rposition(|&id| scales_norms(figure, id));
+        drawn.truncate(last.map_or(0, |last| last + 1));
+        // (The walk for the program's tickers mapped them already.)
+        let mapped = figure.ticks_by_program();
+        for id in drawn {
+            if let Some(at) = ids.iter().position(|&other| other == id) {
+                ids.remove(at);
+                prepare_drawn(figure, id, painting);
+            } else if !mapped {
+                figure.collection_mapped_ahead(id);
+                figure.image_scaled_ahead(id);
+            }
         }
     }
+    for id in ids {
+        // One left that scales a norm is not drawn.
+        let undrawn = scales_norms(figure, id);
+        prepare_drawn(
+            figure,
+            id,
+            if undrawn { Painting::Stopped } else { painting },
+        );
+    }
+}
+
+/// Whether projecting the 3-D axes `id` for a draw sets the limits of a
+/// norm (see [`scales_norm`]).
+fn scales_norms(figure: &FigureState, id: ArtistId) -> bool {
+    (figure.store.get_as::<Axes3DState>(id)).is_some_and(|axes| {
+        (axes.artists.iter()).any(|artist| scales_norm(&figure.store, artist.id))
+    })
+}
+
+/// Whether mapping the values of the collection `id` sets limits of its
+/// norm still unset.
+fn scales_norm(store: &ArtistStore, id: ArtistId) -> bool {
+    (store.get_as::<CollectionArtist>(id))
+        .and_then(|collection| collection.mapping.as_ref())
+        .is_some_and(|mapped| mapped.source.mappable.scales_at_draw())
 }
 
 /// The pass of the 3-D axes `id` before it is drawn with `painting`, in

@@ -346,7 +346,7 @@ def plot_children(fig, lg=None, level=0):
     if lg is None:
         _layoutgrids = fig.get_layout_engine().execute(fig)
         lg = _layoutgrids[fig]
-    colors = rcParams["axes.prop_cycle"].by_key()["color"]
+    colors = rcParams._get("axes.prop_cycle").by_key()["color"]
     col = colors[level]
     for i in range(lg.nrows):
         for j in range(lg.ncols):

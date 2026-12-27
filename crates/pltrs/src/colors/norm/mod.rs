@@ -211,8 +211,9 @@ pub trait Norm: fmt::Debug + NormClone + std::any::Any {
         (self.vmin(), self.vmax())
     }
 
-    /// A copy to read colours with between draws, which sets no limits of
-    /// a norm of the program's. A plain copy by default.
+    /// A copy to read colours with between draws. A norm that shares its
+    /// limits gives one that leaves them alone. A plain copy by default,
+    /// which may still set limits if it runs the program's code.
     fn detached(&self) -> Box<dyn Norm> {
         self.clone_box()
     }

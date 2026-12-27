@@ -401,7 +401,7 @@ impl DrawContext<'_> {
                 let id = artist.id();
                 artist.figure_state().work_on(|state| {
                     if state.store.get(id).is_some_and(|axes| axes.base().visible) {
-                        crate::mplot3d::prepare_drawn(state, id, crate::figure::Painting::Painted);
+                        crate::mplot3d::prepare_drawn_alone(state, id);
                     }
                 });
             }

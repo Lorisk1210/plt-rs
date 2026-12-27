@@ -8,7 +8,9 @@
 pub(crate) mod mapping;
 mod python_colormap;
 mod python_norm;
+mod unset_norm;
 pub(crate) use python_norm::PythonNorm;
+pub(crate) use unset_norm::{ArtistNorm, UnsetNorm};
 
 use pltrs::colors::multivar::{BivarColormap, BivarShape, MultivarError};
 use pltrs::colors::{

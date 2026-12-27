@@ -1,8 +1,11 @@
 //! The order in which a figure draws its artists, for what matplotlib
 //! measures while drawing and so sees as drawn before or not yet.
 
+use super::FigureState;
 use super::frame::{FigureFrame, listing_order};
-use crate::artist::{ArtistId, ArtistStore};
+use crate::artist::{ArtistId, ArtistStore, LayoutContext};
+use crate::axes::AxesState;
+use crate::mplot3d::is_axes3d;
 
 /// `id` and its containers, from the root figure down to `id`.
 fn lineage(store: &ArtistStore, id: ArtistId) -> Vec<ArtistId> {
@@ -30,6 +33,33 @@ fn drawing_order(store: &ArtistStore, container: ArtistId) -> Vec<ArtistId> {
     let zorder = |id: &ArtistId| store.get(*id).map_or(0.0, |child| child.base().zorder);
     children.sort_by(|a, b| zorder(a).total_cmp(&zorder(b)));
     children
+}
+
+/// The artists a draw of the figure reaches (visible ones, animated ones
+/// left out as the figure and its axes leave them out), in drawing order,
+/// each before its children; a 3-D axes stands for all it draws.
+pub(crate) fn drawn_artists(figure: &FigureState) -> Vec<ArtistId> {
+    let layout = LayoutContext::new(figure);
+    let store = &figure.store;
+    let mut drawn = Vec::new();
+    let mut pending = vec![figure.root];
+    while let Some(id) = pending.pop() {
+        if !store.get(id).is_some_and(|artist| artist.base().visible) {
+            continue;
+        }
+        drawn.push(id);
+        if is_axes3d(store, id) {
+            continue;
+        }
+        let axes = store.get_as::<AxesState>(id);
+        let mut children = axes.map_or_else(
+            || drawing_order(store, id),
+            |axes| axes.drawn_children(store),
+        );
+        children.retain(|&child| !layout.skips_animated(child, axes.is_some()));
+        pending.extend(children.into_iter().rev());
+    }
+    drawn
 }
 
 /// Whether drawing the figure draws `first` before `second`: the closest

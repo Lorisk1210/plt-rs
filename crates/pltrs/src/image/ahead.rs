@@ -5,12 +5,19 @@
 //! program's is made there, its norm called among the others, and the
 //! paint draws what was made.
 
+use std::cell::RefCell;
+
 use pltrs_core::Bbox;
 
-use super::ImageError;
 use super::artist::AxesImageArtist;
+use super::bbox_image::BboxImageArtist;
+use super::figure_image::FigureImageArtist;
 use super::make::{Placement, RenderedImage};
+use super::nonuniform_image::NonUniformImageArtist;
+use super::pcolor_image::PcolorImageArtist;
+use super::{ImageData, ImageError};
 use crate::artist::{Artist, ArtistId, LayoutContext};
+use crate::colors::{ArrayForm, ScalarMappable};
 use crate::figure::FigureState;
 
 /// An image made ahead of its paint, with the boxes it was made for.
@@ -81,6 +88,51 @@ impl FigureState {
                 .made_ahead
                 .replace(Some(MadeAhead::new(&placement, made)));
         }
+    }
+
+    /// `draw` of the image `id` of any kind, as far as it sets the limits
+    /// of its norm still unset, which the artists drawn after it may share.
+    pub(crate) fn image_scaled_ahead(&mut self, id: ArtistId) {
+        if !(self.store.get(id)).is_some_and(|artist| artist.base().visible) {
+            return;
+        }
+        self.program_image_drawn(id);
+        if let Some(image) = self.store.shared_as::<FigureImageArtist>(id) {
+            self.scaled_ahead(&image.core.mappable, &image.core.data, false);
+        } else if let Some(image) = self.store.shared_as::<BboxImageArtist>(id) {
+            self.scaled_ahead(&image.core.mappable, &image.core.data, false);
+        } else if let Some(image) = self.store.shared_as::<NonUniformImageArtist>(id) {
+            self.scaled_ahead(&image.mappable, &image.data, true);
+        } else if let Some(image) = self.store.shared_as::<PcolorImageArtist>(id) {
+            self.scaled_ahead(&image.mappable, &image.data, true);
+        }
+    }
+
+    /// Has a copy of a norm that a draw scales set its limits from `data`,
+    /// which the artists sharing the norm read: normalising the data as the
+    /// draw of an image on a `grid` does (matplotlib's `to_rgba`), else
+    /// autoscaling first, as the draws of the others do.
+    fn scaled_ahead(&mut self, mappable: &RefCell<ScalarMappable>, data: &ImageData, grid: bool) {
+        let Some(field) = (data.scalars()).filter(|_| mappable.borrow().scales_at_draw()) else {
+            return;
+        };
+        let mut norm = mappable.borrow().norm().clone_box();
+        let (rows, columns) = data.shape();
+        let shape = [rows, columns];
+        let values = field.masked_values();
+        self.lend(|_| {
+            if grid {
+                let form = ArrayForm {
+                    shape: &shape,
+                    masked: true,
+                    single: false,
+                };
+                // The paint reports why values cannot be normalised.
+                drop(norm.normalize_shaped(&values, None, form));
+            } else {
+                norm.autoscale_none_shaped(&values, &shape);
+            }
+        });
     }
 }
 

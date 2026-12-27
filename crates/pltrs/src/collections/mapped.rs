@@ -100,7 +100,31 @@ impl Mapped {
 
     /// [`new`](Self::new), the values of `shape`, `_scale_norm` after
     /// `set_array` when `scaled`.
-    fn made(source: ColorMapping, shape: Option<Vec<usize>>, scaled: bool) -> Self {
+    fn made(mut source: ColorMapping, shape: Option<Vec<usize>>, scaled: bool) -> Self {
+        if source.mappable.norm().calls_program() {
+            // matplotlib's `set_array` autoscales an unscaled norm,
+            // `_scale_norm` autoscales it again, and the draws normalise.
+            let ColorMapping { values, mappable } = &mut source;
+            let flat = [values.len()];
+            let shape = shape.as_deref().unwrap_or(&flat);
+            if !mappable.norm().scaled() {
+                mappable.norm_mut().autoscale_none_shaped(values, shape);
+            }
+            if scaled {
+                mappable.norm_mut().autoscale_none_shaped(values, shape);
+            }
+        }
+        Self::unscaled(source, shape)
+    }
+
+    /// The mapping a collection takes from another (matplotlib's
+    /// `update_from`), which scales no norm of the program's.
+    pub(super) fn copied(source: ColorMapping) -> Self {
+        Self::unscaled(source, None)
+    }
+
+    /// The mapping of values of `shape` through its norm as it is.
+    fn unscaled(source: ColorMapping, shape: Option<Vec<usize>>) -> Self {
         let mut mapped = Self {
             source,
             normalized: Ok(Vec::new()),
@@ -111,18 +135,6 @@ impl Mapped {
             drawn_colors: DrawnColors::default(),
             kind: ScalarKind::Float,
         };
-        if mapped.source.mappable.norm().calls_program() {
-            // matplotlib's `set_array` autoscales an unscaled norm,
-            // `_scale_norm` autoscales it again, and the draws normalise.
-            let shape = mapped.array_shape();
-            let ColorMapping { values, mappable } = &mut mapped.source;
-            if !mappable.norm().scaled() {
-                mappable.norm_mut().autoscale_none_shaped(values, &shape);
-            }
-            if scaled {
-                mappable.norm_mut().autoscale_none_shaped(values, &shape);
-            }
-        }
         mapped.refresh();
         mapped
     }
@@ -171,6 +183,7 @@ impl Mapped {
         if program_norm {
             // The program's norm normalises when drawn, autoscaling itself
             // as it needs.
+            self.by_block = false;
             self.normalized = Ok(Vec::new());
             return;
         }
@@ -293,12 +306,13 @@ impl Mapped {
     }
 
     /// The values the program's norm gave at the last draw, normalised
-    /// now if the collection was never drawn.
+    /// now if the collection was never drawn: through a detached copy (see
+    /// [`Norm::detached`]), as a draw sets the limits.
     fn drawn_values(&self) -> Result<Vec<Normalized>, String> {
         if let Some((values, _)) = self.drawn.0.borrow().as_ref() {
             return values.clone();
         }
-        let values = self.normalize_now();
+        let values = self.normalize_through(self.source.mappable.norm().detached());
         self.drawn.0.replace(Some((values.clone(), false)));
         values
     }
@@ -306,7 +320,11 @@ impl Mapped {
     /// The values through a copy of the norm (the program's own object),
     /// as a masked array of the collection's shape.
     fn normalize_now(&self) -> Result<Vec<Normalized>, String> {
-        let mut norm = self.source.mappable.norm().clone_box();
+        self.normalize_through(self.source.mappable.norm().clone_box())
+    }
+
+    /// The values through `norm`.
+    fn normalize_through(&self, mut norm: Box<dyn Norm>) -> Result<Vec<Normalized>, String> {
         normalize_shaped(&mut *norm, &self.source.values, self.shape.as_deref())
     }
 
@@ -579,5 +597,23 @@ mod tests {
         mapped.normalize_drawn();
         assert_eq!(calls.borrow().len(), 4);
         assert_eq!(mapped.problem(), None);
+    }
+
+    #[test]
+    fn the_program_s_norm_replacing_one_mapped_by_block_normalises_once_per_draw() {
+        let mut mapped = Mapped::new(ColorMapping {
+            values: vec![Some(0.25), Some(1.0)],
+            mappable: ScalarMappable::new(colormaps::get("viridis").unwrap()),
+        });
+        assert!(mapped.by_block);
+        let norm = Program::default();
+        let calls = std::rc::Rc::clone(&norm.calls);
+        mapped.source.mappable.set_norm(Box::new(norm));
+        mapped.refresh();
+        mapped.normalize_drawn();
+        for _ in 0..2 {
+            assert_eq!(mapped.colors(&Alpha::Keep).unwrap().len(), 2);
+        }
+        assert_eq!(*calls.borrow(), ["[2] true"], "the colours are those drawn");
     }
 }

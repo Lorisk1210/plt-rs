@@ -12,7 +12,7 @@ use crate::artist::{
     ArtistHandle, ArtistId, DrawContext, Drawing, LayoutContext, RawHandle, TypedHandle,
 };
 use crate::axes::{Axes, AxesState};
-use crate::figure::{DrawErrors, Figure, Painting};
+use crate::figure::{DrawErrors, Figure};
 use crate::fonts::FontProperties;
 use crate::legend::{LegendArtist, lay_out_legend};
 use crate::text::{LineKind, typeset_line};
@@ -134,8 +134,8 @@ impl FigureCanvas {
             // matplotlib's `Axes3D.draw` projects the axes' artists in the
             // view it draws in, which `view_init` may have changed since
             // the figure's last draw.
-            let state = &mut self.figure.state.borrow_mut();
-            crate::mplot3d::prepare_drawn(state, artist.id(), Painting::Painted);
+            (self.figure.state)
+                .work_on(|state| crate::mplot3d::prepare_drawn_alone(state, artist.id()));
         }
         let mut kept = self.take()?;
         artist.prepare_painters(&kept.renderer, painted, true);

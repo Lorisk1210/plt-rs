@@ -1450,13 +1450,20 @@ with `_ScalarMappable._attach_colorizer`. `changed()` gives the native side
 a new copy.
 
 matplotlib maps data through the norm object when it draws, and the
-`__call__` of the norm sets missing limits. pltrs (Rust) scales its copy
-instead. So when the program next reads the mappable, the mappable gives
-the norm object the limits of the draw (`ColorizingArtist._scale_as_drawn`).
-This happens only if the norm is still the one given over, and the
-mappable was drawn since. Each class gives the limits in `_drawn_clim`. An
-image gives those of its resampled data, and a collection those of its
-array. A 3-D collection counts the draws of its axes.
+`__call__` of the norm sets missing limits. Artists can share the norm,
+and the first artist drawn sets the limits for all. A plain copy cannot do
+this. So while a limit is unset, the native side keeps the Python norm
+beside its copy (`UnsetNorm`, `modules/colors/unset_norm.rs`). A draw
+reads the limits of the Python norm and scales it if they are missing. It
+tells no callback. Code that reads colors between draws, such as a legend,
+uses a detached copy, which sets no limits (`Norm::detached`). A norm with
+both limits is a plain copy.
+
+pltrs (Rust) maps the values of 3-D collections before the paint, for the
+depth order. If a 3-D Axes sets limits in this way, the artists drawn
+before it set theirs first (`mplot3d::prepare_axes3d`). The walk that
+calls the tickers of a program also maps the artists in drawing order
+(`axes/tick_sites.rs`).
 
 Some colorizers map several variates: a `BivarColormap` or a
 `MultivarColormap` with a `MultiNorm`. The values are a structured array

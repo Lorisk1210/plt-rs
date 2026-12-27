@@ -69,8 +69,8 @@ impl NonUniformInterpolation {
 #[derive(Clone, Debug)]
 pub(crate) struct NonUniformImageArtist {
     base: ArtistBase,
-    data: ImageData,
-    mappable: RefCell<ScalarMappable>,
+    pub(super) data: ImageData,
+    pub(super) mappable: RefCell<ScalarMappable>,
     /// Pixel centres along x, rounded to single precision.
     x: Vec<f64>,
     /// Pixel centres along y, rounded to single precision.

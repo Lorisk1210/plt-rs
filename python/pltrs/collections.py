@@ -407,10 +407,6 @@ class Collection(mcolorizer.ColorizingArtist):
         """The limits of the mapping pltrs (Rust) made."""
         return _collections.get_clim(self._native)
 
-    def _drawn_clim(self):
-        # docstring inherited
-        return self._native_clim()
-
     def _native_cmap(self):
         """The colormap of the mapping pltrs (Rust) made, as
         ``_native.cm`` describes it (see `.cm._from_native`)."""
@@ -450,6 +446,7 @@ class Collection(mcolorizer.ColorizingArtist):
             self._colorizer.callbacks.disconnect(self._id_colorizer)
         self._attach_colorizer(colorizer)
         self._mapped = self._native_array()
+        self._hand_unset_norm()
 
     def _mapping_changed(self):
         # docstring inherited
@@ -457,7 +454,7 @@ class Collection(mcolorizer.ColorizingArtist):
             self._map_variates()
         else:
             _collections.set_mapping(self._native, self.cmap, self._colorizer.norm,
-                                     self._handing_norm())
+                                     self._norm_replaced())
 
     def _map_variates_through(self, colorizer, A):
         """Map the values *A* of several variates through *colorizer*, a
@@ -1536,7 +1533,7 @@ class Collection(mcolorizer.ColorizingArtist):
             self._native, np.ma.filled(self._mapped.astype(float), np.nan).ravel(),
             self.cmap, self._mapped.dtype.kind in "iub")
         _collections.set_mapping(self._native, self.cmap, self._colorizer.norm,
-                                 self._handing_norm())
+                                 self._norm_replaced())
 
 
 class _CollectionWithSizes(Collection):

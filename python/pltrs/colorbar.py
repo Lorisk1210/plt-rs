@@ -762,10 +762,17 @@ class Colorbar:
         colorbar being made is given, which matplotlib's colorbar redraws
         into as it limits the norm (see `_redraw_while_limiting`).
         """
-        if self.values is not None or _colorbar.maps_through_python(self.norm):
+        if self.values is not None:
+            return
+        through_python = _colorbar.maps_through_python(self.norm)
+        followed = self._shown()[2]
+        if through_python and followed is not None and _colorbar.follows(followed):
             return
         if mcolorizer._array_of(self.mappable) is not None:
             self.mappable.autoscale_None()
+        if through_python:
+            # pltrs (Rust), which has no data of the mappable, limits it.
+            return
         if not self.norm.scaled():
             if drawn_in is not None and getattr(self.norm, "_scale", None) is None:
                 # (A norm of a scale, a logarithm's say, refuses to invert

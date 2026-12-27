@@ -612,6 +612,9 @@ pub(crate) fn prepare_axes3d(figure: &mut FigureState, painting: Option<Painting
         for id in drawn {
             if let Some(at) = ids.iter().position(|&other| other == id) {
                 ids.remove(at);
+                if !mapped {
+                    polygons_scaled_ahead(figure, id);
+                }
                 prepare_drawn(figure, id, painting);
             } else if !mapped {
                 figure.collection_mapped_ahead(id);
@@ -627,6 +630,25 @@ pub(crate) fn prepare_axes3d(figure: &mut FigureState, painting: Option<Painting
             id,
             if undrawn { Painting::Stopped } else { painting },
         );
+    }
+}
+
+/// Has the polygons of the axes `id`, if it is a 3-D one, set the limits
+/// of their norms still unset, in the order they were made: matplotlib's
+/// `Axes3D.draw` projects its collections before it draws any, and only
+/// `Poly3DCollection.do_3d_projection` maps its values.
+pub(crate) fn polygons_scaled_ahead(figure: &mut FigureState, id: ArtistId) {
+    let axes = figure.store.get_as::<Axes3DState>(id);
+    let polygons: Vec<ArtistId> = (axes.iter().flat_map(|axes| &axes.artists))
+        .filter(|artist| matches!(artist.art, Art3D::Polys(_)))
+        .map(|artist| artist.id)
+        .filter(|&id| {
+            let visible = figure.store.get(id).is_some_and(|a| a.base().visible);
+            visible && scales_norm(&figure.store, id)
+        })
+        .collect();
+    for id in polygons {
+        figure.collection_mapped_ahead(id);
     }
 }
 

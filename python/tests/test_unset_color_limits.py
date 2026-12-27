@@ -222,6 +222,29 @@ def test_custom_tickers_keep_the_order_that_artists_set_limits_in(first):
     assert (norm.vmin, norm.vmax) == (1, 4)
 
 
+@pytest.mark.parametrize("unset", ["vmin", "vmax"])
+@pytest.mark.parametrize("tickers", [False, True])
+@pytest.mark.parametrize("first", [surface, points])
+def test_the_first_3d_polygons_made_set_the_limits_of_a_shared_norm(first, tickers, unset):
+    norm = Normalize()
+    ax = plt.figure().add_subplot(projection="3d")
+    if tickers:
+        ax.zaxis.set_major_formatter(lambda x, pos: "")
+    first(ax, norm=norm)
+    for low in 100, 1:
+        z = low + np.arange(9.).reshape(3, 3)
+        ax.plot_surface(*np.indices((3, 3)), z, cmap="viridis", norm=norm)
+    ax.figure.canvas.draw()
+    if first is points:
+        # The averages of the corners of the first surface's faces.
+        limits = norm.vmin, norm.vmax = 102, 106
+    else:
+        limits = norm.vmin, norm.vmax = 30, 70
+    setattr(norm, unset, None)
+    ax.figure.canvas.draw()
+    assert (norm.vmin, norm.vmax) == limits
+
+
 def test_custom_tickers_are_called_in_drawing_order():
     fig, axs = plt.subplots(1, 2)
     called = []

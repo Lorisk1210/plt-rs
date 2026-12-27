@@ -45,7 +45,6 @@ use super::{AxesState, SpineAxis};
 use crate::artist::{Artist, ArtistId};
 use crate::collections::CollectionArtist;
 use crate::figure::{FigureState, drawn_artists};
-use crate::image::FigureImageArtist;
 use crate::layout::failures::{self, ErrorClass};
 use crate::lines::LineArtist;
 use crate::spines::{SpineArtist, SpineSide};
@@ -431,8 +430,8 @@ impl FigureState {
     }
 
     /// `Figure.draw`'s draws of the axes `axes`, `draws` times in drawing
-    /// order, as far as they tick axes, and of the figure's images, as far
-    /// as they scale a norm; child axes are drawn by the axes they are in.
+    /// order, as far as they tick axes, and of the artists in no axes, as
+    /// far as they map data; child axes are drawn by the axes they are in.
     pub(crate) fn program_figure_drawn(&mut self, axes: &[ArtistId], draws: usize) {
         if !self.ticks_by_program() {
             return;
@@ -450,14 +449,16 @@ impl FigureState {
                 if self.store.get_as::<AxesState>(id).is_some() {
                     self.program_axes_drawn(id);
                 } else {
+                    crate::mplot3d::polygons_scaled_ahead(self, id);
+                    self.collection_mapped_ahead(id);
                     self.image_scaled_ahead(id);
                 }
             }
         }
     }
 
-    /// What the figure and its subfigures draw themselves, in drawing
-    /// order: those of `axes` that no other axes draws, and images.
+    /// What no axes draws as its child, in drawing order: the others of
+    /// `axes`, and the artists of the figure, its subfigures and boxes.
     fn drawn_by_figures(&self, axes: &[ArtistId]) -> Vec<ArtistId> {
         let parent = |id| self.store.get(id).and_then(|artist| artist.base().parent);
         let order: HashMap<ArtistId, usize> = (drawn_artists(self).into_iter())
@@ -466,12 +467,12 @@ impl FigureState {
             .collect();
         // (The plane of a 3-D axes and a parasite are drawn with their parent.)
         let own_axes = axes.iter().copied().filter(|&id| !self.is_child_axes(id));
-        let images = order.keys().copied().filter(|&id| {
-            self.store.get_as::<FigureImageArtist>(id).is_some()
-                && parent(id).is_some_and(|parent| self.store.get_as::<AxesState>(parent).is_none())
-        });
-        let mut drawn: Vec<(usize, ArtistId)> = own_axes
-            .chain(images)
+        let is_axes = |id| self.store.get_as::<AxesState>(id).is_some();
+        let others =
+            (order.keys().copied()).filter(|&id| !is_axes(id) && !parent(id).is_some_and(is_axes));
+        // (A 3-D axes comes before its plane.)
+        let mut drawn: Vec<(usize, ArtistId)> = others
+            .chain(own_axes)
             .filter_map(|id| {
                 let at = order.get(&id).or_else(|| order.get(&parent(id)?))?;
                 Some((*at, id))

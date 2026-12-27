@@ -467,6 +467,24 @@ impl NonUniformImage {
         self
     }
 
+    /// The data values mapped to the ends of the colormap: unset until
+    /// given or until the image is first drawn, which scales the norm to
+    /// the data.
+    ///
+    /// ```
+    /// use pltrs::axes::NonUniformOptions;
+    /// use pltrs::image::NonUniformImage;
+    /// let image = NonUniformImage::loose(NonUniformOptions::default())?;
+    /// assert_eq!(image.clim(), (None, None));
+    /// image.set_clim(Some(1.0), None);
+    /// assert_eq!(image.clim(), (Some(1.0), None));
+    /// # Ok::<(), pltrs::image::ImageError>(())
+    /// ```
+    pub fn clim(&self) -> (Option<f64>, Option<f64>) {
+        self.raw
+            .with::<NonUniformImageArtist, _>(|image| image.mappable.borrow().clim())
+    }
+
     /// How pixels between the centres are coloured.
     pub fn interpolation(&self) -> NonUniformInterpolation {
         self.raw.with::<NonUniformImageArtist, _>(|image| {

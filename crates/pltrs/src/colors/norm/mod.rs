@@ -203,6 +203,19 @@ pub trait Norm: fmt::Debug + NormClone + std::any::Any {
     fn calls_program(&self) -> bool {
         false
     }
+
+    /// The limits now. They differ from [`vmin`](Self::vmin) and
+    /// [`vmax`](Self::vmax) for a norm that shares limits with the
+    /// program's: a draw set them there.
+    fn limits(&self) -> (Option<f64>, Option<f64>) {
+        (self.vmin(), self.vmax())
+    }
+
+    /// A copy to read colours with between draws, which sets no limits of
+    /// a norm of the program's. A plain copy by default.
+    fn detached(&self) -> Box<dyn Norm> {
+        self.clone_box()
+    }
 }
 
 /// How values are handed to a norm of the program's (see

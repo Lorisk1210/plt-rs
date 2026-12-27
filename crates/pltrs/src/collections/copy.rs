@@ -51,7 +51,7 @@ impl Look {
         c.hatch = self.hatch;
         c.hatchcolors = self.hatchcolors;
         c.pickradius = self.pickradius;
-        c.mapping = self.mapping.map(Mapped::new);
+        c.mapping = self.mapping.map(Mapped::copied);
     }
 }
 

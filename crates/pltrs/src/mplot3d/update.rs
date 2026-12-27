@@ -209,6 +209,7 @@ impl Axes3D {
         if let Some(failure) = self.with(|axes| axes.failure_of(id).cloned()) {
             return Err(Axes3DError::Draw(failure));
         }
+        (self.raw().figure_state()).work_on(|state| super::state::polygons_mapped(state, id));
         let depth = self.raw().with_others::<Axes3DState, _>(|axes, store| {
             let entry = axes.artists.iter().find(|a| a.id == id)?;
             let projection = adjust(axes.projection());

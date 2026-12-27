@@ -197,13 +197,15 @@ def adopt(artist, native, figure):
     return artist
 
 
-def forget(artist):
-    """Drop *artist* from its figure's registry (once it is removed): its
-    object stays the artist's only while the program holds it."""
+def forget(artist, native=None):
+    """Drop *artist* from its figure's registry (once it is removed), where
+    it is the object of *native* (its own handle by default): its object
+    stays the artist's only while the program holds it."""
     registry = artist._figure._artists
-    obj = registry.pop(_artist.id(artist._native), None)
+    key = _artist.id(artist._native if native is None else native)
+    obj = registry.pop(key, None)
     if obj is not None and isinstance(registry, Registry):
-        registry.removed[_artist.id(artist._native)] = weakref.ref(obj)
+        registry.removed[key] = weakref.ref(obj)
 
 
 def forget_removed(figure):

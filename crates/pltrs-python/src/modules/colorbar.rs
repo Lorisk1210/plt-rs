@@ -428,11 +428,18 @@ fn maps_through_python(norm: Box<dyn Norm>) -> PyResult<bool> {
     Ok(norm.calls_program())
 }
 
+/// Whether a colorbar follows the artist, reading its data and opacity
+/// itself.
+fn follows(artist: RawHandle) -> PyResult<bool> {
+    Ok(Followed::of(&artist).is_some())
+}
+
 /// Registers the module's functions.
 pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("leave_untold", leave_untold)?;
     module.add("new", new)?;
     module.add("maps_through_python", maps_through_python)?;
+    module.add("follows", follows)?;
     module.add("ax", ax)?;
     module.add("get_orientation", get_orientation)?;
     module.add("get_extend", get_extend)?;

@@ -38,11 +38,14 @@
 //! Every site does nothing for an axis the program does not tick or map,
 //! and the sites are only walked in figures with an updater.
 
+use std::collections::HashMap;
+
 use super::paint::Item;
 use super::{AxesState, SpineAxis};
 use crate::artist::{Artist, ArtistId};
 use crate::collections::CollectionArtist;
-use crate::figure::FigureState;
+use crate::figure::{FigureState, drawn_artists};
+use crate::image::FigureImageArtist;
 use crate::layout::failures::{self, ErrorClass};
 use crate::lines::LineArtist;
 use crate::spines::{SpineArtist, SpineSide};
@@ -427,13 +430,14 @@ impl FigureState {
             .is_some_and(|state| state.decorations.axis_on)
     }
 
-    /// `Figure.draw`'s draws of the axes `axes` (in drawing order),
-    /// `draws` times, as far as they tick axes; child axes are drawn by
-    /// the axes they are in.
+    /// `Figure.draw`'s draws of the axes `axes`, `draws` times in drawing
+    /// order, as far as they tick axes, and of the figure's images, as far
+    /// as they scale a norm; child axes are drawn by the axes they are in.
     pub(crate) fn program_figure_drawn(&mut self, axes: &[ArtistId], draws: usize) {
         if !self.ticks_by_program() {
             return;
         }
+        let drawn = self.drawn_by_figures(axes);
         for draw in 0..draws {
             if draw > 0 {
                 // Every draw of the figure applies the aspect of its axes
@@ -442,12 +446,39 @@ impl FigureState {
                     self.aspect_applied(id);
                 }
             }
-            for &id in axes {
-                if !self.is_child_axes(id) {
+            for &id in &drawn {
+                if self.store.get_as::<AxesState>(id).is_some() {
                     self.program_axes_drawn(id);
+                } else {
+                    self.image_scaled_ahead(id);
                 }
             }
         }
+    }
+
+    /// What the figure and its subfigures draw themselves, in drawing
+    /// order: those of `axes` that no other axes draws, and images.
+    fn drawn_by_figures(&self, axes: &[ArtistId]) -> Vec<ArtistId> {
+        let parent = |id| self.store.get(id).and_then(|artist| artist.base().parent);
+        let order: HashMap<ArtistId, usize> = (drawn_artists(self).into_iter())
+            .enumerate()
+            .map(|(at, id)| (id, at))
+            .collect();
+        // (The plane of a 3-D axes and a parasite are drawn with their parent.)
+        let own_axes = axes.iter().copied().filter(|&id| !self.is_child_axes(id));
+        let images = order.keys().copied().filter(|&id| {
+            self.store.get_as::<FigureImageArtist>(id).is_some()
+                && parent(id).is_some_and(|parent| self.store.get_as::<AxesState>(parent).is_none())
+        });
+        let mut drawn: Vec<(usize, ArtistId)> = own_axes
+            .chain(images)
+            .filter_map(|id| {
+                let at = order.get(&id).or_else(|| order.get(&parent(id)?))?;
+                Some((*at, id))
+            })
+            .collect();
+        drawn.sort_by_key(|&(at, _)| at);
+        drawn.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Whether `axes` is a child of another axes that draws it among its

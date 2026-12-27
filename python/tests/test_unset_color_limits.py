@@ -1,6 +1,8 @@
 """A color limit that a program unsets after a draw, ``norm.vmin = None``."""
 
+import gc
 import pickle
+import weakref
 
 import numpy as np
 import pytest
@@ -200,3 +202,66 @@ def test_a_figure_pickles_without_an_image_taken_out_of_it():
     read = pickle.loads(pickle.dumps(fig))
     read.canvas.draw()
     assert [image.get_clim() for image in read.images] == [(1, 4)]
+
+
+@pytest.mark.parametrize("first", ["axes", "figure image"])
+def test_custom_tickers_keep_the_order_that_artists_set_limits_in(first):
+    norm = Normalize()
+    fig, axs = plt.subplots(1, 2)
+    axs[0].imshow(100 * DATA, norm=norm)
+    axs[0].xaxis.set_major_formatter(lambda x, pos: f"{x:g}")
+    if first == "axes":
+        axs[0].set_zorder(1)
+        axs[1].imshow(DATA, norm=norm)
+    else:
+        fig.figimage(DATA, norm=norm, zorder=-1)
+    fig.canvas.draw()
+    norm.vmin, norm.vmax = 1, 4
+    norm.vmin = None
+    fig.canvas.draw()
+    assert (norm.vmin, norm.vmax) == (1, 4)
+
+
+def test_custom_tickers_are_called_in_drawing_order():
+    fig, axs = plt.subplots(1, 2)
+    called = []
+    for name, ax in zip("ab", axs):
+        ax.xaxis.set_major_formatter(lambda x, pos, name=name: called.append(name) or "")
+    axs[0].set_zorder(1)
+    fig.canvas.draw()
+    assert list(dict.fromkeys(called)) == ["b", "a"]
+
+
+class ProgramNorm(Normalize):
+    """A norm of the program's."""
+
+
+@pytest.mark.parametrize("draw", [False, True])
+def test_a_colorbar_scales_a_program_s_norm_to_a_figure_image(draw):
+    fig, ax = plt.subplots()
+    norm = ProgramNorm()
+    mapped = fig.figimage(DATA, norm=norm)
+    if draw:
+        fig.canvas.draw()
+    fig.colorbar(mapped, ax=ax)
+    assert (norm.vmin, norm.vmax) == (1, 4)
+    norm.vmin = None
+    assert (norm.vmin, norm.vmax) == (1, 4)
+
+
+@pytest.mark.parametrize("kind", ["contour", "contourf"])
+def test_a_removed_contour_set_sets_no_limits(kind):
+    fig, axs = plt.subplots(1, 2)
+    norm = Normalize()
+    contours = getattr(axs[0], kind)(10 * DATA, norm=norm)
+    axs[1].imshow(DATA, norm=norm)
+    fig.canvas.draw()
+    contours.remove()
+    removed = weakref.ref(contours)
+    del contours
+    gc.collect()
+    assert removed() is None
+    norm.vmin, norm.vmax = 1, 4
+    norm.vmin = None
+    fig.canvas.draw()
+    assert (norm.vmin, norm.vmax) == (1, 4)

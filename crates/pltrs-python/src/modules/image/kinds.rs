@@ -13,6 +13,7 @@ use pltrs::image::{
 };
 use pltrs::transforms::{Bbox, Transform};
 
+use super::super::colors::ArtistNorm;
 use super::{ImageArray, extent, parse};
 use crate::binding::dict_value;
 use crate::binding::prelude::*;
@@ -229,28 +230,18 @@ macro_rules! on_image {
 fn set_mapping(
     image: MappedImage,
     cmap: Colormap,
-    norm: Box<dyn Norm>,
+    norm: ArtistNorm,
     replaced: bool,
 ) -> PyResult<()> {
-    on_image!(&image, set_cmap(cmap));
-    if replaced {
-        on_image!(&image, set_norm(norm));
-    } else {
-        on_image!(&image, retune_norm(norm));
-    }
+    norm.hand(|norm| {
+        if replaced {
+            on_image!(&image, set_norm(norm));
+        } else {
+            on_image!(&image, retune_norm(norm));
+        }
+        on_image!(&image, set_cmap(cmap));
+    });
     Ok(())
-}
-
-/// The limits of the image's norm in pltrs (Rust), which its draws scale
-/// when they were unset.
-fn mapped_clim(image: MappedImage) -> PyResult<(Option<f64>, Option<f64>)> {
-    Ok(match image {
-        MappedImage::Array(ArrayImage::Axes(image)) => image.clim(),
-        MappedImage::Array(ArrayImage::Figure(image)) => image.clim(),
-        MappedImage::Array(ArrayImage::Bbox(image)) => image.clim(),
-        MappedImage::Grid(GridImage::NonUniform(image)) => image.clim(),
-        MappedImage::Grid(GridImage::Pcolor(image)) => image.clim(),
-    })
 }
 
 /// Registers the module's functions.
@@ -262,6 +253,5 @@ pub(super) fn register(module: &Module<'_>) -> PyResult<()> {
     module.add("set_bbox", set_bbox)?;
     module.add("set_data", set_data)?;
     module.add("set_grid_data", set_grid_data)?;
-    module.add("set_mapping", set_mapping)?;
-    module.add("mapped_clim", mapped_clim)
+    module.add("set_mapping", set_mapping)
 }

@@ -397,6 +397,16 @@ impl PcolorImage {
     /// The data values mapped to the ends of the colormap: unset until
     /// given or until the image is first drawn, which scales the norm to
     /// the data.
+    ///
+    /// ```
+    /// use pltrs::colors::ColorizerOptions;
+    /// use pltrs::image::PcolorImage;
+    /// let image = PcolorImage::loose(ColorizerOptions::default())?;
+    /// assert_eq!(image.clim(), (None, None));
+    /// image.set_clim(Some(1.0), None);
+    /// assert_eq!(image.clim(), (Some(1.0), None));
+    /// # Ok::<(), pltrs::image::ImageError>(())
+    /// ```
     pub fn clim(&self) -> (Option<f64>, Option<f64>) {
         self.raw
             .with::<PcolorImageArtist, _>(|image| image.mappable.borrow().clim())

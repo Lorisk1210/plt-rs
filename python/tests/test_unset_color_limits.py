@@ -88,6 +88,68 @@ def test_the_first_artist_drawn_sets_the_limits_of_a_shared_norm(
     assert np.array_equal(drawn, pixels(given))
 
 
+def surface(ax, **kwargs):
+    return ax.plot_surface(*np.indices((3, 3)), np.arange(10., 100, 10).reshape(3, 3),
+                           cmap="viridis", **kwargs)
+
+
+def points(ax, **kwargs):
+    return ax.scatter([0, 1, 2], [0, 1, 2], [0, 1, 2], c=[10., 20, 40], **kwargs)
+
+
+def flat_and_solid(flat, solid, norm, tickers=False):
+    """A 2-D and a 3-D artist sharing *norm*, and their figure."""
+    fig = plt.figure(figsize=(3, 1.5))
+    ax = fig.add_subplot(1, 2, 1)
+    if tickers:
+        ax.xaxis.set_major_formatter(lambda x, pos: "")
+    artists = [flat(ax, norm=norm),
+               solid(fig.add_subplot(1, 2, 2, projection="3d"), norm=norm)]
+    return fig, artists
+
+
+@pytest.mark.parametrize("unset", [("vmin",), ("vmax",), ("vmin", "vmax")])
+@pytest.mark.parametrize("tickers", [False, True])
+@pytest.mark.parametrize("solid", [surface, points])
+@pytest.mark.parametrize("flat", [image, mesh, scatter])
+def test_an_artist_drawn_before_a_3d_one_sets_the_limits_they_share(
+        flat, solid, tickers, unset):
+    norm = Normalize()
+    fig, _ = flat_and_solid(flat, solid, norm, tickers)
+    fig.canvas.draw()
+    norm.vmin, norm.vmax = 1, 4
+    for name in unset:
+        setattr(norm, name, None)
+    drawn = pixels(fig)
+    assert (norm.vmin, norm.vmax) == (1, 4)
+    given, _ = flat_and_solid(flat, solid, Normalize(1, 4), tickers)
+    assert np.array_equal(drawn, pixels(given))
+
+
+@pytest.mark.parametrize("solid", [surface, points])
+def test_a_3d_artist_drawn_first_sets_the_limits_it_shares(solid):
+    norm = Normalize()
+    fig, (flat, _) = flat_and_solid(image, solid, norm)
+    flat.axes.set_zorder(1)
+    fig.canvas.draw()
+    norm.vmin = norm.vmax = None
+    fig.canvas.draw()
+    assert norm.vmin >= 10
+
+
+@pytest.mark.parametrize("hide", [lambda artist: artist, lambda artist: artist.axes])
+@pytest.mark.parametrize("solid", [surface, points])
+def test_a_hidden_3d_artist_sets_no_limits(solid, hide):
+    norm = Normalize()
+    fig, (flat, solid) = flat_and_solid(image, solid, norm)
+    fig.canvas.draw()
+    flat.set_visible(False)
+    hide(solid).set_visible(False)
+    norm.vmin = norm.vmax = None
+    fig.canvas.draw()
+    assert (norm.vmin, norm.vmax) == (None, None)
+
+
 def test_a_hidden_artist_leaves_a_shared_norm_to_the_next():
     norm = Normalize()
     fig, artists = two_artists_sharing(image, mesh, norm)

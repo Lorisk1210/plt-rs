@@ -40,6 +40,12 @@ impl ScalarMappable {
         self.norm.as_ref()
     }
 
+    /// Whether a draw sets limits still unset on a norm of the program's,
+    /// which other artists may share.
+    pub(crate) fn scales_at_draw(&self) -> bool {
+        self.norm.calls_program() && !self.norm.scaled()
+    }
+
     /// The norm, mutably (e.g. to set limits).
     pub fn norm_mut(&mut self) -> &mut dyn Norm {
         self.norm.as_mut()

@@ -576,6 +576,7 @@ class ContourLabeler:
 
     def _remove_natively(self):
         _contour.remove(self._contour)
+        _handles.forget(self, self._contour)
 
 
 class _Bands(_mirrors.Mirroring):

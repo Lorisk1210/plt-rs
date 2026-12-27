@@ -604,19 +604,34 @@ pub(crate) fn prepare_axes3d(figure: &mut FigureState, painting: Option<Painting
         return;
     };
     if painting == Painting::Painted && ids.iter().any(|&id| scales_norms(figure, id)) {
-        let mut drawn = drawn_artists(figure);
+        let drawn = drawn_artists(figure);
         let last = drawn.iter().rposition(|&id| scales_norms(figure, id));
-        drawn.truncate(last.map_or(0, |last| last + 1));
         // (The walk for the program's tickers mapped them already.)
         let mapped = figure.ticks_by_program();
-        for id in drawn {
-            if let Some(at) = ids.iter().position(|&other| other == id) {
-                ids.remove(at);
+        for (at, id) in drawn.into_iter().enumerate() {
+            if Some(at) > last {
+                break;
+            }
+            let own = ids.iter().position(|&other| other == id);
+            if let Some(own) = own {
+                ids.remove(own);
                 if !mapped {
                     polygons_scaled_ahead(figure, id);
                 }
                 prepare_drawn(figure, id, painting);
-            } else if !mapped {
+            }
+            if mapped {
+                continue;
+            }
+            // The last 3-D axes maps the rest as it is painted.
+            let before = if own.is_none() {
+                vec![id]
+            } else if Some(at) < last {
+                drawn_by_axes3d(figure, id)
+            } else {
+                Vec::new()
+            };
+            for id in before {
                 figure.collection_mapped_ahead(id);
                 figure.image_scaled_ahead(id);
             }
@@ -631,6 +646,20 @@ pub(crate) fn prepare_axes3d(figure: &mut FigureState, painting: Option<Painting
             if undrawn { Painting::Stopped } else { painting },
         );
     }
+}
+
+/// The artists a draw of the 3-D axes `id` draws, in drawing order.
+fn drawn_by_axes3d(figure: &FigureState, id: ArtistId) -> Vec<ArtistId> {
+    let store = &figure.store;
+    let layout = LayoutContext::new(figure);
+    (store.get_as::<Axes3DState>(id))
+        .and_then(|axes| store.get_as::<AxesState>(axes.plane))
+        .map(|plane| plane.drawn_children(store))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&id| store.get(id).is_some_and(|artist| artist.base().visible))
+        .filter(|&id| !layout.skips_animated(id, true))
+        .collect()
 }
 
 /// Has the polygons of the axes `id`, if it is a 3-D one, set the limits

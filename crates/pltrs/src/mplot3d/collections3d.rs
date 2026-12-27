@@ -167,9 +167,15 @@ impl Axes3D {
     ) -> Result<(), Axes3DError> {
         let (facecolors, edgecolors) = raw
             .with_mut::<CollectionArtist, _>(|c| {
-                let (faces, edges) = c.resolved_colors()?;
-                let edges = if from_2d { edges } else { unfaded_edges(c)? };
-                Ok((faces, edges))
+                // Values mapped at each draw are not mapped yet: the norm
+                // runs the program's code, and a draw sets its limits.
+                let mapping = c.mapping.take_if(|mapping| mapping.at_draw());
+                let resolved = c.resolved_colors().and_then(|(faces, edges)| {
+                    let edges = if from_2d { edges } else { unfaded_edges(c)? };
+                    Ok((faces, edges))
+                });
+                c.mapping = c.mapping.take().or(mapping);
+                resolved
             })
             .map_err(Axes3DError::Style)?;
         let (templates, sort_zpos) = lifted.unzip();

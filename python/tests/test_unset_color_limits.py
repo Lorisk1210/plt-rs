@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 import pltrs.pyplot as plt
-from pltrs.colors import LogNorm, Normalize
+from pltrs.colors import FuncNorm, LogNorm, Normalize
+from pltrs.image import PcolorImage
+from pltrs.mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
 from test_smoke import close_figures  # noqa: F401 (autouse: rcdefaults)
 
@@ -243,6 +245,61 @@ def test_the_first_3d_polygons_made_set_the_limits_of_a_shared_norm(first, ticke
     setattr(norm, unset, None)
     ax.figure.canvas.draw()
     assert (norm.vmin, norm.vmax) == limits
+
+
+def test_lines_of_a_3d_axes_set_the_limits_before_the_next_one():
+    norm = Normalize()
+    fig, (first, second) = plt.subplots(1, 2, subplot_kw={"projection": "3d"})
+    segments = [[(0, 0, i), (1, 1, i)] for i in range(4)]
+    first.add_collection3d(Line3DCollection(segments, array=[1., 2, 3, 4], norm=norm))
+    surface(second, norm=norm)
+    fig.canvas.draw()
+    norm.vmin, norm.vmax = None, 100
+    fig.canvas.draw()
+    assert (norm.vmin, norm.vmax) == (1, 100)
+
+
+class ReadingNorm(Normalize):
+    """A norm of the program's that maps by itself."""
+
+    def __call__(self, value, clip=None):
+        return np.ma.masked_array(np.interp(value, [self.vmin, self.vmax], [0, 1]))
+
+
+@pytest.mark.parametrize("change", [
+    lambda polygons: None,
+    lambda polygons: polygons.set_facecolor("red"),
+    lambda polygons: polygons.set_edgecolor("red"),
+    lambda polygons: polygons.set_alpha(0.5)])
+@pytest.mark.parametrize("norm, limits", [
+    (Normalize, (None, None)), (LogNorm, (None, None)),
+    (lambda: LogNorm(vmax=10), (None, 10)), (lambda: ReadingNorm(0, 10), (0, 10)),
+    (lambda: FuncNorm((np.sqrt, np.square), vmin=0, vmax=10), (0, 10))])
+def test_polygons_with_values_are_added_without_setting_limits(norm, limits, change):
+    faces = [[(0, 0, i), (1, 0, i), (1, 1, i + 1)] for i in range(3)]
+    polygons = Poly3DCollection(faces, cmap="viridis")
+    polygons.set_array([1., 4, 9])
+    polygons.set_norm(norm())
+    ax = plt.figure().add_subplot(projection="3d")
+    ax.add_collection3d(polygons)
+    change(polygons)
+    assert polygons.get_clim() == limits
+    ax.figure.canvas.draw()
+    assert polygons.get_clim() == (1 if limits[0] is None else 0, limits[1] or 9)
+    assert len(np.unique(polygons.get_facecolor(), axis=0)) == 3
+
+
+def test_a_hidden_grid_image_sets_no_limits_with_custom_tickers():
+    norm = Normalize()
+    fig, ax = plt.subplots()
+    ax.xaxis.set_major_formatter(lambda x, pos: "")
+    grid = PcolorImage(ax, [0, 1, 2], [0, 1, 2], 10 * DATA, norm=norm)
+    ax.add_image(grid)
+    grid.set_visible(False)
+    ax.scatter([0, 1], [0, 1], c=[1, 4], norm=norm)
+    norm.vmin = norm.vmax = None
+    fig.canvas.draw()
+    assert (norm.vmin, norm.vmax) == (1, 4)
 
 
 def test_custom_tickers_are_called_in_drawing_order():

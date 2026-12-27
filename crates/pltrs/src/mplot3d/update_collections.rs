@@ -326,10 +326,21 @@ impl Axes3D {
         self.read_art(collection, |art| {
             matches!(art, Art3D::Polys(_)).then_some(())
         })?;
-        let (facecolors, edgecolors) = collection
-            .raw()
-            .with::<CollectionArtist, _>(CollectionArtist::base_colors)
-            .map_err(Axes3DError::Style)?;
+        // Mapping the values would set limits of the norm still unset: only
+        // a draw does.
+        let unscaled = |c: &CollectionArtist| {
+            let mapped = c.mapping.as_ref();
+            mapped.is_some_and(|mapped| mapped.source.mappable.scales_at_draw())
+        };
+        let raw = collection.raw();
+        let resolved = if raw.with::<CollectionArtist, _>(unscaled) {
+            let mut unmapped = raw.with::<CollectionArtist, _>(Clone::clone);
+            unmapped.mapping = None;
+            unmapped.base_colors()
+        } else {
+            raw.with::<CollectionArtist, _>(CollectionArtist::base_colors)
+        };
+        let (facecolors, edgecolors) = resolved.map_err(Axes3DError::Style)?;
         self.edit_art(collection, |art| {
             let Art3D::Polys(polys) = art else {
                 return None;

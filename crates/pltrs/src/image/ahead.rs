@@ -93,6 +93,9 @@ impl FigureState {
     /// `draw` of the image `id` of any kind, as far as it sets the limits
     /// of its norm still unset, which the artists drawn after it may share.
     pub(crate) fn image_scaled_ahead(&mut self, id: ArtistId) {
+        if !(self.store.get(id)).is_some_and(|artist| artist.base().visible) {
+            return;
+        }
         self.program_image_drawn(id);
         if let Some(image) = self.store.shared_as::<FigureImageArtist>(id) {
             self.scaled_ahead(&image.core.mappable, &image.core.data);

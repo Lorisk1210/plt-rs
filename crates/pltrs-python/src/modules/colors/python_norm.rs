@@ -4,8 +4,8 @@
 //!
 //! The package registers `native_norm(norm)` (in `colors.py`), which gives
 //! the callables pltrs (Rust) calls, working on plain arrays: `normalize`,
-//! `normalize_scalar`, `autoscale_none`, `inverse` and `set_limits`, and
-//! `state`, `scale` and `boundary`, read once. Their exceptions raise from
+//! `normalize_scalar`, `autoscale_none`, `inverse`, `set_limits` and
+//! `state`, and `scale` and `boundary`, read once. Their exceptions raise from
 //! the native call that drew, as those of every callback do.
 
 use pltrs::colors::{ArrayForm, BoundaryNorm, Norm, NormError, NormKind, Normalized};
@@ -57,6 +57,8 @@ struct Hooks {
     inverse: Callback,
     /// `set_limits(vmin, vmax)`.
     set_limits: Callback,
+    /// `state() -> (vmin, vmax, clip)`.
+    state: Callback,
 }
 
 impl PythonNorm {
@@ -94,6 +96,7 @@ impl PythonNorm {
                 autoscale_none: hook("autoscale_none")?.extract()?,
                 inverse: hook("inverse")?.extract()?,
                 set_limits: hook("set_limits")?.extract()?,
+                state: hook("state")?.extract()?,
             },
         })
     }
@@ -101,6 +104,15 @@ impl PythonNorm {
     /// The Python norm.
     pub(crate) fn object(&self) -> &Owned {
         &self.object
+    }
+
+    /// Reads the limits the Python norm has now.
+    pub(super) fn read_limits(&mut self) {
+        let state: Option<(Option<f64>, Option<f64>, bool)> = self.hooks.state.call(());
+        if let Some((vmin, vmax, _)) = state {
+            self.vmin = vmin;
+            self.vmax = vmax;
+        }
     }
 
     /// Autoscales the Python norm to `data`, handed over as a masked array

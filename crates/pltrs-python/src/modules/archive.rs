@@ -49,7 +49,7 @@ use pltrs_core::archive::{
 use super::artist::PlainArtist;
 use super::axis::{PyFormatter, PyLocator};
 use super::axisartist::{PyExtremeFinder, PyGridFormatter, PyGridLocator};
-use super::colors::PythonNorm;
+use super::colors::{ArtistNorm, PythonNorm, UnsetNorm};
 use super::dates::PyZone;
 use super::drawing::{AskingPainter, PythonEffect, PythonPainter};
 use super::path::{PyPath, path_arrays};
@@ -461,6 +461,7 @@ const PLAIN_ARTIST: &str = "plain-artist";
 const LOCATOR: &str = "python-locator";
 const FORMATTER: &str = "python-formatter";
 const NORM: &str = "python-norm";
+const NORM_COPY: &str = "norm-copy";
 const POINT_MAP: &str = "python-transform";
 const PAINTER: &str = "python-painter";
 const ASKING_PAINTER: &str = "asking-painter";
@@ -545,6 +546,15 @@ impl ProgramKinds for PythonProgram {
             })));
             return scale.three_d().encode(encoder);
         }
+        if let Some(norm) = value.downcast_ref::<UnsetNorm>() {
+            let Some(object) = Python::with_gil(|py| norm.object(py)) else {
+                encoder.write_str(NORM_COPY);
+                return norm.copy().encode(encoder);
+            };
+            encoder.write_str(NORM);
+            encoder.write_external(&object_external(&object));
+            return Ok(());
+        }
         let (tag, object) = if let Some(locator) = value.downcast_ref::<PyLocator>() {
             (LOCATOR, tick_helper(&locator.adapter)?)
         } else if let Some(formatter) = value.downcast_ref::<PyFormatter>() {
@@ -591,6 +601,9 @@ impl ProgramKinds for PythonProgram {
             });
             return Ok(Box::new(artist));
         }
+        if tag == NORM_COPY {
+            return Ok(Box::new(Box::<dyn Norm>::decode(decoder)?));
+        }
         let external = decoder.read_external()?;
         let python = external
             .downcast_ref::<PythonExternal>()
@@ -610,10 +623,8 @@ impl ProgramKinds for PythonProgram {
                         let formatter: Box<dyn pltrs::ticker::Formatter> = Box::new(formatter);
                         Box::new(formatter) as Box<dyn Any>
                     }),
-                NORM => PythonNorm::of(&object, false).map(|norm| {
-                    let norm: Box<dyn Norm> = Box::new(norm);
-                    Box::new(norm) as Box<dyn Any>
-                }),
+                NORM => ArtistNorm::of(&object, false)
+                    .map(|norm| Box::new(norm.into_norm()) as Box<dyn Any>),
                 PAINTER => painter(&object, <(bool, bool)>::decode(decoder)),
                 ASKING_PAINTER => asking_painter(&object),
                 SCALE => bool::decode(decoder)

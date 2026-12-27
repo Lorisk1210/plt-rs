@@ -171,6 +171,7 @@ impl Mapped {
         if program_norm {
             // The program's norm normalises when drawn, autoscaling itself
             // as it needs.
+            self.by_block = false;
             self.normalized = Ok(Vec::new());
             return;
         }
@@ -579,5 +580,22 @@ mod tests {
         mapped.normalize_drawn();
         assert_eq!(calls.borrow().len(), 4);
         assert_eq!(mapped.problem(), None);
+    }
+    #[test]
+    fn the_program_s_norm_replacing_one_mapped_by_block_normalises_once_per_draw() {
+        let mut mapped = Mapped::new(ColorMapping {
+            values: vec![Some(0.25), Some(1.0)],
+            mappable: ScalarMappable::new(colormaps::get("viridis").unwrap()),
+        });
+        assert!(mapped.by_block);
+        let norm = Program::default();
+        let calls = std::rc::Rc::clone(&norm.calls);
+        mapped.source.mappable.set_norm(Box::new(norm));
+        mapped.refresh();
+        mapped.normalize_drawn();
+        for _ in 0..2 {
+            assert_eq!(mapped.colors(&Alpha::Keep).unwrap().len(), 2);
+        }
+        assert_eq!(*calls.borrow(), ["[2] true"], "the colours are those drawn");
     }
 }

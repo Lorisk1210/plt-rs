@@ -47,6 +47,7 @@ and HSV (``pltrs::colors``).
 import base64
 from collections.abc import Sequence, Mapping
 from abc import ABC, abstractmethod
+import contextlib
 import functools
 import importlib
 import inspect
@@ -916,6 +917,19 @@ def _follow_unheard(source, follower):
         followers = _unheard[id(source)] = weakref.WeakSet()
         weakref.finalize(source, _unheard.pop, id(source), None)
     followers.add(follower)
+
+
+@contextlib.contextmanager
+def _limits_set_by_draw(norm):
+    """Have nobody told of the changes of *norm* meanwhile: a draw sets its
+    limits, and the artists sharing it read them as they are drawn."""
+    followers = _unheard.pop(id(norm), None)
+    try:
+        with norm.callbacks.blocked():
+            yield
+    finally:
+        if followers is not None:
+            _unheard[id(norm)] = followers
 
 
 def _tell_unheard(source):
@@ -2743,7 +2757,7 @@ def _native_norm(norm, weak=True):
             values = masked(values, mask)
         if shape is not None:
             values = _mapped_array(norm, values.reshape(shape))
-        with norm.callbacks.blocked():
+        with _limits_set_by_draw(norm):
             norm.autoscale_None(values)
         return norm.vmin, norm.vmax
 

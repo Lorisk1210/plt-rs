@@ -9,7 +9,7 @@ use pltrs::artist::{ArtistHandle, RawHandle, TypedHandle};
 use pltrs::collections::{
     Collection, EdgeColors, EllipseCollection, EventCollection, HatchColors, MeshShading,
 };
-use pltrs::colors::{Color, Colormap, Norm};
+use pltrs::colors::{Color, Colormap};
 use pltrs::image::ScalarKind;
 use pltrs::orientation::Orientation;
 use pltrs::transforms::Transform;
@@ -17,6 +17,7 @@ use pltrs_core::Affine2D;
 use pltrs_render::{CapStyle, JoinStyle};
 
 use super::cm::NativeColormap;
+use super::colors::ArtistNorm;
 use super::lines::{PyLineStyle, cap_style, join_style};
 use super::path::{PathArrays, PyPath, path_arrays};
 use super::transforms::{points, points_array};
@@ -565,15 +566,17 @@ fn get_cmap(collection: Collection) -> PyResult<Option<NativeColormap>> {
 fn set_mapping(
     collection: Collection,
     cmap: Colormap,
-    norm: Box<dyn Norm>,
+    norm: ArtistNorm,
     replaced: bool,
 ) -> PyResult<()> {
-    collection.set_cmap(cmap);
-    if replaced {
-        collection.set_norm(norm);
-    } else {
-        collection.retune_norm(norm);
-    }
+    norm.hand(|norm| {
+        if replaced {
+            collection.set_norm(norm);
+        } else {
+            collection.retune_norm(norm);
+        }
+        collection.set_cmap(cmap);
+    });
     Ok(())
 }
 

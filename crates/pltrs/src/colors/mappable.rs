@@ -83,7 +83,7 @@ impl ScalarMappable {
     /// The data values mapped to the ends of the colormap (matplotlib's
     /// `get_clim`).
     pub fn clim(&self) -> (Option<f64>, Option<f64>) {
-        (self.norm.vmin(), self.norm.vmax())
+        self.norm.limits()
     }
 
     /// Normalises the data (autoscaling unset limits from it).

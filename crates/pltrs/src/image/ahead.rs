@@ -17,7 +17,7 @@ use super::nonuniform_image::NonUniformImageArtist;
 use super::pcolor_image::PcolorImageArtist;
 use super::{ImageData, ImageError};
 use crate::artist::{Artist, ArtistId, LayoutContext};
-use crate::colors::ScalarMappable;
+use crate::colors::{ArrayForm, ScalarMappable};
 use crate::figure::FigureState;
 
 /// An image made ahead of its paint, with the boxes it was made for.
@@ -98,26 +98,41 @@ impl FigureState {
         }
         self.program_image_drawn(id);
         if let Some(image) = self.store.shared_as::<FigureImageArtist>(id) {
-            self.scaled_ahead(&image.core.mappable, &image.core.data);
+            self.scaled_ahead(&image.core.mappable, &image.core.data, false);
         } else if let Some(image) = self.store.shared_as::<BboxImageArtist>(id) {
-            self.scaled_ahead(&image.core.mappable, &image.core.data);
+            self.scaled_ahead(&image.core.mappable, &image.core.data, false);
         } else if let Some(image) = self.store.shared_as::<NonUniformImageArtist>(id) {
-            self.scaled_ahead(&image.mappable, &image.data);
+            self.scaled_ahead(&image.mappable, &image.data, true);
         } else if let Some(image) = self.store.shared_as::<PcolorImageArtist>(id) {
-            self.scaled_ahead(&image.mappable, &image.data);
+            self.scaled_ahead(&image.mappable, &image.data, true);
         }
     }
 
-    /// Autoscales a norm that a draw scales to `data`: a copy, whose limits
-    /// the artists sharing the norm read.
-    fn scaled_ahead(&mut self, mappable: &RefCell<ScalarMappable>, data: &ImageData) {
+    /// Has a copy of a norm that a draw scales set its limits from `data`,
+    /// which the artists sharing the norm read: normalising the data as the
+    /// draw of an image on a `grid` does (matplotlib's `to_rgba`), else
+    /// autoscaling first, as the draws of the others do.
+    fn scaled_ahead(&mut self, mappable: &RefCell<ScalarMappable>, data: &ImageData, grid: bool) {
         let Some(field) = (data.scalars()).filter(|_| mappable.borrow().scales_at_draw()) else {
             return;
         };
         let mut norm = mappable.borrow().norm().clone_box();
         let (rows, columns) = data.shape();
+        let shape = [rows, columns];
         let values = field.masked_values();
-        self.lend(|_| norm.autoscale_none_shaped(&values, &[rows, columns]));
+        self.lend(|_| {
+            if grid {
+                let form = ArrayForm {
+                    shape: &shape,
+                    masked: true,
+                    single: false,
+                };
+                // The paint reports why values cannot be normalised.
+                drop(norm.normalize_shaped(&values, None, form));
+            } else {
+                norm.autoscale_none_shaped(&values, &shape);
+            }
+        });
     }
 }
 

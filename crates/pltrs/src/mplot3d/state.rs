@@ -265,14 +265,6 @@ impl Axes3DState {
             ..
         } in &self.artists
         {
-            if scales_norm(store, *id)
-                && (painting == Painting::Stopped
-                    || !store.get(*id).is_some_and(|a| a.base().visible))
-            {
-                // Its projection maps its values, which sets the limits of
-                // a norm that others may share: only a draw of it does.
-                continue;
-            }
             let animated = store.get(*id).is_some_and(|a| a.base().animated);
             if art.projected_when_drawn()
                 && ((animated && !saving) || painting == Painting::Stopped || stops)
@@ -591,61 +583,57 @@ pub(crate) fn axes3d_fresh_tight_bbox(
 /// though it leaves those out of what it draws); between draws an axes
 /// stays where it stands.
 ///
-/// Projecting a collection maps its values, which sets the limits of a
-/// norm that has none yet. Artists may share the norm, and the first one
-/// drawn sets them: where a 3-D axes scales a norm so, what the figure
-/// draws before it is mapped first.
+/// Projecting a collection reads its colours. A draw that maps them sets
+/// the limits of a norm that has none yet. Artists may share the norm, and
+/// the first one drawn sets them: where a 3-D axes scales a norm so, what
+/// the figure draws up to there is mapped first, in drawing order.
 pub(crate) fn prepare_axes3d(figure: &mut FigureState, painting: Option<Painting>) {
-    let mut ids = axes3d_ids(&figure.store);
-    let Some(painting) = painting else {
-        for id in ids {
-            prepare_one(figure, id, None);
-        }
-        return;
-    };
-    if painting == Painting::Painted && ids.iter().any(|&id| scales_norms(figure, id)) {
+    let ids = axes3d_ids(&figure.store);
+    // (The walk for the program's tickers maps the artists itself.)
+    if painting == Some(Painting::Painted)
+        && !figure.ticks_by_program()
+        && ids.iter().any(|&id| scales_norms(figure, id))
+    {
         let drawn = drawn_artists(figure);
         let last = drawn.iter().rposition(|&id| scales_norms(figure, id));
-        // (The walk for the program's tickers mapped them already.)
-        let mapped = figure.ticks_by_program();
-        for (at, id) in drawn.into_iter().enumerate() {
-            if Some(at) > last {
-                break;
-            }
-            let own = ids.iter().position(|&other| other == id);
-            if let Some(own) = own {
-                ids.remove(own);
-                if !mapped {
-                    polygons_scaled_ahead(figure, id);
+        let up_to_last = last.map_or(0, |last| last + 1);
+        for (at, &id) in drawn[..up_to_last].iter().enumerate() {
+            if is_axes3d(&figure.store, id) {
+                map_ahead(figure, id);
+                if Some(at) == last {
+                    // The paint maps what is left of it.
+                    break;
                 }
-                prepare_drawn(figure, id, painting);
-            }
-            if mapped {
-                continue;
-            }
-            // The last 3-D axes maps the rest as it is painted.
-            let before = if own.is_none() {
-                vec![id]
-            } else if Some(at) < last {
-                drawn_by_axes3d(figure, id)
+                for id in drawn_by_axes3d(figure, id) {
+                    figure.collection_mapped_ahead(id);
+                    figure.image_scaled_ahead(id);
+                }
             } else {
-                Vec::new()
-            };
-            for id in before {
                 figure.collection_mapped_ahead(id);
                 figure.image_scaled_ahead(id);
             }
         }
     }
     for id in ids {
-        // One left that scales a norm is not drawn.
-        let undrawn = scales_norms(figure, id);
-        prepare_drawn(
-            figure,
-            id,
-            if undrawn { Painting::Stopped } else { painting },
-        );
+        match painting {
+            Some(painting) => prepare_drawn(figure, id, painting),
+            None => prepare_one(figure, id, None),
+        }
     }
+}
+
+/// [`prepare_drawn`] of the 3-D axes `id` drawn alone (`draw_artist`).
+pub(crate) fn prepare_drawn_alone(figure: &mut FigureState, id: ArtistId) {
+    map_ahead(figure, id);
+    prepare_drawn(figure, id, Painting::Painted);
+}
+
+/// Maps the collections of the 3-D axes `id` whose colours its projection
+/// reads, where a draw sets limits of their norms: the polygons, then the
+/// markers.
+fn map_ahead(figure: &mut FigureState, id: ArtistId) {
+    polygons_mapped_ahead(figure, id);
+    mapped_ahead(figure, id, |art| matches!(art, Art3D::Points(_)));
 }
 
 /// The artists a draw of the 3-D axes `id` draws, in drawing order.
@@ -662,27 +650,51 @@ fn drawn_by_axes3d(figure: &FigureState, id: ArtistId) -> Vec<ArtistId> {
         .collect()
 }
 
-/// Has the polygons of the axes `id`, if it is a 3-D one, set the limits
-/// of their norms still unset, in the order they were made: matplotlib's
+/// Maps the polygons of the axes `id`, if it is a 3-D one, where a draw
+/// sets limits of their norms, in the order they were made: matplotlib's
 /// `Axes3D.draw` projects its collections before it draws any, and only
 /// `Poly3DCollection.do_3d_projection` maps its values.
-pub(crate) fn polygons_scaled_ahead(figure: &mut FigureState, id: ArtistId) {
-    let axes = figure.store.get_as::<Axes3DState>(id);
-    let polygons: Vec<ArtistId> = (axes.iter().flat_map(|axes| &axes.artists))
-        .filter(|artist| matches!(artist.art, Art3D::Polys(_)))
-        .map(|artist| artist.id)
-        .filter(|&id| {
-            let visible = figure.store.get(id).is_some_and(|a| a.base().visible);
-            visible && scales_norm(&figure.store, id)
-        })
-        .collect();
-    for id in polygons {
+pub(crate) fn polygons_mapped_ahead(figure: &mut FigureState, id: ArtistId) {
+    mapped_ahead(figure, id, |art| matches!(art, Art3D::Polys(_)));
+}
+
+/// Maps the polygons `id` as their projection does, where that sets limits
+/// of their norm: `Poly3DCollection.do_3d_projection`, which the getters
+/// of their colours call before the first draw.
+pub(super) fn polygons_mapped(figure: &mut FigureState, id: ArtistId) {
+    let of_polygons = (axes3d_ids(&figure.store).into_iter())
+        .filter_map(|axes| figure.store.get_as::<Axes3DState>(axes))
+        .flat_map(|axes| &axes.artists)
+        .any(|artist| artist.id == id && matches!(artist.art, Art3D::Polys(_)));
+    if of_polygons && scales_norm(&figure.store, id) {
         figure.collection_mapped_ahead(id);
     }
 }
 
-/// Whether projecting the 3-D axes `id` for a draw sets the limits of a
-/// norm (see [`scales_norm`]).
+/// Maps the collections of the axes `id` that a draw of it maps and `are`
+/// are, where that sets limits of their norms.
+fn mapped_ahead(figure: &mut FigureState, id: ArtistId, are: fn(&Art3D) -> bool) {
+    let store = &figure.store;
+    let drawn = |artist: &Artist3D| {
+        (store.get(artist.id)).is_some_and(|collection| {
+            let base = collection.base();
+            // matplotlib projects animated polygons too.
+            let left_out = base.animated && !figure.saving;
+            base.visible && (!left_out || matches!(artist.art, Art3D::Polys(_)))
+        })
+    };
+    let axes = store.get_as::<Axes3DState>(id);
+    let mapped: Vec<ArtistId> = (axes.iter().flat_map(|axes| &axes.artists))
+        .filter(|artist| are(&artist.art) && drawn(artist) && scales_norm(store, artist.id))
+        .map(|artist| artist.id)
+        .collect();
+    for id in mapped {
+        figure.collection_mapped_ahead(id);
+    }
+}
+
+/// Whether a draw of the 3-D axes `id` sets the limits of a norm (see
+/// [`scales_norm`]).
 fn scales_norms(figure: &FigureState, id: ArtistId) -> bool {
     (figure.store.get_as::<Axes3DState>(id)).is_some_and(|axes| {
         (axes.artists.iter()).any(|artist| scales_norm(&figure.store, artist.id))

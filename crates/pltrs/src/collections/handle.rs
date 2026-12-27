@@ -144,13 +144,11 @@ impl Collection {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn try_set_facecolors(&self, colors: Vec<Color>) -> Result<&Self, String> {
-        let before = self.before_unfit(|c| c.reported_sides().0);
+        let before = self
+            .raw
+            .with::<CollectionArtist, _>(|c| c.reported_sides().0);
         self.set_facecolors(colors);
-        self.refuse_unfit(Side::Faces, |kept| {
-            if let Some(before) = before {
-                kept.keep_faces(before);
-            }
-        })
+        self.refuse_unfit(Side::Faces, |kept| kept.keep_faces(before))
     }
 
     /// [`set_edgecolors`](Self::set_edgecolors), refused as
@@ -160,19 +158,11 @@ impl Collection {
     ///
     /// numpy's `ValueError` message, the edges keeping the colours they had.
     pub fn try_set_edgecolors(&self, edges: EdgeColors) -> Result<&Self, String> {
-        let before = self.before_unfit(|c| c.reported_sides().1);
+        let before = self
+            .raw
+            .with::<CollectionArtist, _>(|c| c.reported_sides().1);
         self.set_edgecolors(edges);
-        self.refuse_unfit(Side::Edges, |kept| {
-            if let Some(before) = before {
-                kept.keep_edges(before);
-            }
-        })
-    }
-
-    /// The colours `read` reads of a side before it is set, with per-item
-    /// alphas: only those may not fit, and reading may map the values.
-    fn before_unfit<R>(&self, read: impl FnOnce(&CollectionArtist) -> R) -> Option<R> {
-        (self.raw).with::<CollectionArtist, _>(|c| c.alphas.is_some().then(|| read(c)))
+        self.refuse_unfit(Side::Edges, |kept| kept.keep_edges(before))
     }
 
     /// The problem of per-item alphas that do not fit the colours of

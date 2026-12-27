@@ -65,6 +65,22 @@ impl Norm for UnsetNorm {
         !self.copy.scaled()
     }
 
+    fn limits(&self) -> (Option<f64>, Option<f64>) {
+        let copy = self.detached();
+        (copy.vmin(), copy.vmax())
+    }
+
+    fn detached(&self) -> Box<dyn Norm> {
+        let mut copy = self.copy.clone();
+        if !copy.scaled() {
+            let mut python = self.python.clone();
+            python.read_limits();
+            copy.set_vmin(python.vmin());
+            copy.set_vmax(python.vmax());
+        }
+        copy
+    }
+
     fn vmin(&self) -> Option<f64> {
         self.copy.vmin()
     }

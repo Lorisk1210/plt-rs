@@ -449,7 +449,7 @@ impl FigureState {
                 if self.store.get_as::<AxesState>(id).is_some() {
                     self.program_axes_drawn(id);
                 } else {
-                    crate::mplot3d::polygons_scaled_ahead(self, id);
+                    crate::mplot3d::polygons_mapped_ahead(self, id);
                     self.collection_mapped_ahead(id);
                     self.image_scaled_ahead(id);
                 }

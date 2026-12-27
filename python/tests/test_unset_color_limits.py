@@ -302,6 +302,27 @@ def test_a_hidden_grid_image_sets_no_limits_with_custom_tickers():
     assert (norm.vmin, norm.vmax) == (1, 4)
 
 
+@pytest.mark.parametrize("make", [scatter, points])
+def test_a_legend_sets_no_limits(make):
+    projection = "3d" if make is points else None
+    fig, ax = plt.subplots(subplot_kw={"projection": projection})
+    mapped = make(ax, label="a")
+    mapped.set_norm(LogNorm())
+    ax.legend()
+    assert mapped.get_clim() == (None, None)
+    mapped.set_array(np.multiply(mapped.get_array(), 100))
+    fig.canvas.draw()
+    assert mapped.get_clim() == (mapped.get_array().min(), mapped.get_array().max())
+
+
+def test_properties_copied_from_a_collection_set_no_limits():
+    ax = plt.figure().add_subplot()
+    mapped, other = scatter(ax), scatter(ax)
+    mapped.set_norm(Normalize())
+    other.update_from(mapped)
+    assert mapped.get_clim() == (None, None)
+
+
 def test_custom_tickers_are_called_in_drawing_order():
     fig, axs = plt.subplots(1, 2)
     called = []

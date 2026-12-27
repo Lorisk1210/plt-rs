@@ -1455,7 +1455,9 @@ and the first artist drawn sets the limits for all. A plain copy cannot do
 this. So while a limit is unset, the native side keeps the Python norm
 beside its copy (`UnsetNorm`, `modules/colors/unset_norm.rs`). A draw
 reads the limits of the Python norm and scales it if they are missing. It
-tells no callback. A norm with both limits is a plain copy.
+tells no callback. Code that reads colors between draws, such as a legend,
+uses a detached copy, which sets no limits (`Norm::detached`). A norm with
+both limits is a plain copy.
 
 pltrs (Rust) maps the values of 3-D collections before the paint, for the
 depth order. If a 3-D Axes sets limits in this way, the artists drawn
